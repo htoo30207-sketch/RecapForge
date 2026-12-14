@@ -38,12 +38,14 @@ interface ProjectManagerProps {
     video: ImportedVideo,
     project: RecapProject
   ) => void;
+  onProjectDeleted?: (projectId: string) => void;
 }
 
 export default function ProjectManager({
   onBack,
   onOpenProject,
-  onVideoImported
+  onVideoImported,
+  onProjectDeleted
 }: ProjectManagerProps) {
   const [projects, setProjects] = useState<RecapProject[]>([]);
   const [history, setHistory] = useState<ProjectHistoryItem[]>([]);
@@ -73,11 +75,9 @@ export default function ProjectManager({
       setActiveProject((current) => {
         if (!current) return current;
 
-        const updated = projectData.find(
+        return projectData.find(
           (project) => project.id === current.id
-        );
-
-        return updated || current;
+        ) || current;
       });
 
       setError('');
@@ -111,6 +111,13 @@ export default function ProjectManager({
       mounted = false;
     };
   }, [refreshData]);
+
+  useEffect(() => {
+    return () => {
+      // App.tsx က Preview URL ကို ပိုင်ဆိုင်ထားသောကြောင့်
+      // ဒီ Component မှာ URL ကို revoke မလုပ်ပါ။
+    };
+  }, []);
 
   const filteredProjects = projects.filter((project) =>
     project.name.toLowerCase().includes(search.toLowerCase())
@@ -209,6 +216,7 @@ export default function ProjectManager({
       if (activeProject?.id === project.id) {
         setActiveProject(null);
         setVideo(null);
+        onProjectDeleted?.(project.id);
       }
 
       await refreshData();
@@ -251,7 +259,7 @@ export default function ProjectManager({
       setVideo(imported);
       setActiveProject(updatedProject);
 
-      // Video ဖိုင်ကို App.tsx ဆီ မျှဝေပေးရန်
+      // App.tsx ဆီ Video နဲ့ Project ကို မျှဝေပေးမယ်။
       onVideoImported?.(imported, updatedProject);
 
       await refreshData();
@@ -276,16 +284,17 @@ export default function ProjectManager({
 
   function openProject(project: RecapProject) {
     setActiveProject(project);
-    setVideo(null);
     setError('');
 
+    // Project ဖွင့်တိုင်း Video ကို မဖျက်တော့ပါ။
     onOpenProject?.(project);
   }
 
   function closeProject() {
     setActiveProject(null);
-    setVideo(null);
     setError('');
+
+    // App.tsx ထဲက Imported Video ကို မဖျက်ပါ။
   }
 
   async function clearHistory() {
