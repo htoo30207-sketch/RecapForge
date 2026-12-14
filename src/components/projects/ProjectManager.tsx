@@ -34,11 +34,16 @@ import {
 interface ProjectManagerProps {
   onBack?: () => void;
   onOpenProject?: (project: RecapProject) => void;
+  onVideoImported?: (
+    video: ImportedVideo,
+    project: RecapProject
+  ) => void;
 }
 
 export default function ProjectManager({
   onBack,
-  onOpenProject
+  onOpenProject,
+  onVideoImported
 }: ProjectManagerProps) {
   const [projects, setProjects] = useState<RecapProject[]>([]);
   const [history, setHistory] = useState<ProjectHistoryItem[]>([]);
@@ -55,8 +60,6 @@ export default function ProjectManager({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Backend မှ Project နှင့် History ရယူရန်
-  // activeProject dependency မထည့်ထားသောကြောင့် Refresh Loop မဖြစ်တော့ပါ။
   const refreshData = useCallback(async () => {
     try {
       const [projectData, historyData] = await Promise.all([
@@ -67,7 +70,6 @@ export default function ProjectManager({
       setProjects(projectData);
       setHistory(historyData);
 
-      // လက်ရှိဖွင့်ထားသော Project ကို အချက်အလက်အသစ်ဖြင့် Update လုပ်ရန်
       setActiveProject((current) => {
         if (!current) return current;
 
@@ -88,7 +90,6 @@ export default function ProjectManager({
     }
   }, []);
 
-  // စာမျက်နှာစဖွင့်ချိန်တွင် တစ်ကြိမ်သာ Data ရယူရန်
   useEffect(() => {
     let mounted = true;
 
@@ -111,20 +112,10 @@ export default function ProjectManager({
     };
   }, [refreshData]);
 
-  // Video Preview URL ရှင်းလင်းရန်
-  useEffect(() => {
-    return () => {
-      if (video?.previewUrl) {
-        URL.revokeObjectURL(video.previewUrl);
-      }
-    };
-  }, [video]);
-
   const filteredProjects = projects.filter((project) =>
     project.name.toLowerCase().includes(search.toLowerCase())
   );
 
-  // File Picker ဖွင့်ရန်
   function openFilePicker() {
     if (loading) return;
 
@@ -136,7 +127,6 @@ export default function ProjectManager({
     fileInputRef.current?.click();
   }
 
-  // Project အသစ်ဖန်တီးရန်
   async function createProject() {
     if (!projectName.trim()) {
       setError('Project နာမည်ထည့်ပေးပါ။');
@@ -174,7 +164,6 @@ export default function ProjectManager({
     setError('');
   }
 
-  // Project အမည်ပြင်ရန်
   async function saveEdit(id: string) {
     if (!editName.trim()) {
       setError('Project နာမည်အလွတ်မဖြစ်ရပါ။');
@@ -204,7 +193,6 @@ export default function ProjectManager({
     }
   }
 
-  // Project ဖျက်ရန်
   async function deleteProject(project: RecapProject) {
     const confirmed = window.confirm(
       `"${project.name}" ကို ဖျက်မှာသေချာပါသလား။`
@@ -235,7 +223,6 @@ export default function ProjectManager({
     }
   }
 
-  // Video Import လုပ်ရန်
   async function handleVideoSelect(
     event: React.ChangeEvent<HTMLInputElement>
   ) {
@@ -246,8 +233,10 @@ export default function ProjectManager({
     setLoading(true);
     setError('');
 
+    let imported: ImportedVideo | null = null;
+
     try {
-      const imported = await importVideo(file);
+      imported = await importVideo(file);
 
       const updatedProject = await projectService.saveVideo(
         activeProject.id,
@@ -262,9 +251,15 @@ export default function ProjectManager({
       setVideo(imported);
       setActiveProject(updatedProject);
 
-      await refreshData();
+      // Video ဖိုင်ကို App.tsx ဆီ မျှဝေပေးရန်
+      onVideoImported?.(imported, updatedProject);
 
+      await refreshData();
     } catch (err) {
+      if (imported?.previewUrl) {
+        URL.revokeObjectURL(imported.previewUrl);
+      }
+
       setError(
         err instanceof Error
           ? err.message
@@ -293,7 +288,6 @@ export default function ProjectManager({
     setError('');
   }
 
-  // History အားလုံးဖျက်ရန်
   async function clearHistory() {
     if (!window.confirm('Project History အားလုံးကို ဖျက်မှာလား။')) {
       return;
