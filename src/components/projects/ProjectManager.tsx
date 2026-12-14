@@ -55,9 +55,9 @@ export default function ProjectManager({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Backend မှ Project နှင့် History ရယူရန်
+  // activeProject dependency မထည့်ထားသောကြောင့် Refresh Loop မဖြစ်တော့ပါ။
   const refreshData = useCallback(async () => {
-    setLoading(true);
-
     try {
       const [projectData, historyData] = await Promise.all([
         projectService.getAll(),
@@ -67,15 +67,16 @@ export default function ProjectManager({
       setProjects(projectData);
       setHistory(historyData);
 
-      if (activeProject) {
+      // လက်ရှိဖွင့်ထားသော Project ကို အချက်အလက်အသစ်ဖြင့် Update လုပ်ရန်
+      setActiveProject((current) => {
+        if (!current) return current;
+
         const updated = projectData.find(
-          (project: RecapProject) => project.id === activeProject.id
+          (project) => project.id === current.id
         );
 
-        if (updated) {
-          setActiveProject(updated);
-        }
-      }
+        return updated || current;
+      });
 
       setError('');
     } catch (err) {
@@ -84,15 +85,33 @@ export default function ProjectManager({
           ? err.message
           : 'Backend API မှ Data ရယူလို့မရပါ။'
       );
-    } finally {
-      setLoading(false);
     }
-  }, [activeProject]);
+  }, []);
 
+  // စာမျက်နှာစဖွင့်ချိန်တွင် တစ်ကြိမ်သာ Data ရယူရန်
   useEffect(() => {
-    void refreshData();
+    let mounted = true;
+
+    async function loadInitialData() {
+      setLoading(true);
+
+      try {
+        await refreshData();
+      } finally {
+        if (mounted) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void loadInitialData();
+
+    return () => {
+      mounted = false;
+    };
   }, [refreshData]);
 
+  // Video Preview URL ရှင်းလင်းရန်
   useEffect(() => {
     return () => {
       if (video?.previewUrl) {
@@ -105,6 +124,19 @@ export default function ProjectManager({
     project.name.toLowerCase().includes(search.toLowerCase())
   );
 
+  // File Picker ဖွင့်ရန်
+  function openFilePicker() {
+    if (loading) return;
+
+    if (!activeProject) {
+      setError('အရင်ဆုံး Project တစ်ခုကို ဖွင့်ပေးပါ။');
+      return;
+    }
+
+    fileInputRef.current?.click();
+  }
+
+  // Project အသစ်ဖန်တီးရန်
   async function createProject() {
     if (!projectName.trim()) {
       setError('Project နာမည်ထည့်ပေးပါ။');
@@ -142,6 +174,7 @@ export default function ProjectManager({
     setError('');
   }
 
+  // Project အမည်ပြင်ရန်
   async function saveEdit(id: string) {
     if (!editName.trim()) {
       setError('Project နာမည်အလွတ်မဖြစ်ရပါ။');
@@ -171,6 +204,7 @@ export default function ProjectManager({
     }
   }
 
+  // Project ဖျက်ရန်
   async function deleteProject(project: RecapProject) {
     const confirmed = window.confirm(
       `"${project.name}" ကို ဖျက်မှာသေချာပါသလား။`
@@ -201,6 +235,7 @@ export default function ProjectManager({
     }
   }
 
+  // Video Import လုပ်ရန်
   async function handleVideoSelect(
     event: React.ChangeEvent<HTMLInputElement>
   ) {
@@ -228,6 +263,7 @@ export default function ProjectManager({
       setActiveProject(updatedProject);
 
       await refreshData();
+
     } catch (err) {
       setError(
         err instanceof Error
@@ -248,9 +284,7 @@ export default function ProjectManager({
     setVideo(null);
     setError('');
 
-    if (onOpenProject) {
-      onOpenProject(project);
-    }
+    onOpenProject?.(project);
   }
 
   function closeProject() {
@@ -259,6 +293,7 @@ export default function ProjectManager({
     setError('');
   }
 
+  // History အားလုံးဖျက်ရန်
   async function clearHistory() {
     if (!window.confirm('Project History အားလုံးကို ဖျက်မှာလား။')) {
       return;
@@ -372,7 +407,10 @@ export default function ProjectManager({
 
         <button
           className="pm-refresh"
-          onClick={() => void refreshData()}
+          onClick={() => {
+            setLoading(true);
+            void refreshData().finally(() => setLoading(false));
+          }}
           title="Refresh projects"
           disabled={loading}
         >
@@ -442,7 +480,7 @@ export default function ProjectManager({
 
             <button
               className="pm-secondary-button"
-              onClick={() => fileInputRef.current?.click()}
+              onClick={openFilePicker}
               disabled={loading}
             >
               <Upload size={17} />
@@ -453,8 +491,8 @@ export default function ProjectManager({
           <input
             ref={fileInputRef}
             type="file"
-            accept="video/mp4,video/webm,video/quicktime,video/x-matroska,.mp4,.webm,.mov,.mkv"
-            hidden
+            accept=".mp4,.webm,.mov,.mkv,video/mp4,video/webm,video/quicktime,video/x-matroska"
+            style={{ display: 'none' }}
             onChange={handleVideoSelect}
           />
 
@@ -496,7 +534,7 @@ export default function ProjectManager({
 
               <button
                 className="pm-primary-button"
-                onClick={() => fileInputRef.current?.click()}
+                onClick={openFilePicker}
                 disabled={loading}
               >
                 <Upload size={17} />
@@ -514,11 +552,11 @@ export default function ProjectManager({
 
               <button
                 className="pm-primary-button"
-                onClick={() => fileInputRef.current?.click()}
+                onClick={openFilePicker}
                 disabled={loading}
               >
                 <Upload size={17} />
-                Choose Video File
+                {loading ? 'Please Wait...' : 'Choose Video File'}
               </button>
             </div>
           )}
@@ -692,4 +730,3 @@ export default function ProjectManager({
     </div>
   );
 }
-
