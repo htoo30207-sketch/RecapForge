@@ -1,5 +1,5 @@
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Film,
   LayoutDashboard,
@@ -13,15 +13,12 @@ import {
   Search,
   Bell,
   Plus,
-  Play,
   Clock3,
   Video,
   WandSparkles,
-  AudioLines,
   ChevronRight,
   Menu,
   X,
-  Upload,
   Download,
   Sparkles,
   Youtube,
@@ -34,8 +31,12 @@ import {
   MonitorPlay,
   Crown,
   CheckCircle2,
-  MoreHorizontal
+  MoreHorizontal,
 } from 'lucide-react';
+
+import ProjectManager from './components/projects/ProjectManager';
+import { projectService } from './services/projectService';
+import type { RecapProject } from './types/project';
 
 type ToolItem = {
   title: string;
@@ -43,6 +44,7 @@ type ToolItem = {
   icon: typeof Film;
   color: string;
   category: string;
+  page: string;
 };
 
 const tools: ToolItem[] = [
@@ -51,57 +53,65 @@ const tools: ToolItem[] = [
     description: 'Analyze movies and generate recap scripts.',
     icon: WandSparkles,
     color: 'purple',
-    category: 'AI'
+    category: 'AI',
+    page: 'Story Generator',
   },
   {
     title: 'Burmese Translator',
     description: 'Translate movie scripts into natural Myanmar.',
     icon: Languages,
     color: 'blue',
-    category: 'AI'
+    category: 'AI',
+    page: 'Burmese Translator',
   },
   {
     title: 'Script Studio',
     description: 'Create scripts in 9 different narration styles.',
     icon: FileText,
     color: 'pink',
-    category: 'AI'
+    category: 'AI',
+    page: 'Script Studio',
   },
   {
     title: 'Voice Studio',
     description: 'Generate narration with Myanmar AI voices.',
     icon: Mic2,
     color: 'orange',
-    category: 'Audio'
+    category: 'Audio',
+    page: 'Voice Studio',
   },
   {
     title: 'Subtitle Editor',
     description: 'Create and synchronize SRT subtitles.',
     icon: Subtitles,
     color: 'green',
-    category: 'Editing'
+    category: 'Editing',
+    page: 'Subtitle Editor',
   },
   {
     title: 'Video Editor',
     description: 'Edit, crop, zoom and arrange your videos.',
     icon: Scissors,
     color: 'cyan',
-    category: 'Editing'
+    category: 'Editing',
+    page: 'Video Editor',
   },
   {
     title: 'Scene Detector',
     description: 'Detect scenes and organize movie clips.',
     icon: Clapperboard,
     color: 'red',
-    category: 'Video'
+    category: 'Video',
+    page: 'Scene Detector',
   },
   {
     title: 'Export Studio',
     description: 'Prepare videos for TikTok and YouTube.',
     icon: Download,
     color: 'yellow',
-    category: 'Video'
-  }
+    category: 'Video',
+    page: 'Export Studio',
+  },
 ];
 
 const styles = [
@@ -113,31 +123,7 @@ const styles = [
   'Action',
   'Comedy',
   'Professional Recap',
-  'TikTok Viral Style'
-];
-
-const projects = [
-  {
-    name: 'Untitled Movie Recap',
-    status: 'Draft',
-    updated: 'Recently',
-    progress: 15,
-    color: 'purple'
-  },
-  {
-    name: 'Fantasy Movie Project',
-    status: 'In Progress',
-    updated: 'Recently',
-    progress: 65,
-    color: 'blue'
-  },
-  {
-    name: 'Action Recap Project',
-    status: 'Completed',
-    updated: 'Recently',
-    progress: 100,
-    color: 'green'
-  }
+  'TikTok Viral Style',
 ];
 
 function App() {
@@ -147,6 +133,15 @@ function App() {
   const [selectedStyle, setSelectedStyle] = useState('Direct Narration');
   const [selectedTone, setSelectedTone] = useState('Deep');
   const [showStyles, setShowStyles] = useState(false);
+  const [projects, setProjects] = useState<RecapProject[]>([]);
+
+  function refreshProjects() {
+    setProjects(projectService.getAll());
+  }
+
+  useEffect(() => {
+    refreshProjects();
+  }, [activePage]);
 
   const navigation = [
     {
@@ -155,8 +150,8 @@ function App() {
         { name: 'Dashboard', icon: LayoutDashboard },
         { name: 'My Projects', icon: FolderOpen },
         { name: 'Movie Library', icon: Film },
-        { name: 'Project History', icon: History }
-      ]
+        { name: 'Project History', icon: History },
+      ],
     },
     {
       heading: 'AI PRODUCTION',
@@ -165,27 +160,63 @@ function App() {
         { name: 'Script Studio', icon: FileText },
         { name: 'Burmese Translator', icon: Languages },
         { name: 'Voice Studio', icon: Mic2 },
-        { name: 'Subtitle Editor', icon: Subtitles }
-      ]
+        { name: 'Subtitle Editor', icon: Subtitles },
+      ],
     },
     {
       heading: 'VIDEO TOOLS',
       items: [
         { name: 'Scene Detector', icon: Clapperboard },
         { name: 'Video Editor', icon: Scissors },
-        { name: 'Export Studio', icon: Download }
-      ]
-    }
+        { name: 'Export Studio', icon: Download },
+      ],
+    },
   ];
 
   const filteredTools = tools.filter((tool) =>
     tool.title.toLowerCase().includes(search.toLowerCase())
   );
 
-  const changePage = (page: string) => {
+  const completedProjects = projects.filter(
+    (project) => project.status === 'completed'
+  ).length;
+
+  const videosCreated = projects.filter(
+    (project) => Boolean(project.videoName)
+  ).length;
+
+  const totalVideoMinutes = Math.floor(
+    projects.reduce(
+      (total, project) => total + (project.videoDuration || 0),
+      0
+    ) / 60
+  );
+
+  const recentProjects = projects.slice(0, 3);
+
+  function changePage(page: string) {
     setActivePage(page);
     setSidebarOpen(false);
-  };
+    setSearch('');
+  }
+
+  function openNewProject() {
+    changePage('My Projects');
+  }
+
+  function getProjectStatus(status: string) {
+    if (status === 'completed') return 'Completed';
+    if (status === 'processing') return 'Processing';
+    if (status === 'failed') return 'Failed';
+    return 'Draft';
+  }
+
+  function getProjectColor(status: string) {
+    if (status === 'completed') return 'green';
+    if (status === 'processing') return 'blue';
+    if (status === 'failed') return 'red';
+    return 'purple';
+  }
 
   return (
     <div className="app-shell">
@@ -202,10 +233,12 @@ function App() {
           <div className="brand-icon">
             <Film size={23} />
           </div>
+
           <div className="brand-text">
             <strong>RecapForge</strong>
             <span>AI PRODUCTION STUDIO</span>
           </div>
+
           <button
             className="icon-button sidebar-close"
             onClick={() => setSidebarOpen(false)}
@@ -228,8 +261,10 @@ function App() {
           {navigation.map((group) => (
             <div className="nav-group" key={group.heading}>
               <p className="nav-heading">{group.heading}</p>
+
               {group.items.map((item) => {
                 const Icon = item.icon;
+
                 return (
                   <button
                     key={item.name}
@@ -249,21 +284,29 @@ function App() {
 
         <div className="sidebar-bottom">
           <button
-            className="nav-item"
+            className={`nav-item ${
+              activePage === 'Saved Projects' ? 'nav-active' : ''
+            }`}
             onClick={() => changePage('Saved Projects')}
           >
             <Bookmark size={18} />
             <span>Saved Projects</span>
           </button>
+
           <button
-            className="nav-item"
+            className={`nav-item ${
+              activePage === 'Settings' ? 'nav-active' : ''
+            }`}
             onClick={() => changePage('Settings')}
           >
             <Settings size={18} />
             <span>Settings</span>
           </button>
+
           <button
-            className="nav-item"
+            className={`nav-item ${
+              activePage === 'Help Center' ? 'nav-active' : ''
+            }`}
             onClick={() => changePage('Help Center')}
           >
             <CircleHelp size={18} />
@@ -303,6 +346,7 @@ function App() {
             >
               <Menu size={22} />
             </button>
+
             <div className="breadcrumb">
               <span>Workspace</span>
               <ChevronRight size={15} />
@@ -320,16 +364,22 @@ function App() {
               />
               <kbd>/</kbd>
             </label>
-            <button className="icon-button notification-button" aria-label="Notifications">
+
+            <button
+              className="icon-button notification-button"
+              aria-label="Notifications"
+              onClick={() => changePage('Notifications')}
+            >
               <Bell size={19} />
               <i />
             </button>
+
             <div className="top-avatar">U</div>
           </div>
         </header>
 
         <div className="page-content">
-          {activePage === 'Dashboard' ? (
+          {activePage === 'Dashboard' && (
             <>
               <section className="welcome-section">
                 <div>
@@ -337,15 +387,20 @@ function App() {
                     <Sparkles size={14} />
                     YOUR AI MOVIE PRODUCTION WORKSPACE
                   </div>
-                  <h1>Welcome to <span>RecapForge</span></h1>
+
+                  <h1>
+                    Welcome to <span>RecapForge</span>
+                  </h1>
+
                   <p>
                     Turn movies into professional recap videos with your AI
                     production studio.
                   </p>
                 </div>
+
                 <button
                   className="primary-button"
-                  onClick={() => changePage('New Project')}
+                  onClick={openNewProject}
                 >
                   <Plus size={18} />
                   New Project
@@ -354,35 +409,46 @@ function App() {
 
               <section className="stats-grid">
                 <div className="stat-card">
-                  <div className="stat-icon purple"><FolderOpen size={20} /></div>
+                  <div className="stat-icon purple">
+                    <FolderOpen size={20} />
+                  </div>
                   <div>
                     <span>Total Projects</span>
-                    <strong>0</strong>
-                    <small>Start your first project</small>
+                    <strong>{projects.length}</strong>
+                    <small>Your saved projects</small>
                   </div>
                 </div>
+
                 <div className="stat-card">
-                  <div className="stat-icon blue"><Video size={20} /></div>
+                  <div className="stat-icon blue">
+                    <Video size={20} />
+                  </div>
                   <div>
-                    <span>Videos Created</span>
-                    <strong>0</strong>
-                    <small>Ready for production</small>
+                    <span>Videos Imported</span>
+                    <strong>{videosCreated}</strong>
+                    <small>Projects with video files</small>
                   </div>
                 </div>
+
                 <div className="stat-card">
-                  <div className="stat-icon orange"><Clock3 size={20} /></div>
+                  <div className="stat-icon orange">
+                    <Clock3 size={20} />
+                  </div>
                   <div>
-                    <span>Processing Time</span>
-                    <strong>0 min</strong>
-                    <small>Total workspace activity</small>
+                    <span>Video Duration</span>
+                    <strong>{totalVideoMinutes} min</strong>
+                    <small>Total imported duration</small>
                   </div>
                 </div>
+
                 <div className="stat-card">
-                  <div className="stat-icon green"><CheckCircle2 size={20} /></div>
+                  <div className="stat-icon green">
+                    <CheckCircle2 size={20} />
+                  </div>
                   <div>
                     <span>Completed</span>
-                    <strong>0</strong>
-                    <small>Completed exports</small>
+                    <strong>{completedProjects}</strong>
+                    <small>Completed projects</small>
                   </div>
                 </div>
               </section>
@@ -399,27 +465,38 @@ function App() {
                 <div className="tools-grid">
                   {filteredTools.map((tool) => {
                     const Icon = tool.icon;
+
                     return (
                       <button
                         className="tool-card"
                         key={tool.title}
-                        onClick={() => changePage(tool.title)}
+                        onClick={() => changePage(tool.page)}
                       >
                         <div className={`tool-icon ${tool.color}`}>
                           <Icon size={22} />
                         </div>
+
                         <div className="tool-card-content">
-                          <span className="tool-category">{tool.category}</span>
+                          <span className="tool-category">
+                            {tool.category}
+                          </span>
                           <h3>{tool.title}</h3>
                           <p>{tool.description}</p>
                         </div>
-                        <ChevronRight className="tool-arrow" size={18} />
+
+                        <ChevronRight
+                          className="tool-arrow"
+                          size={18}
+                        />
                       </button>
                     );
                   })}
                 </div>
+
                 {filteredTools.length === 0 && (
-                  <p className="empty-message">No matching tools found.</p>
+                  <p className="empty-message">
+                    No matching tools found.
+                  </p>
                 )}
               </section>
 
@@ -430,6 +507,7 @@ function App() {
                       <h2>Recent Projects</h2>
                       <p>Your latest production work.</p>
                     </div>
+
                     <button
                       className="text-button"
                       onClick={() => changePage('My Projects')}
@@ -439,26 +517,69 @@ function App() {
                   </div>
 
                   <div className="project-list">
-                    {projects.map((project) => (
-                      <div className="project-row" key={project.name}>
-                        <div className={`project-thumb ${project.color}`}>
-                          <Film size={23} />
-                        </div>
-                        <div className="project-details">
-                          <strong>{project.name}</strong>
-                          <span>{project.updated}</span>
-                          <div className="project-progress">
-                            <span style={{ width: `${project.progress}%` }} />
-                          </div>
-                        </div>
-                        <span className={`status status-${project.color}`}>
-                          {project.status}
-                        </span>
-                        <button className="icon-button" aria-label="Project options">
-                          <MoreHorizontal size={19} />
+                    {recentProjects.length === 0 ? (
+                      <div className="empty-message">
+                        <p>No projects yet.</p>
+                        <button
+                          className="text-button"
+                          onClick={openNewProject}
+                        >
+                          Create your first project
+                          <ChevronRight size={15} />
                         </button>
                       </div>
-                    ))}
+                    ) : (
+                      recentProjects.map((project) => {
+                        const color = getProjectColor(project.status);
+
+                        return (
+                          <div
+                            className="project-row"
+                            key={project.id}
+                          >
+                            <div className={`project-thumb ${color}`}>
+                              <Film size={23} />
+                            </div>
+
+                            <div className="project-details">
+                              <strong>{project.name}</strong>
+                              <span>
+                                {new Date(
+                                  project.updatedAt
+                                ).toLocaleDateString()}
+                              </span>
+
+                              <div className="project-progress">
+                                <span
+                                  style={{
+                                    width:
+                                      project.status === 'completed'
+                                        ? '100%'
+                                        : project.status === 'processing'
+                                          ? '60%'
+                                          : '10%',
+                                  }}
+                                />
+                              </div>
+                            </div>
+
+                            <span className={`status status-${color}`}>
+                              {getProjectStatus(project.status)}
+                            </span>
+
+                            <button
+                              className="icon-button"
+                              aria-label="Open projects"
+                              onClick={() =>
+                                changePage('My Projects')
+                              }
+                            >
+                              <MoreHorizontal size={19} />
+                            </button>
+                          </div>
+                        );
+                      })
+                    )}
                   </div>
                 </div>
 
@@ -471,7 +592,10 @@ function App() {
                     <SlidersHorizontal size={19} />
                   </div>
 
-                  <label className="field-label">SCRIPT STYLE</label>
+                  <label className="field-label">
+                    SCRIPT STYLE
+                  </label>
+
                   <button
                     className="select-field"
                     onClick={() => setShowStyles(!showStyles)}
@@ -486,31 +610,41 @@ function App() {
                       {styles.map((style) => (
                         <button
                           key={style}
-                          className={selectedStyle === style ? 'selected' : ''}
+                          className={
+                            selectedStyle === style ? 'selected' : ''
+                          }
                           onClick={() => {
                             setSelectedStyle(style);
                             setShowStyles(false);
                           }}
                         >
                           {style}
-                          {selectedStyle === style && <CheckCircle2 size={15} />}
+                          {selectedStyle === style && (
+                            <CheckCircle2 size={15} />
+                          )}
                         </button>
                       ))}
                     </div>
                   )}
 
-                  <label className="field-label">VOICE TONE</label>
+                  <label className="field-label">
+                    VOICE TONE
+                  </label>
+
                   <div className="tone-options">
                     {['Natural', 'Deep', 'Sad', 'Angry'].map((tone) => (
                       <button
                         key={tone}
-                        className={selectedTone === tone ? 'tone-active' : ''}
+                        className={
+                          selectedTone === tone ? 'tone-active' : ''
+                        }
                         onClick={() => setSelectedTone(tone)}
                       >
                         {tone}
                       </button>
                     ))}
                   </div>
+
                   <p className="setting-note">
                     Script style and voice tone are separate settings.
                   </p>
@@ -521,48 +655,72 @@ function App() {
                 <div className="section-heading">
                   <div>
                     <h2>Export Platforms</h2>
-                    <p>Prepare your content for different platforms.</p>
+                    <p>
+                      Prepare your content for different platforms.
+                    </p>
                   </div>
                 </div>
+
                 <div className="platform-grid">
                   <div className="platform-card">
                     <Smartphone size={23} />
-                    <strong>TikTok</strong>
-                    <span>9:16 Vertical</span>
+                    <div>
+                      <strong>TikTok</strong>
+                      <span>9:16 Vertical</span>
+                    </div>
                   </div>
+
                   <div className="platform-card">
                     <Youtube size={23} />
-                    <strong>YouTube</strong>
-                    <span>16:9 Landscape</span>
+                    <div>
+                      <strong>YouTube</strong>
+                      <span>16:9 Landscape</span>
+                    </div>
                   </div>
+
                   <div className="platform-card">
                     <MonitorPlay size={23} />
-                    <strong>YouTube Shorts</strong>
-                    <span>9:16 Vertical</span>
+                    <div>
+                      <strong>YouTube Shorts</strong>
+                      <span>9:16 Vertical</span>
+                    </div>
                   </div>
                 </div>
               </section>
             </>
-          ) : (
-            <section className="page-placeholder panel">
-              <div className="placeholder-icon">
-                <WandSparkles size={30} />
-              </div>
-              <h1>{activePage}</h1>
-              <p>
-                This workspace section is ready for its production module.
-                The full tool workflow will be connected in the next build
-                stages.
-              </p>
-              <button
-                className="primary-button"
-                onClick={() => changePage('Dashboard')}
-              >
-                <LayoutDashboard size={17} />
-                Back to Dashboard
-              </button>
-            </section>
           )}
+
+          {activePage === 'My Projects' && (
+            <ProjectManager
+              onBack={() => changePage('Dashboard')}
+              onOpenProject={() => refreshProjects()}
+            />
+          )}
+
+          {activePage !== 'Dashboard' &&
+            activePage !== 'My Projects' && (
+              <section className="page-placeholder panel">
+                <div className="placeholder-icon">
+                  <WandSparkles size={30} />
+                </div>
+
+                <h1>{activePage}</h1>
+
+                <p>
+                  This workspace section is ready for its production
+                  module. Its dedicated workflow will be connected
+                  in the next build stages.
+                </p>
+
+                <button
+                  className="primary-button"
+                  onClick={() => changePage('Dashboard')}
+                >
+                  <LayoutDashboard size={17} />
+                  Back to Dashboard
+                </button>
+              </section>
+            )}
 
           <footer className="app-footer">
             <span>RecapForge AI Studio</span>
@@ -576,3 +734,4 @@ function App() {
 }
 
 export default App;
+
