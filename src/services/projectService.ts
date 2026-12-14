@@ -1,3 +1,4 @@
+
 import type {
   RecapProject,
   ProjectHistoryItem,
@@ -7,13 +8,10 @@ import type {
 
 const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
 
-if (!API_URL) {
-  console.error('VITE_API_URL is not configured.');
-}
-
 interface ApiResponse<T> {
   success?: boolean;
   message?: string;
+  error?: string;
   data?: T;
   project?: RecapProject;
   projects?: RecapProject[];
@@ -40,7 +38,9 @@ async function apiRequest<T>(
 
   if (!response.ok) {
     throw new Error(
-      result?.message || `API Error: ${response.status}`
+      result?.error ||
+      result?.message ||
+      `API Error: ${response.status}`
     );
   }
 
@@ -79,7 +79,6 @@ function getHistoryItems(
 }
 
 export const projectService = {
-  // Project အားလုံးရယူရန်
   async getAll(): Promise<RecapProject[]> {
     const result = await apiRequest<
       ApiResponse<RecapProject[]> | RecapProject[]
@@ -88,7 +87,6 @@ export const projectService = {
     return getProjects(result);
   },
 
-  // Project တစ်ခုရယူရန်
   async getById(id: string): Promise<RecapProject> {
     const result = await apiRequest<
       ApiResponse<RecapProject> | RecapProject
@@ -97,7 +95,6 @@ export const projectService = {
     return getProject(result);
   },
 
-  // Project အသစ်ဖန်တီးရန်
   async create(
     input: CreateProjectInput
   ): Promise<RecapProject> {
@@ -114,7 +111,6 @@ export const projectService = {
     return getProject(result);
   },
 
-  // Project ပြင်ဆင်ရန်
   async update(
     id: string,
     input: UpdateProjectInput
@@ -129,17 +125,13 @@ export const projectService = {
     return getProject(result);
   },
 
-  // Project ဖျက်ရန်
   async delete(id: string): Promise<void> {
     await apiRequest<unknown>(
       `/api/projects/${encodeURIComponent(id)}`,
-      {
-        method: 'DELETE'
-      }
+      { method: 'DELETE' }
     );
   },
 
-  // Video အချက်အလက် Backend သို့သိမ်းရန်
   async saveVideo(
     projectId: string,
     video: {
@@ -156,10 +148,10 @@ export const projectService = {
       {
         method: 'POST',
         body: JSON.stringify({
-          videoName: video.name,
-          videoSize: video.size,
-          videoType: video.type,
-          videoDuration: video.duration
+          name: video.name,
+          size: video.size,
+          type: video.type,
+          duration: video.duration
         })
       }
     );
@@ -167,7 +159,6 @@ export const projectService = {
     return getProject(result);
   },
 
-  // Project History ရယူရန်
   async getHistory(): Promise<ProjectHistoryItem[]> {
     const result = await apiRequest<
       ApiResponse<ProjectHistoryItem[]> | ProjectHistoryItem[]
@@ -176,7 +167,6 @@ export const projectService = {
     return getHistoryItems(result);
   },
 
-  // History အားလုံးဖျက်ရန်
   async clearHistory(): Promise<void> {
     await apiRequest<unknown>('/api/history', {
       method: 'DELETE'
