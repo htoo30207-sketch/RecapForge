@@ -20,16 +20,16 @@ import {
 import type {
   RecapProject,
   ProjectHistoryItem
-} from '../types/project';
+} from '../../types/project';
 
-import { projectService } from '../services/projectService';
+import { projectService } from '../../services/projectService';
 
 import {
   importVideo,
   formatFileSize,
   formatDuration,
   type ImportedVideo
-} from '../services/videoService';
+} from '../../services/videoService';
 
 interface ProjectManagerProps {
   onBack?: () => void;
@@ -55,7 +55,6 @@ export default function ProjectManager({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Backend API မှ Project နှင့် History ရယူရန်
   const refreshData = useCallback(async () => {
     setLoading(true);
 
@@ -70,7 +69,7 @@ export default function ProjectManager({
 
       if (activeProject) {
         const updated = projectData.find(
-          (project) => project.id === activeProject.id
+          (project: RecapProject) => project.id === activeProject.id
         );
 
         if (updated) {
@@ -92,9 +91,8 @@ export default function ProjectManager({
 
   useEffect(() => {
     void refreshData();
-  }, []);
+  }, [refreshData]);
 
-  // Video Preview URL ကို ရှင်းလင်းရန်
   useEffect(() => {
     return () => {
       if (video?.previewUrl) {
@@ -107,7 +105,6 @@ export default function ProjectManager({
     project.name.toLowerCase().includes(search.toLowerCase())
   );
 
-  // Project အသစ်ဖန်တီးရန်
   async function createProject() {
     if (!projectName.trim()) {
       setError('Project နာမည်ထည့်ပေးပါ။');
@@ -145,7 +142,6 @@ export default function ProjectManager({
     setError('');
   }
 
-  // Project အမည်ပြင်ရန်
   async function saveEdit(id: string) {
     if (!editName.trim()) {
       setError('Project နာမည်အလွတ်မဖြစ်ရပါ။');
@@ -175,7 +171,6 @@ export default function ProjectManager({
     }
   }
 
-  // Project ဖျက်ရန်
   async function deleteProject(project: RecapProject) {
     const confirmed = window.confirm(
       `"${project.name}" ကို ဖျက်မှာသေချာပါသလား။`
@@ -206,7 +201,6 @@ export default function ProjectManager({
     }
   }
 
-  // Video Import နှင့် Metadata ကို Backend သို့ပို့ရန်
   async function handleVideoSelect(
     event: React.ChangeEvent<HTMLInputElement>
   ) {
@@ -265,7 +259,6 @@ export default function ProjectManager({
     setError('');
   }
 
-  // History အားလုံးဖျက်ရန်
   async function clearHistory() {
     if (!window.confirm('Project History အားလုံးကို ဖျက်မှာလား။')) {
       return;
@@ -699,3 +692,4 @@ export default function ProjectManager({
     </div>
   );
 }
+
