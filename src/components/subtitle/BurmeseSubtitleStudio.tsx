@@ -1,0 +1,381 @@
+
+import { useMemo, useState } from 'react';
+
+interface SubtitleCue {
+  id: string;
+  start: number;
+  end: number;
+  text: string;
+}
+
+type SubtitlePosition = 'top' | 'center' | 'bottom';
+
+interface BurmeseSubtitleStudioProps {
+  onSubtitlesChange?: (subtitles: SubtitleCue[]) => void;
+}
+
+const createCue = (number: number): SubtitleCue => ({
+  id: crypto.randomUUID(),
+  start: number * 5,
+  end: number * 5 + 4,
+  text: '',
+});
+
+const formatSrtTime = (seconds: number) => {
+  const milliseconds = Math.round(seconds * 1000);
+  const hours = Math.floor(milliseconds / 3600000);
+  const minutes = Math.floor((milliseconds % 3600000) / 60000);
+  const secs = Math.floor((milliseconds % 60000) / 1000);
+  const ms = milliseconds % 1000;
+
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
+};
+
+export default function BurmeseSubtitleStudio({
+  onSubtitlesChange,
+}: BurmeseSubtitleStudioProps) {
+  const [subtitles, setSubtitles] = useState<SubtitleCue[]>([
+    createCue(0),
+  ]);
+  const [selectedId, setSelectedId] = useState(subtitles[0].id);
+  const [fontSize, setFontSize] = useState(32);
+  const [fontColor, setFontColor] = useState('#ffffff');
+  const [background, setBackground] = useState(true);
+  const [position, setPosition] = useState<SubtitlePosition>('bottom');
+  const [outline, setOutline] = useState(true);
+  const [previewText, setPreviewText] = useState(true);
+
+  const selected = subtitles.find((item) => item.id === selectedId);
+
+  const updateSubtitles = (updated: SubtitleCue[]) => {
+    setSubtitles(updated);
+    onSubtitlesChange?.(updated);
+  };
+
+  const updateCue = (
+    id: string,
+    field: keyof SubtitleCue,
+    value: string | number
+  ) => {
+    updateSubtitles(
+      subtitles.map((item) =>
+        item.id === id ? { ...item, [field]: value } : item
+      )
+    );
+  };
+
+  const addCue = () => {
+    const last = subtitles[subtitles.length - 1];
+    const next = createCue(subtitles.length);
+
+    if (last) {
+      next.start = last.end;
+      next.end = last.end + 4;
+    }
+
+    updateSubtitles([...subtitles, next]);
+    setSelectedId(next.id);
+  };
+
+  const removeCue = (id: string) => {
+    const updated = subtitles.filter((item) => item.id !== id);
+    updateSubtitles(updated);
+
+    if (selectedId === id) {
+      setSelectedId(updated[0]?.id ?? '');
+    }
+  };
+
+  const srtContent = useMemo(
+    () =>
+      subtitles
+        .map(
+          (item, index) =>
+            `${index + 1}\n${formatSrtTime(item.start)} --> ${formatSrtTime(item.end)}\n${item.text}`
+        )
+        .join('\n\n'),
+    [subtitles]
+  );
+
+  const downloadFile = (content: string, filename: string) => {
+    const blob = new Blob([content], {
+      type: 'text/plain;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+
+    link.href = url;
+    link.download = filename;
+    link.click();
+
+    URL.revokeObjectURL(url);
+  };
+
+  const subtitleStyle = {
+    fontSize: `${fontSize}px`,
+    color: fontColor,
+    backgroundColor: background ? 'rgba(0,0,0,0.72)' : 'transparent',
+    textShadow: outline
+      ? '2px 2px 3px #000, -2px -2px 3px #000'
+      : 'none',
+  };
+
+  return (
+    <section className="space-y-5 rounded-2xl border border-white/10 bg-[#11111b] p-5 text-white">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold">Burmese Subtitle Studio</h2>
+          <p className="mt-1 text-sm text-gray-400">
+            မြန်မာစာတန်းထိုးများကို ပြင်ဆင်စီမံပါ။
+          </p>
+        </div>
+
+        <span className="rounded-full bg-purple-500/15 px-3 py-1 text-xs text-purple-300">
+          {subtitles.length} Cues
+        </span>
+      </div>
+
+      <div className="relative flex min-h-48 items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-gray-800 to-black p-5">
+        {previewText && (
+          <div
+            className={`absolute left-3 right-3 text-center ${
+              position === 'top'
+                ? 'top-4'
+                : position === 'center'
+                  ? 'top-1/2 -translate-y-1/2'
+                  : 'bottom-4'
+            }`}
+          >
+            <span
+              style={subtitleStyle}
+              className="inline-block max-w-full rounded px-3 py-2 leading-relaxed"
+            >
+              {selected?.text || 'မြန်မာစာတန်းထိုး Preview'}
+            </span>
+          </div>
+        )}
+
+        <span className="text-xs text-gray-500">
+          Subtitle Preview
+        </span>
+      </div>
+
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="font-semibold">Subtitle Timeline</h3>
+          <button
+            type="button"
+            onClick={addCue}
+            className="rounded-lg bg-purple-600 px-3 py-2 text-sm"
+          >
+            + Add Subtitle
+          </button>
+        </div>
+
+        {subtitles.map((item, index) => (
+          <div
+            key={item.id}
+            className={`rounded-xl border p-3 ${
+              selectedId === item.id
+                ? 'border-purple-500 bg-purple-500/10'
+                : 'border-white/10 bg-white/5'
+            }`}
+          >
+            <div className="mb-2 flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => setSelectedId(item.id)}
+                className="text-sm font-semibold"
+              >
+                Subtitle {index + 1}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => removeCue(item.id)}
+                className="text-xs text-red-300"
+              >
+                Delete
+              </button>
+            </div>
+
+            <p className="text-xs text-gray-400">
+              {formatSrtTime(item.start)} → {formatSrtTime(item.end)}
+            </p>
+
+            <p className="mt-2 line-clamp-2 text-sm">
+              {item.text || 'စာသားမထည့်ရသေးပါ။'}
+            </p>
+          </div>
+        ))}
+      </div>
+
+      {selected && (
+        <div className="space-y-4 rounded-xl border border-white/10 bg-white/5 p-4">
+          <h3 className="font-semibold">Edit Selected Subtitle</h3>
+
+          <textarea
+            value={selected.text}
+            onChange={(event) =>
+              updateCue(selected.id, 'text', event.target.value)
+            }
+            rows={3}
+            placeholder="မြန်မာစာတန်းထိုး ထည့်ပါ..."
+            className="w-full rounded-lg border border-white/10 bg-black/30 p-3 text-sm leading-6"
+          />
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-2 block text-xs text-gray-400">
+                Start Time (sec)
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="0.1"
+                value={selected.start}
+                onChange={(event) =>
+                  updateCue(
+                    selected.id,
+                    'start',
+                    Math.max(0, Number(event.target.value))
+                  )
+                }
+                className="w-full rounded-lg border border-white/10 bg-black/30 p-3 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="mb-2 block text-xs text-gray-400">
+                End Time (sec)
+              </label>
+              <input
+                type="number"
+                min={selected.start}
+                step="0.1"
+                value={selected.end}
+                onChange={(event) =>
+                  updateCue(
+                    selected.id,
+                    'end',
+                    Math.max(selected.start, Number(event.target.value))
+                  )
+                }
+                className="w-full rounded-lg border border-white/10 bg-black/30 p-3 text-sm"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="space-y-4 rounded-xl border border-white/10 bg-white/5 p-4">
+        <h3 className="font-semibold">Subtitle Appearance</h3>
+
+        <div>
+          <div className="mb-2 flex justify-between text-sm">
+            <label>Font Size</label>
+            <span className="text-purple-300">{fontSize}px</span>
+          </div>
+          <input
+            type="range"
+            min="16"
+            max="64"
+            value={fontSize}
+            onChange={(event) => setFontSize(Number(event.target.value))}
+            className="w-full accent-purple-500"
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="mb-2 block text-xs text-gray-400">
+              Font Color
+            </label>
+            <input
+              type="color"
+              value={fontColor}
+              onChange={(event) => setFontColor(event.target.value)}
+              className="h-11 w-full cursor-pointer rounded-lg bg-transparent"
+            />
+          </div>
+
+          <div>
+            <label className="mb-2 block text-xs text-gray-400">
+              Position
+            </label>
+            <select
+              value={position}
+              onChange={(event) =>
+                setPosition(event.target.value as SubtitlePosition)
+              }
+              className="w-full rounded-lg border border-white/10 bg-[#191925] p-3 text-sm"
+            >
+              <option value="top">Top</option>
+              <option value="center">Center</option>
+              <option value="bottom">Bottom</option>
+            </select>
+          </div>
+        </div>
+
+        <label className="flex items-center justify-between text-sm">
+          Background Box
+          <input
+            type="checkbox"
+            checked={background}
+            onChange={(event) => setBackground(event.target.checked)}
+            className="accent-purple-500"
+          />
+        </label>
+
+        <label className="flex items-center justify-between text-sm">
+          Text Outline
+          <input
+            type="checkbox"
+            checked={outline}
+            onChange={(event) => setOutline(event.target.checked)}
+            className="accent-purple-500"
+          />
+        </label>
+
+        <label className="flex items-center justify-between text-sm">
+          Show Preview
+          <input
+            type="checkbox"
+            checked={previewText}
+            onChange={(event) => setPreviewText(event.target.checked)}
+            className="accent-purple-500"
+          />
+        </label>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <button
+          type="button"
+          onClick={() => downloadFile(srtContent, 'subtitles.srt')}
+          className="rounded-xl bg-purple-600 px-4 py-3 text-sm font-semibold"
+        >
+          Export SRT
+        </button>
+
+        <button
+          type="button"
+          onClick={() =>
+            downloadFile(
+              subtitles.map((item) => item.text).join('\n'),
+              'subtitles.txt'
+            )
+          }
+          className="rounded-xl border border-white/10 px-4 py-3 text-sm font-semibold"
+        >
+          Export TXT
+        </button>
+      </div>
+
+      <p className="text-xs leading-5 text-gray-500">
+        မှတ်ချက်။ လက်ရှိမှာ Subtitle ပြင်ဆင်ခြင်း၊ Preview နှင့် SRT/TXT
+        ဖိုင်ထုတ်ခြင်းကို လုပ်နိုင်ပါတယ်။ Video ပေါ်မှာ စာတန်းကို
+        အမှန်တကယ် Burn-in လုပ်ရန် FFmpeg Backend လိုအပ်ပါတယ်။
+      </p>
+    </section>
+  );
+}
