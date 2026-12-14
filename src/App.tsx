@@ -1,4 +1,4 @@
-
+```tsx
 import { useEffect, useState } from 'react';
 import {
   Film,
@@ -35,6 +35,7 @@ import {
 } from 'lucide-react';
 
 import ProjectManager from './components/projects/ProjectManager';
+import SceneDetector from './components/SceneDetector';
 import { projectService } from './services/projectService';
 import type { ImportedVideo } from './services/videoService';
 import type { RecapProject } from './types/project';
@@ -136,15 +137,12 @@ function App() {
   const [showStyles, setShowStyles] = useState(false);
   const [projects, setProjects] = useState<RecapProject[]>([]);
 
-  // Keep the imported video available when changing workspace pages.
   const [importedVideo, setImportedVideo] =
     useState<ImportedVideo | null>(null);
 
   const [activeVideoProject, setActiveVideoProject] =
     useState<RecapProject | null>(null);
 
-  // App owns the preview URL and releases it when the video is replaced
-  // or when the App is unmounted.
   useEffect(() => {
     return () => {
       if (importedVideo?.previewUrl) {
@@ -257,12 +255,10 @@ function App() {
           <div className="brand-icon">
             <Film size={23} />
           </div>
-
           <div className="brand-text">
             <strong>RecapForge</strong>
             <span>AI PRODUCTION STUDIO</span>
           </div>
-
           <button
             className="icon-button sidebar-close"
             onClick={() => setSidebarOpen(false)}
@@ -285,10 +281,8 @@ function App() {
           {navigation.map((group) => (
             <div className="nav-group" key={group.heading}>
               <p className="nav-heading">{group.heading}</p>
-
               {group.items.map((item) => {
                 const Icon = item.icon;
-
                 return (
                   <button
                     key={item.name}
@@ -370,7 +364,6 @@ function App() {
             >
               <Menu size={22} />
             </button>
-
             <div className="breadcrumb">
               <span>Workspace</span>
               <ChevronRight size={15} />
@@ -397,7 +390,6 @@ function App() {
               <Bell size={19} />
               <i />
             </button>
-
             <div className="top-avatar">U</div>
           </div>
         </header>
@@ -411,21 +403,15 @@ function App() {
                     <Sparkles size={14} />
                     YOUR AI MOVIE PRODUCTION WORKSPACE
                   </div>
-
                   <h1>
                     Welcome to <span>RecapForge</span>
                   </h1>
-
                   <p>
                     Turn movies into professional recap videos with your AI
                     production studio.
                   </p>
                 </div>
-
-                <button
-                  className="primary-button"
-                  onClick={openNewProject}
-                >
+                <button className="primary-button" onClick={openNewProject}>
                   <Plus size={18} />
                   New Project
                 </button>
@@ -442,7 +428,6 @@ function App() {
                     <small>Your saved projects</small>
                   </div>
                 </div>
-
                 <div className="stat-card">
                   <div className="stat-icon blue">
                     <Video size={20} />
@@ -453,7 +438,6 @@ function App() {
                     <small>Projects with video files</small>
                   </div>
                 </div>
-
                 <div className="stat-card">
                   <div className="stat-icon orange">
                     <Clock3 size={20} />
@@ -464,7 +448,6 @@ function App() {
                     <small>Total imported duration</small>
                   </div>
                 </div>
-
                 <div className="stat-card">
                   <div className="stat-icon green">
                     <CheckCircle2 size={20} />
@@ -489,7 +472,6 @@ function App() {
                 <div className="tools-grid">
                   {filteredTools.map((tool) => {
                     const Icon = tool.icon;
-
                     return (
                       <button
                         className="tool-card"
@@ -499,7 +481,6 @@ function App() {
                         <div className={`tool-icon ${tool.color}`}>
                           <Icon size={22} />
                         </div>
-
                         <div className="tool-card-content">
                           <span className="tool-category">
                             {tool.category}
@@ -507,11 +488,7 @@ function App() {
                           <h3>{tool.title}</h3>
                           <p>{tool.description}</p>
                         </div>
-
-                        <ChevronRight
-                          className="tool-arrow"
-                          size={18}
-                        />
+                        <ChevronRight className="tool-arrow" size={18} />
                       </button>
                     );
                   })}
@@ -531,7 +508,6 @@ function App() {
                       <h2>Recent Projects</h2>
                       <p>Your latest production work.</p>
                     </div>
-
                     <button
                       className="text-button"
                       onClick={() => changePage('My Projects')}
@@ -555,16 +531,11 @@ function App() {
                     ) : (
                       recentProjects.map((project) => {
                         const color = getProjectColor(project.status);
-
                         return (
-                          <div
-                            className="project-row"
-                            key={project.id}
-                          >
+                          <div className="project-row" key={project.id}>
                             <div className={`project-thumb ${color}`}>
                               <Film size={23} />
                             </div>
-
                             <div className="project-details">
                               <strong>{project.name}</strong>
                               <span>
@@ -572,7 +543,6 @@ function App() {
                                   project.updatedAt
                                 ).toLocaleDateString()}
                               </span>
-
                               <div className="project-progress">
                                 <span
                                   style={{
@@ -586,17 +556,13 @@ function App() {
                                 />
                               </div>
                             </div>
-
                             <span className={`status status-${color}`}>
                               {getProjectStatus(project.status)}
                             </span>
-
                             <button
                               className="icon-button"
                               aria-label="Open projects"
-                              onClick={() =>
-                                changePage('My Projects')
-                              }
+                              onClick={() => changePage('My Projects')}
                             >
                               <MoreHorizontal size={19} />
                             </button>
@@ -616,10 +582,7 @@ function App() {
                     <SlidersHorizontal size={19} />
                   </div>
 
-                  <label className="field-label">
-                    SCRIPT STYLE
-                  </label>
-
+                  <label className="field-label">SCRIPT STYLE</label>
                   <button
                     className="select-field"
                     onClick={() => setShowStyles(!showStyles)}
@@ -651,10 +614,7 @@ function App() {
                     </div>
                   )}
 
-                  <label className="field-label">
-                    VOICE TONE
-                  </label>
-
+                  <label className="field-label">VOICE TONE</label>
                   <div className="tone-options">
                     {['Natural', 'Deep', 'Sad', 'Angry'].map((tone) => (
                       <button
@@ -668,7 +628,6 @@ function App() {
                       </button>
                     ))}
                   </div>
-
                   <p className="setting-note">
                     Script style and voice tone are separate settings.
                   </p>
@@ -684,7 +643,6 @@ function App() {
                     </p>
                   </div>
                 </div>
-
                 <div className="platform-grid">
                   <div className="platform-card">
                     <Smartphone size={23} />
@@ -693,7 +651,6 @@ function App() {
                       <span>9:16 Vertical</span>
                     </div>
                   </div>
-
                   <div className="platform-card">
                     <Youtube size={23} />
                     <div>
@@ -701,7 +658,6 @@ function App() {
                       <span>16:9 Landscape</span>
                     </div>
                   </div>
-
                   <div className="platform-card">
                     <MonitorPlay size={23} />
                     <div>
@@ -734,59 +690,10 @@ function App() {
           )}
 
           {activePage === 'Scene Detector' && (
-            <section className="page-placeholder panel">
-              <div className="placeholder-icon">
-                <Clapperboard size={30} />
-              </div>
-
-              <h1>Scene Detector</h1>
-
-              {importedVideo && activeVideoProject ? (
-                <>
-                  <p>
-                    Selected project: {activeVideoProject.name}
-                  </p>
-                  <p>
-                    Imported video: {importedVideo.name}
-                  </p>
-                  <p>
-                    Duration:{' '}
-                    {Math.floor(importedVideo.duration / 60)}:
-                    {String(
-                      Math.floor(importedVideo.duration % 60)
-                    ).padStart(2, '0')}
-                  </p>
-                  <video
-                    src={importedVideo.previewUrl}
-                    controls
-                    playsInline
-                    style={{
-                      width: '100%',
-                      maxWidth: '720px',
-                      borderRadius: '12px',
-                      marginTop: '16px',
-                    }}
-                  />
-                  <p>
-                    Video is connected. Automatic scene detection
-                    will be added in the next step.
-                  </p>
-                </>
-              ) : (
-                <p>
-                  Please open My Projects and import a movie video
-                  first. Then return to Scene Detector.
-                </p>
-              )}
-
-              <button
-                className="primary-button"
-                onClick={() => changePage('My Projects')}
-              >
-                <FolderOpen size={17} />
-                Open My Projects
-              </button>
-            </section>
+            <SceneDetector
+              video={importedVideo}
+              project={activeVideoProject}
+            />
           )}
 
           {activePage !== 'Dashboard' &&
@@ -796,15 +703,12 @@ function App() {
                 <div className="placeholder-icon">
                   <WandSparkles size={30} />
                 </div>
-
                 <h1>{activePage}</h1>
-
                 <p>
                   This workspace section is ready for its production
                   module. Its dedicated workflow will be connected
                   in the next build stages.
                 </p>
-
                 <button
                   className="primary-button"
                   onClick={() => changePage('Dashboard')}
@@ -827,3 +731,4 @@ function App() {
 }
 
 export default App;
+```
