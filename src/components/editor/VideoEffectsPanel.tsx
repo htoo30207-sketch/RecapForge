@@ -1,0 +1,379 @@
+
+import { useState } from 'react';
+
+export interface VideoEffectsSettings {
+  aspectRatio: '9:16' | '16:9' | '1:1' | '4:3' | 'custom';
+  zoom: number;
+  positionX: number;
+  positionY: number;
+  rotation: 0 | 90 | 180 | 270;
+  flipHorizontal: boolean;
+  flipVertical: boolean;
+  brightness: number;
+  contrast: number;
+  saturation: number;
+  blur: number;
+  watermarkEnabled: boolean;
+  watermarkText: string;
+  watermarkPosition: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+  watermarkOpacity: number;
+}
+
+interface VideoEffectsPanelProps {
+  onSettingsChange?: (settings: VideoEffectsSettings) => void;
+}
+
+const defaultSettings: VideoEffectsSettings = {
+  aspectRatio: '9:16',
+  zoom: 100,
+  positionX: 0,
+  positionY: 0,
+  rotation: 0,
+  flipHorizontal: false,
+  flipVertical: false,
+  brightness: 100,
+  contrast: 100,
+  saturation: 100,
+  blur: 0,
+  watermarkEnabled: false,
+  watermarkText: 'RecapForge',
+  watermarkPosition: 'bottom-right',
+  watermarkOpacity: 70,
+};
+
+export default function VideoEffectsPanel({
+  onSettingsChange,
+}: VideoEffectsPanelProps) {
+  const [settings, setSettings] =
+    useState<VideoEffectsSettings>(defaultSettings);
+
+  const update = <K extends keyof VideoEffectsSettings>(
+    key: K,
+    value: VideoEffectsSettings[K]
+  ) => {
+    setSettings((previous) => {
+      const updated = { ...previous, [key]: value };
+      onSettingsChange?.(updated);
+      return updated;
+    });
+  };
+
+  const resetSettings = () => {
+    setSettings(defaultSettings);
+    onSettingsChange?.(defaultSettings);
+  };
+
+  const transform = [
+    `scale(${settings.zoom / 100})`,
+    `translate(${settings.positionX}px, ${settings.positionY}px)`,
+    `rotate(${settings.rotation}deg)`,
+    `scaleX(${settings.flipHorizontal ? -1 : 1})`,
+    `scaleY(${settings.flipVertical ? -1 : 1})`,
+  ].join(' ');
+
+  const filter = [
+    `brightness(${settings.brightness}%)`,
+    `contrast(${settings.contrast}%)`,
+    `saturate(${settings.saturation}%)`,
+    `blur(${settings.blur}px)`,
+  ].join(' ');
+
+  return (
+    <section className="space-y-5 rounded-2xl border border-white/10 bg-[#11111b] p-5 text-white">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold">Video Effects Studio</h2>
+          <p className="mt-1 text-sm text-gray-400">
+            Video Crop, Transform နှင့် Visual Effects များကို ပြင်ဆင်ပါ။
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={resetSettings}
+          className="rounded-lg border border-white/10 px-3 py-2 text-sm hover:bg-white/5"
+        >
+          Reset All
+        </button>
+      </div>
+
+      <div className="space-y-3 rounded-xl border border-white/10 bg-white/5 p-4">
+        <h3 className="font-semibold">Preview Simulation</h3>
+
+        <div className="flex min-h-56 items-center justify-center overflow-hidden rounded-lg bg-black p-4">
+          <div
+            className="relative flex items-center justify-center overflow-hidden bg-gradient-to-br from-purple-900 to-gray-800"
+            style={{
+              width: settings.aspectRatio === '16:9' ? 280 : 170,
+              aspectRatio:
+                settings.aspectRatio === '9:16'
+                  ? '9 / 16'
+                  : settings.aspectRatio === '1:1'
+                    ? '1 / 1'
+                    : settings.aspectRatio === '4:3'
+                      ? '4 / 3'
+                      : '16 / 9',
+              filter,
+              transform,
+            }}
+          >
+            <span className="text-center text-sm font-bold">
+              Video Preview
+            </span>
+
+            {settings.watermarkEnabled && (
+              <span
+                className={`absolute max-w-[80%] truncate text-xs font-bold ${
+                  settings.watermarkPosition === 'top-left'
+                    ? 'left-2 top-2'
+                    : settings.watermarkPosition === 'top-right'
+                      ? 'right-2 top-2'
+                      : settings.watermarkPosition === 'bottom-left'
+                        ? 'bottom-2 left-2'
+                        : 'bottom-2 right-2'
+                }`}
+                style={{ opacity: settings.watermarkOpacity / 100 }}
+              >
+                {settings.watermarkText}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <p className="text-xs text-gray-500">
+          ဤနေရာသည် Effect Preview Simulation ဖြစ်ပြီး မူရင်းဗီဒီယိုကို
+          တကယ်ပြင်ဆင်ထားခြင်း မဟုတ်သေးပါ။
+        </p>
+      </div>
+
+      <div className="space-y-3 rounded-xl bg-white/5 p-4">
+        <h3 className="font-semibold">Crop & Aspect Ratio</h3>
+
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          {(['9:16', '16:9', '1:1', '4:3', 'custom'] as const).map(
+            (ratio) => (
+              <button
+                key={ratio}
+                type="button"
+                onClick={() => update('aspectRatio', ratio)}
+                className={`rounded-lg border px-3 py-3 text-sm ${
+                  settings.aspectRatio === ratio
+                    ? 'border-purple-500 bg-purple-500/20 text-purple-300'
+                    : 'border-white/10 bg-black/20'
+                }`}
+              >
+                {ratio === 'custom' ? 'Custom' : ratio}
+              </button>
+            )
+          )}
+        </div>
+      </div>
+
+      <div className="space-y-4 rounded-xl bg-white/5 p-4">
+        <h3 className="font-semibold">Zoom & Position</h3>
+
+        <div>
+          <div className="mb-2 flex justify-between text-sm">
+            <label>Zoom</label>
+            <span className="text-purple-300">{settings.zoom}%</span>
+          </div>
+          <input
+            type="range"
+            min="50"
+            max="300"
+            value={settings.zoom}
+            onChange={(event) =>
+              update('zoom', Number(event.target.value))
+            }
+            className="w-full accent-purple-500"
+          />
+        </div>
+
+        <div>
+          <div className="mb-2 flex justify-between text-sm">
+            <label>Horizontal Position</label>
+            <span className="text-purple-300">{settings.positionX}px</span>
+          </div>
+          <input
+            type="range"
+            min="-200"
+            max="200"
+            value={settings.positionX}
+            onChange={(event) =>
+              update('positionX', Number(event.target.value))
+            }
+            className="w-full accent-purple-500"
+          />
+        </div>
+
+        <div>
+          <div className="mb-2 flex justify-between text-sm">
+            <label>Vertical Position</label>
+            <span className="text-purple-300">{settings.positionY}px</span>
+          </div>
+          <input
+            type="range"
+            min="-200"
+            max="200"
+            value={settings.positionY}
+            onChange={(event) =>
+              update('positionY', Number(event.target.value))
+            }
+            className="w-full accent-purple-500"
+          />
+        </div>
+      </div>
+
+      <div className="space-y-3 rounded-xl bg-white/5 p-4">
+        <h3 className="font-semibold">Rotation & Flip</h3>
+
+        <div className="grid grid-cols-4 gap-2">
+          {([0, 90, 180, 270] as const).map((angle) => (
+            <button
+              key={angle}
+              type="button"
+              onClick={() => update('rotation', angle)}
+              className={`rounded-lg border py-3 text-sm ${
+                settings.rotation === angle
+                  ? 'border-purple-500 bg-purple-500/20'
+                  : 'border-white/10'
+              }`}
+            >
+              {angle}°
+            </button>
+          ))}
+        </div>
+
+        <label className="flex items-center justify-between text-sm">
+          Flip Horizontal
+          <input
+            type="checkbox"
+            checked={settings.flipHorizontal}
+            onChange={(event) =>
+              update('flipHorizontal', event.target.checked)
+            }
+            className="accent-purple-500"
+          />
+        </label>
+
+        <label className="flex items-center justify-between text-sm">
+          Flip Vertical
+          <input
+            type="checkbox"
+            checked={settings.flipVertical}
+            onChange={(event) =>
+              update('flipVertical', event.target.checked)
+            }
+            className="accent-purple-500"
+          />
+        </label>
+      </div>
+
+      <div className="space-y-4 rounded-xl bg-white/5 p-4">
+        <h3 className="font-semibold">Color & Visual Effects</h3>
+
+        {([
+          ['brightness', 'Brightness', 0, 200],
+          ['contrast', 'Contrast', 0, 200],
+          ['saturation', 'Saturation', 0, 200],
+          ['blur', 'Blur', 0, 20],
+        ] as const).map(([key, label, min, max]) => (
+          <div key={key}>
+            <div className="mb-2 flex justify-between text-sm">
+              <label>{label}</label>
+              <span className="text-purple-300">
+                {settings[key]}{key === 'blur' ? 'px' : '%'}
+              </span>
+            </div>
+
+            <input
+              type="range"
+              min={min}
+              max={max}
+              value={settings[key]}
+              onChange={(event) =>
+                update(key, Number(event.target.value))
+              }
+              className="w-full accent-purple-500"
+            />
+          </div>
+        ))}
+      </div>
+
+      <div className="space-y-4 rounded-xl bg-white/5 p-4">
+        <h3 className="font-semibold">Logo & Watermark</h3>
+
+        <label className="flex items-center justify-between text-sm">
+          Enable Watermark
+          <input
+            type="checkbox"
+            checked={settings.watermarkEnabled}
+            onChange={(event) =>
+              update('watermarkEnabled', event.target.checked)
+            }
+            className="accent-purple-500"
+          />
+        </label>
+
+        {settings.watermarkEnabled && (
+          <>
+            <input
+              value={settings.watermarkText}
+              onChange={(event) =>
+                update('watermarkText', event.target.value)
+              }
+              placeholder="Watermark Text"
+              className="w-full rounded-lg border border-white/10 bg-black/30 p-3 text-sm"
+            />
+
+            <div>
+              <label className="mb-2 block text-xs text-gray-400">
+                Watermark Position
+              </label>
+              <select
+                value={settings.watermarkPosition}
+                onChange={(event) =>
+                  update(
+                    'watermarkPosition',
+                    event.target.value as VideoEffectsSettings['watermarkPosition']
+                  )
+                }
+                className="w-full rounded-lg border border-white/10 bg-[#191925] p-3 text-sm"
+              >
+                <option value="top-left">Top Left</option>
+                <option value="top-right">Top Right</option>
+                <option value="bottom-left">Bottom Left</option>
+                <option value="bottom-right">Bottom Right</option>
+              </select>
+            </div>
+
+            <div>
+              <div className="mb-2 flex justify-between text-sm">
+                <label>Watermark Opacity</label>
+                <span className="text-purple-300">
+                  {settings.watermarkOpacity}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min="0"
+                max="100"
+                value={settings.watermarkOpacity}
+                onChange={(event) =>
+                  update('watermarkOpacity', Number(event.target.value))
+                }
+                className="w-full accent-purple-500"
+              />
+            </div>
+          </>
+        )}
+      </div>
+
+      <p className="rounded-xl border border-yellow-500/20 bg-yellow-500/5 p-3 text-xs leading-6 text-yellow-200">
+        သတိပြုရန်။ ဒီ Panel သည် Editing Settings နှင့် Preview Simulation
+        ကိုသာ ပေးထားပါတယ်။ တကယ့် Video Crop၊ Blur၊ Mask၊ Logo Overlay
+        နှင့် MP4 Rendering အတွက် FFmpeg Backend ချိတ်ဆက်ရန် လိုအပ်ပါတယ်။
+      </p>
+    </section>
+  );
+}
