@@ -135,12 +135,18 @@ function App() {
   const [showStyles, setShowStyles] = useState(false);
   const [projects, setProjects] = useState<RecapProject[]>([]);
 
-  function refreshProjects() {
-    setProjects(projectService.getAll());
+  async function refreshProjects() {
+    try {
+      const projectData = await projectService.getAll();
+      setProjects(projectData);
+    } catch (error) {
+      console.error('Failed to load projects:', error);
+      setProjects([]);
+    }
   }
 
   useEffect(() => {
-    refreshProjects();
+    void refreshProjects();
   }, [activePage]);
 
   const navigation = [
@@ -693,7 +699,7 @@ function App() {
           {activePage === 'My Projects' && (
             <ProjectManager
               onBack={() => changePage('Dashboard')}
-              onOpenProject={() => refreshProjects()}
+              onOpenProject={() => void refreshProjects()}
             />
           )}
 
@@ -734,4 +740,5 @@ function App() {
 }
 
 export default App;
+
 
