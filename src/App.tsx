@@ -36,6 +36,7 @@ import {
 
 import ProjectManager from './components/projects/ProjectManager';
 import { projectService } from './services/projectService';
+import type { ImportedVideo } from './services/videoService';
 import type { RecapProject } from './types/project';
 
 type ToolItem = {
@@ -134,6 +135,23 @@ function App() {
   const [selectedTone, setSelectedTone] = useState('Deep');
   const [showStyles, setShowStyles] = useState(false);
   const [projects, setProjects] = useState<RecapProject[]>([]);
+
+  // Keep the imported video available when changing workspace pages.
+  const [importedVideo, setImportedVideo] =
+    useState<ImportedVideo | null>(null);
+
+  const [activeVideoProject, setActiveVideoProject] =
+    useState<RecapProject | null>(null);
+
+  // App owns the preview URL and releases it when the video is replaced
+  // or when the App is unmounted.
+  useEffect(() => {
+    return () => {
+      if (importedVideo?.previewUrl) {
+        URL.revokeObjectURL(importedVideo.previewUrl);
+      }
+    };
+  }, [importedVideo]);
 
   async function refreshProjects() {
     try {
@@ -699,12 +717,81 @@ function App() {
           {activePage === 'My Projects' && (
             <ProjectManager
               onBack={() => changePage('Dashboard')}
-              onOpenProject={() => void refreshProjects()}
+              onOpenProject={(project) => {
+                setActiveVideoProject(project);
+
+                if (activeVideoProject?.id !== project.id) {
+                  setImportedVideo(null);
+                }
+
+                void refreshProjects();
+              }}
+              onVideoImported={(video, project) => {
+                setImportedVideo(video);
+                setActiveVideoProject(project);
+              }}
             />
           )}
 
+          {activePage === 'Scene Detector' && (
+            <section className="page-placeholder panel">
+              <div className="placeholder-icon">
+                <Clapperboard size={30} />
+              </div>
+
+              <h1>Scene Detector</h1>
+
+              {importedVideo && activeVideoProject ? (
+                <>
+                  <p>
+                    Selected project: {activeVideoProject.name}
+                  </p>
+                  <p>
+                    Imported video: {importedVideo.name}
+                  </p>
+                  <p>
+                    Duration:{' '}
+                    {Math.floor(importedVideo.duration / 60)}:
+                    {String(
+                      Math.floor(importedVideo.duration % 60)
+                    ).padStart(2, '0')}
+                  </p>
+                  <video
+                    src={importedVideo.previewUrl}
+                    controls
+                    playsInline
+                    style={{
+                      width: '100%',
+                      maxWidth: '720px',
+                      borderRadius: '12px',
+                      marginTop: '16px',
+                    }}
+                  />
+                  <p>
+                    Video is connected. Automatic scene detection
+                    will be added in the next step.
+                  </p>
+                </>
+              ) : (
+                <p>
+                  Please open My Projects and import a movie video
+                  first. Then return to Scene Detector.
+                </p>
+              )}
+
+              <button
+                className="primary-button"
+                onClick={() => changePage('My Projects')}
+              >
+                <FolderOpen size={17} />
+                Open My Projects
+              </button>
+            </section>
+          )}
+
           {activePage !== 'Dashboard' &&
-            activePage !== 'My Projects' && (
+            activePage !== 'My Projects' &&
+            activePage !== 'Scene Detector' && (
               <section className="page-placeholder panel">
                 <div className="placeholder-icon">
                   <WandSparkles size={30} />
@@ -740,5 +827,3 @@ function App() {
 }
 
 export default App;
-
-
