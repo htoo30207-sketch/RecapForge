@@ -1,5 +1,5 @@
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   FolderPlus,
   Film,
@@ -20,16 +20,16 @@ import {
 import type {
   RecapProject,
   ProjectHistoryItem
-} from '../../types/project';
+} from '../types/project';
 
-import { projectService } from '../../services/projectService';
+import { projectService } from '../services/projectService';
 
 import {
   importVideo,
   formatFileSize,
   formatDuration,
   type ImportedVideo
-} from '../../services/videoService';
+} from '../services/videoService';
 
 interface ProjectManagerProps {
   onBack?: () => void;
@@ -52,17 +52,49 @@ export default function ProjectManager({
   const [video, setVideo] = useState<ImportedVideo | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  function refreshData() {
-    setProjects(projectService.getAll());
-    setHistory(projectService.getHistory());
-  }
+  // Backend API မှ Project နှင့် History ရယူရန်
+  const refreshData = useCallback(async () => {
+    setLoading(true);
+
+    try {
+      const [projectData, historyData] = await Promise.all([
+        projectService.getAll(),
+        projectService.getHistory()
+      ]);
+
+      setProjects(projectData);
+      setHistory(historyData);
+
+      if (activeProject) {
+        const updated = projectData.find(
+          (project) => project.id === activeProject.id
+        );
+
+        if (updated) {
+          setActiveProject(updated);
+        }
+      }
+
+      setError('');
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Backend API မှ Data ရယူလို့မရပါ။'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [activeProject]);
 
   useEffect(() => {
-    refreshData();
+    void refreshData();
   }, []);
 
+  // Video Preview URL ကို ရှင်းလင်းရန်
   useEffect(() => {
     return () => {
       if (video?.previewUrl) {
@@ -75,73 +107,106 @@ export default function ProjectManager({
     project.name.toLowerCase().includes(search.toLowerCase())
   );
 
-  function createProject() {
+  // Project အသစ်ဖန်တီးရန်
+  async function createProject() {
     if (!projectName.trim()) {
       setError('Project နာမည်ထည့်ပေးပါ။');
       return;
     }
 
+    setLoading(true);
+    setError('');
+
     try {
-      projectService.create({
-        name: projectName,
-        description
+      await projectService.create({
+        name: projectName.trim(),
+        description: description.trim()
       });
 
       setProjectName('');
       setDescription('');
       setShowCreate(false);
-      setError('');
-      refreshData();
-    } catch {
-      setError('Project ဖန်တီးလို့မရပါ။ Browser Storage ကိုစစ်ပါ။');
+
+      await refreshData();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Project ဖန်တီးလို့မရပါ။'
+      );
+    } finally {
+      setLoading(false);
     }
   }
 
   function startEditing(project: RecapProject) {
     setEditingId(project.id);
     setEditName(project.name);
+    setError('');
   }
 
-  function saveEdit(id: string) {
+  // Project အမည်ပြင်ရန်
+  async function saveEdit(id: string) {
     if (!editName.trim()) {
       setError('Project နာမည်အလွတ်မဖြစ်ရပါ။');
       return;
     }
 
+    setLoading(true);
+    setError('');
+
     try {
-      projectService.update(id, {
-        name: editName
+      await projectService.update(id, {
+        name: editName.trim()
       });
 
       setEditingId(null);
       setEditName('');
-      setError('');
-      refreshData();
-    } catch {
-      setError('Project ပြင်ဆင်မှု မအောင်မြင်ပါ။');
+
+      await refreshData();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Project ပြင်ဆင်မှု မအောင်မြင်ပါ။'
+      );
+    } finally {
+      setLoading(false);
     }
   }
 
-  function deleteProject(project: RecapProject) {
+  // Project ဖျက်ရန်
+  async function deleteProject(project: RecapProject) {
     const confirmed = window.confirm(
       `"${project.name}" ကို ဖျက်မှာသေချာပါသလား။`
     );
 
     if (!confirmed) return;
 
+    setLoading(true);
+    setError('');
+
     try {
-      projectService.delete(project.id);
+      await projectService.delete(project.id);
 
       if (activeProject?.id === project.id) {
         setActiveProject(null);
+        setVideo(null);
       }
 
-      refreshData();
-    } catch {
-      setError('Project ဖျက်လို့မရပါ။');
+      await refreshData();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Project ဖျက်လို့မရပါ။'
+      );
+    } finally {
+      setLoading(false);
     }
   }
 
+  // Video Import နှင့် Metadata ကို Backend သို့ပို့ရန်
   async function handleVideoSelect(
     event: React.ChangeEvent<HTMLInputElement>
   ) {
@@ -155,21 +220,20 @@ export default function ProjectManager({
     try {
       const imported = await importVideo(file);
 
-      projectService.saveVideo(activeProject.id, {
-        name: imported.name,
-        size: imported.size,
-        type: imported.type,
-        duration: imported.duration
-      });
+      const updatedProject = await projectService.saveVideo(
+        activeProject.id,
+        {
+          name: imported.name,
+          size: imported.size,
+          type: imported.type,
+          duration: imported.duration
+        }
+      );
 
       setVideo(imported);
-      refreshData();
+      setActiveProject(updatedProject);
 
-      const updatedProject = projectService.getById(activeProject.id);
-
-      if (updatedProject) {
-        setActiveProject(updatedProject);
-      }
+      await refreshData();
     } catch (err) {
       setError(
         err instanceof Error
@@ -187,6 +251,7 @@ export default function ProjectManager({
 
   function openProject(project: RecapProject) {
     setActiveProject(project);
+    setVideo(null);
     setError('');
 
     if (onOpenProject) {
@@ -200,13 +265,27 @@ export default function ProjectManager({
     setError('');
   }
 
-  function clearHistory() {
+  // History အားလုံးဖျက်ရန်
+  async function clearHistory() {
     if (!window.confirm('Project History အားလုံးကို ဖျက်မှာလား။')) {
       return;
     }
 
-    projectService.clearHistory();
-    refreshData();
+    setLoading(true);
+    setError('');
+
+    try {
+      await projectService.clearHistory();
+      await refreshData();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'History ဖျက်လို့မရပါ။'
+      );
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (
@@ -290,6 +369,7 @@ export default function ProjectManager({
             onChange={(event) => setSearch(event.target.value)}
             placeholder="Search your projects..."
           />
+
           {search && (
             <button onClick={() => setSearch('')}>
               <X size={16} />
@@ -299,8 +379,9 @@ export default function ProjectManager({
 
         <button
           className="pm-refresh"
-          onClick={refreshData}
+          onClick={() => void refreshData()}
           title="Refresh projects"
+          disabled={loading}
         >
           <RefreshCw size={17} />
         </button>
@@ -336,16 +417,18 @@ export default function ProjectManager({
               <button
                 className="pm-secondary-button"
                 onClick={() => setShowCreate(false)}
+                disabled={loading}
               >
                 Cancel
               </button>
 
               <button
                 className="pm-primary-button"
-                onClick={createProject}
+                onClick={() => void createProject()}
+                disabled={loading}
               >
                 <Save size={17} />
-                Create Project
+                {loading ? 'Creating...' : 'Create Project'}
               </button>
             </div>
           </div>
@@ -359,6 +442,7 @@ export default function ProjectManager({
               <button className="pm-back" onClick={closeProject}>
                 ← All Projects
               </button>
+
               <h2>{activeProject.name}</h2>
               <p>{activeProject.description || 'Movie recap project'}</p>
             </div>
@@ -411,13 +495,16 @@ export default function ProjectManager({
             <div className="pm-upload-box">
               <FileVideo size={40} />
               <h3>{activeProject.videoName}</h3>
+
               <p>
                 Previously imported video information is saved.
                 Select the video again to preview it.
               </p>
+
               <button
                 className="pm-primary-button"
                 onClick={() => fileInputRef.current?.click()}
+                disabled={loading}
               >
                 <Upload size={17} />
                 Select Video Again
@@ -427,9 +514,11 @@ export default function ProjectManager({
             <div className="pm-upload-box">
               <Upload size={42} />
               <h3>Import Your Movie</h3>
+
               <p>
                 Select MP4, WebM, MOV or MKV video from your device.
               </p>
+
               <button
                 className="pm-primary-button"
                 onClick={() => fileInputRef.current?.click()}
@@ -448,12 +537,19 @@ export default function ProjectManager({
             <span>{filteredProjects.length} projects</span>
           </div>
 
-          {filteredProjects.length === 0 ? (
+          {loading && projects.length === 0 ? (
+            <div className="pm-empty">
+              <RefreshCw size={35} />
+              <h3>Loading Projects...</h3>
+            </div>
+          ) : filteredProjects.length === 0 ? (
             <div className="pm-empty">
               <Film size={45} />
+
               <h3>
                 {search ? 'No matching projects' : 'No Projects Yet'}
               </h3>
+
               <p>
                 Create your first project and start making movie recaps.
               </p>
@@ -474,6 +570,7 @@ export default function ProjectManager({
                 <article className="pm-project-card" key={project.id}>
                   <div className="pm-project-cover">
                     <Film size={38} />
+
                     <span className={`pm-status ${project.status}`}>
                       {project.status}
                     </span>
@@ -484,16 +581,17 @@ export default function ProjectManager({
                       <div className="pm-edit-row">
                         <input
                           value={editName}
-                          onChange={(event) =>
-                            setEditName(event.target.value)
-                          }
+                          onChange={(event) => setEditName(event.target.value)}
                         />
+
                         <button
-                          onClick={() => saveEdit(project.id)}
+                          onClick={() => void saveEdit(project.id)}
                           title="Save name"
+                          disabled={loading}
                         >
                           <Save size={17} />
                         </button>
+
                         <button
                           onClick={() => setEditingId(null)}
                           title="Cancel"
@@ -514,8 +612,9 @@ export default function ProjectManager({
                           </button>
 
                           <button
-                            onClick={() => deleteProject(project)}
+                            onClick={() => void deleteProject(project)}
                             title="Delete project"
+                            disabled={loading}
                           >
                             <Trash2 size={16} />
                           </button>
@@ -564,7 +663,8 @@ export default function ProjectManager({
           {history.length > 0 && (
             <button
               className="pm-clear-history"
-              onClick={clearHistory}
+              onClick={() => void clearHistory()}
+              disabled={loading}
             >
               Clear History
             </button>
