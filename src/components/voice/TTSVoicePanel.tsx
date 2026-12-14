@@ -1,0 +1,154 @@
+
+import { useState } from 'react';
+
+export const MYANMAR_VOICES = [
+  {
+    id: 'my-MM-ThihaNeural',
+    name: 'Thiha',
+    gender: 'Male',
+  },
+  {
+    id: 'my-MM-NilarNeural',
+    name: 'Nilar',
+    gender: 'Female',
+  },
+] as const;
+
+interface TTSVoicePanelProps {
+  onGenerate: (settings: {
+    voice: string;
+    rate: number;
+    pitch: number;
+    volume: number;
+    text: string;
+  }) => void;
+  isGenerating?: boolean;
+}
+
+export default function TTSVoicePanel({
+  onGenerate,
+  isGenerating = false,
+}: TTSVoicePanelProps) {
+  const [voice, setVoice] = useState<string>(MYANMAR_VOICES[0].id);
+  const [rate, setRate] = useState(1);
+  const [pitch, setPitch] = useState(0);
+  const [volume, setVolume] = useState(100);
+  const [text, setText] = useState('');
+
+  const handleGenerate = () => {
+    if (!text.trim()) {
+      alert('အသံထုတ်ရန် စာသားထည့်ပါ။');
+      return;
+    }
+
+    onGenerate({ voice, rate, pitch, volume, text });
+  };
+
+  return (
+    <section className="w-full rounded-2xl border border-white/10 bg-[#15151f] p-5">
+      <h2 className="text-lg font-bold text-white">
+        Myanmar AI Voice Studio
+      </h2>
+      <p className="mt-1 text-sm text-gray-400">
+        မြန်မာဘာသာ Recap အသံထုတ်ရန်
+      </p>
+
+      <div className="mt-5 space-y-4">
+        <div>
+          <label className="mb-2 block text-sm text-gray-400">
+            Myanmar Voice
+          </label>
+
+          <select
+            value={voice}
+            onChange={(e) => setVoice(e.target.value)}
+            className="w-full rounded-lg border border-white/10 bg-[#09090f] p-3 text-white"
+          >
+            {MYANMAR_VOICES.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name} — {item.gender}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <div className="mb-2 flex justify-between text-sm">
+            <label className="text-gray-400">Speaking Rate</label>
+            <span className="text-violet-400">{rate.toFixed(2)}x</span>
+          </div>
+
+          <input
+            type="range"
+            min="0.75"
+            max="1.5"
+            step="0.05"
+            value={rate}
+            onChange={(e) => setRate(Number(e.target.value))}
+            className="w-full accent-violet-500"
+          />
+        </div>
+
+        <div>
+          <div className="mb-2 flex justify-between text-sm">
+            <label className="text-gray-400">Pitch</label>
+            <span className="text-violet-400">{pitch}</span>
+          </div>
+
+          <input
+            type="range"
+            min="-20"
+            max="20"
+            value={pitch}
+            onChange={(e) => setPitch(Number(e.target.value))}
+            className="w-full accent-violet-500"
+          />
+        </div>
+
+        <div>
+          <div className="mb-2 flex justify-between text-sm">
+            <label className="text-gray-400">Volume</label>
+            <span className="text-violet-400">{volume}%</span>
+          </div>
+
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={volume}
+            onChange={(e) => setVolume(Number(e.target.value))}
+            className="w-full accent-violet-500"
+          />
+        </div>
+
+        <div>
+          <label className="mb-2 block text-sm text-gray-400">
+            Recap Script
+          </label>
+
+          <textarea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            rows={7}
+            placeholder="မြန်မာဘာသာ Recap Script ထည့်ပါ..."
+            className="w-full rounded-xl border border-white/10 bg-[#09090f] p-4 text-sm text-white outline-none focus:border-violet-500"
+          />
+        </div>
+
+        <button
+          type="button"
+          onClick={handleGenerate}
+          disabled={isGenerating || !text.trim()}
+          className="w-full rounded-xl bg-violet-600 p-4 font-semibold text-white hover:bg-violet-500 disabled:opacity-50"
+        >
+          {isGenerating ? 'Generating Voice...' : 'Generate Myanmar Voice'}
+        </button>
+      </div>
+
+      <p className="mt-4 text-xs leading-5 text-gray-500">
+        TTS အသံထုတ်လုပ်မှုအတွက် Backend ချိတ်ဆက်ရန် လိုအပ်ပါတယ်။
+        Thiha နှင့် Nilar သည် Microsoft Edge TTS voice IDs များဖြစ်ပါတယ်။
+      </p>
+    </section>
+  );
+}
