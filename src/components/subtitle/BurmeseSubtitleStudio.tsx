@@ -54,16 +54,14 @@ export default function BurmeseSubtitleStudio({
 
   useEffect(() => {
     if (!initialSubtitles.length) return;
-    setSubtitles((current) => {
-      const existingIds = new Set(current.map((cue) => cue.id));
-      const additions = initialSubtitles.filter((cue) => !existingIds.has(cue.id));
-      if (!additions.length) return current;
-      const merged = [...current, ...additions].sort((a, b) => a.start - b.start);
-      onSubtitlesChange?.(merged);
-      return merged;
-    });
+    const existingIds = new Set(subtitles.map((cue) => cue.id));
+    const additions = initialSubtitles.filter((cue) => !existingIds.has(cue.id));
+    if (!additions.length) return;
+    const merged = [...subtitles, ...additions].sort((a, b) => a.start - b.start);
+    setSubtitles(merged);
     setSelectedId((currentId) => currentId || initialSubtitles[0].id);
-  }, [initialSubtitles, onSubtitlesChange]);
+    onSubtitlesChange?.(merged);
+  }, [initialSubtitles, onSubtitlesChange, subtitles]);
 
   useLayoutEffect(() => {
     const box = previewBoxRef.current;
