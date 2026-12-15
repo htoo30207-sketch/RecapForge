@@ -1561,6 +1561,33 @@ type PendingExportDownload = {
   createdAt: number;
 };
 const pendingExportDownloads = new Map<string, PendingExportDownload>();
+type PendingExportUpload = {
+  projectId: string;
+  filePath: string;
+  fileName: string;
+  contentType: string;
+  totalBytes: number;
+  receivedBytes: number;
+  createdAt: number;
+  complete: boolean;
+  uploading: boolean;
+};
+const pendingExportUploads = new Map<string, PendingExportUpload>();
+const EXPORT_UPLOAD_TTL_MS = 2 * 60 * 60 * 1000;
+const EXPORT_UPLOAD_CHUNK_SIZE = 16 * 1024 * 1024;
+
+function cleanupExpiredExportUploads(now = Date.now()): void {
+  for (const [token, entry] of pendingExportUploads) {
+    if (!entry.uploading && now - entry.createdAt > EXPORT_UPLOAD_TTL_MS) {
+      pendingExportUploads.delete(token);
+      void unlink(entry.filePath).catch(() => undefined);
+    }
+  }
+}
+
+const exportUploadCleanupTimer = setInterval(cleanupExpiredExportUploads, 15 * 60 * 1000);
+exportUploadCleanupTimer.unref();
+
 const EXPORT_DOWNLOAD_TTL_MS = 2 * 60 * 60 * 1000;
 
 function cleanupExpiredExportDownloads(now = Date.now()): void {
@@ -1790,10 +1817,163 @@ app.post('/api/projects/:id/export-logo', async (req: Request, res: Response) =>
   }
 });
 
+// ======================================================
+// CHUNKED SOURCE VIDEO UPLOAD
+// Each request stays below Cloudflare's 100MB Free-plan body limit.
+// ======================================================
+
+app.post('/api/projects/:id/export-upload', async (req: Request, res: Response) => {
+  const project = findProject(String(req.params.id));
+  if (!project) {
+    res.status(404).json({ success: false, error: 'Project ကို မတွေ့ပါ။' });
+    return;
+  }
+
+  const fileName = String(req.body?.fileName || '').trim().slice(0, 255);
+  const contentType = String(req.body?.contentType || '').split(';')[0].trim().toLowerCase();
+  const totalBytes = Number(req.body?.size);
+  const extension = fileName.split('.').pop()?.toLowerCase() || '';
+  const mimeByExtension: Record<string, string> = {
+    mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime',
+    mkv: 'video/x-matroska', mpeg: 'video/mpeg', mpg: 'video/mpeg',
+    avi: 'video/x-msvideo', flv: 'video/x-flv', wmv: 'video/x-ms-wmv',
+    '3gp': 'video/3gpp'
+  };
+  const mimeType = getVideoMimeType(contentType) || mimeByExtension[extension];
+
+  if (!fileName || !mimeType || !Number.isSafeInteger(totalBytes) || totalBytes <= 0 || totalBytes > MAX_VIDEO_SIZE) {
+    res.status(400).json({ success: false, error: 'Video ဖိုင်အမည်၊ Format သို့မဟုတ် အရွယ်အစား မမှန်ပါ။ အများဆုံး 2GB အထိသာ ခွင့်ပြုပါတယ်။' });
+    return;
+  }
+
+  try {
+    await runFfmpeg(['-hide_banner', '-version']);
+    await checkFfprobeAvailable();
+  } catch (error) {
+    console.error('Chunked export upload preflight failed:', error);
+    res.status(503).json({ success: false, error: 'Backend မှာ FFmpeg/FFprobe အဆင်သင့်မဖြစ်သေးပါ။' });
+    return;
+  }
+
+  cleanupExpiredExportUploads();
+  const uploadId = randomUUID();
+  const filePath = join(tmpdir(), `recapforge-upload-${uploadId}-input`);
+  pendingExportUploads.set(uploadId, {
+    projectId: project.id,
+    filePath,
+    fileName,
+    contentType: mimeType,
+    totalBytes,
+    receivedBytes: 0,
+    createdAt: Date.now(),
+    complete: false,
+    uploading: false
+  });
+
+  res.status(201).json({
+    success: true,
+    uploadId,
+    chunkSizeBytes: EXPORT_UPLOAD_CHUNK_SIZE,
+    totalBytes
+  });
+});
+
+app.put('/api/projects/:id/export-upload/:uploadId', async (req: Request, res: Response) => {
+  cleanupExpiredExportUploads();
+  const projectId = String(req.params.id);
+  const uploadId = String(req.params.uploadId);
+  const entry = pendingExportUploads.get(uploadId);
+
+  if (!entry || entry.projectId !== projectId) {
+    res.status(404).json({ success: false, error: 'Video Upload Session မတွေ့ပါ။ Upload ကို ပြန်စပါ။' });
+    return;
+  }
+  if (entry.complete) {
+    res.status(409).json({ success: false, error: 'Video Upload ပြီးဆုံးပြီးသား ဖြစ်ပါတယ်။ Export ကို ဆက်လုပ်ပါ။' });
+    return;
+  }
+  if (entry.uploading) {
+    res.status(409).json({ success: false, error: 'Video အပိုင်းတစ်ခု Upload လုပ်နေဆဲ ဖြစ်ပါတယ်။' });
+    return;
+  }
+
+  const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(String(req.headers['content-range'] || '').trim());
+  if (!range) {
+    res.status(400).json({ success: false, error: 'Video Upload Content-Range မမှန်ပါ။' });
+    return;
+  }
+
+  const start = Number(range[1]);
+  const end = Number(range[2]);
+  const total = Number(range[3]);
+  const expectedChunkBytes = end - start + 1;
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || total !== entry.totalBytes ||
+      start !== entry.receivedBytes || end < start || end >= total ||
+      expectedChunkBytes <= 0 || expectedChunkBytes > EXPORT_UPLOAD_CHUNK_SIZE) {
+    res.status(416).json({ success: false, error: 'Video Upload အပိုင်းအစ အစီအစဉ် မမှန်ပါ။ ပြန်စတင်ပါ။' });
+    return;
+  }
+
+  entry.uploading = true;
+  const chunkPath = join(tmpdir(), `recapforge-upload-${uploadId}-${start}.part`);
+  let chunkBytes = 0;
+  try {
+    const sizeGuard = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        chunkBytes += chunk.length;
+        if (chunkBytes > expectedChunkBytes) {
+          callback(new Error('Video Upload အပိုင်းအရွယ်အစား သတ်မှတ်ချက်ထက် ကျော်နေပါတယ်။'));
+          return;
+        }
+        callback(null, chunk);
+      }
+    });
+    await pipeline(req, sizeGuard, createWriteStream(chunkPath));
+    if (chunkBytes !== expectedChunkBytes) {
+      throw new Error('Video Upload အပိုင်းအပြည့် မရောက်သေးပါ။ ပြန် Upload လုပ်ပါ။');
+    }
+
+    await pipeline(
+      createReadStream(chunkPath),
+      createWriteStream(entry.filePath, { flags: start === 0 ? 'w' : 'a' })
+    );
+    entry.receivedBytes += chunkBytes;
+    entry.createdAt = Date.now();
+    entry.complete = entry.receivedBytes === entry.totalBytes;
+    res.json({
+      success: true,
+      receivedBytes: entry.receivedBytes,
+      totalBytes: entry.totalBytes,
+      complete: entry.complete
+    });
+  } catch (error) {
+    pendingExportUploads.delete(uploadId);
+    await unlink(entry.filePath).catch(() => undefined);
+    const message = error instanceof Error ? error.message : 'Video Upload မအောင်မြင်ပါ။';
+    console.error(`Chunked video upload failed: upload=${uploadId}`, error);
+    res.status(message.includes('ကျော်နေပါတယ်') ? 413 : 400).json({ success: false, error: message });
+  } finally {
+    entry.uploading = false;
+    await unlink(chunkPath).catch(() => undefined);
+  }
+});
+
 app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
   const project = findProject(String(req.params.id));
   if (!project) {
     res.status(404).json({ success: false, error: 'Project ကို မတွေ့ပါ။' });
+    return;
+  }
+
+  const uploadToken = String(req.body?.uploadId || '');
+  const uploadEntry = uploadToken ? pendingExportUploads.get(uploadToken) : undefined;
+  if (uploadToken && (!uploadEntry || uploadEntry.projectId !== project.id || !uploadEntry.complete ||
+      uploadEntry.receivedBytes !== uploadEntry.totalBytes || uploadEntry.uploading)) {
+    res.status(400).json({ success: false, error: 'မူရင်း Video Upload မပြည့်စုံသေးပါ။ Video ကို ပြန် Upload လုပ်ပါ။' });
+    return;
+  }
+  if (!uploadToken && String(req.headers['content-type'] || '').includes('application/json')) {
+    res.status(400).json({ success: false, error: 'Export အတွက် Video Upload ID မရရှိပါ။' });
     return;
   }
 
@@ -1874,6 +2054,10 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
       pendingExportLogos.delete(logoToken);
       await unlink(logoEntry.filePath).catch(() => undefined);
     }
+    if (uploadEntry) {
+      pendingExportUploads.delete(uploadToken);
+      await unlink(uploadEntry.filePath).catch(() => undefined);
+    }
     res.status(503).json({
       success: false,
       error: 'ဒီ Server မှာ FFmpeg သို့မဟုတ် FFprobe မတပ်ဆင်ရသေးပါ။ Video ကို Upload မလုပ်မီ Hosting Server နှစ်ခုလုံးကို install လုပ်ပေးရန် လိုအပ်ပါတယ်။'
@@ -1882,25 +2066,33 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
   }
 
   const jobId = randomUUID();
-  const inputPath = join(tmpdir(), `recapforge-export-${jobId}-input`);
+  const inputPath = uploadEntry?.filePath || join(tmpdir(), `recapforge-export-${jobId}-input`);
   const outputPath = join(tmpdir(), `recapforge-export-${jobId}.${extension}`);
   let watermarkTextPath = '';
-  let receivedBytes = 0;
+  let receivedBytes = uploadEntry?.receivedBytes || 0;
   let keepOutputFile = false;
 
   try {
-    const sizeGuard = new Transform({
-      transform(chunk: Buffer, _encoding, callback) {
-        receivedBytes += chunk.length;
-        if (receivedBytes > MAX_VIDEO_SIZE) {
-          callback(new Error('Video ဖိုင်အရွယ်အစား 2GB ထက် ကျော်နေပါတယ်။'));
-          return;
-        }
-        callback(null, chunk);
+    if (uploadEntry) {
+      const uploadedStats = await stat(inputPath);
+      if (!uploadedStats.isFile() || uploadedStats.size !== uploadEntry.totalBytes) {
+        throw new Error('Upload လုပ်ထားသော Video ဖိုင် အပြည့်အစုံ မရရှိပါ။ ပြန် Upload လုပ်ပါ။');
       }
-    });
-    await pipeline(req, sizeGuard, createWriteStream(inputPath));
-    if (receivedBytes <= 0) throw new Error('Export လုပ်ရန် Video ဖိုင် မရရှိပါ။');
+      pendingExportUploads.delete(uploadToken);
+    } else {
+      const sizeGuard = new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          receivedBytes += chunk.length;
+          if (receivedBytes > MAX_VIDEO_SIZE) {
+            callback(new Error('Video ဖိုင်အရွယ်အစား 2GB ထက် ကျော်နေပါတယ်။'));
+            return;
+          }
+          callback(null, chunk);
+        }
+      });
+      await pipeline(req, sizeGuard, createWriteStream(inputPath));
+      if (receivedBytes <= 0) throw new Error('Export လုပ်ရန် Video ဖိုင် မရရှိပါ။');
+    }
 
     const height = resolution === '720p' ? 720 : 1080;
     const width = height * (platform === 'tiktok' || platform === 'shorts' ? 9 / 16 : 16 / 9);
