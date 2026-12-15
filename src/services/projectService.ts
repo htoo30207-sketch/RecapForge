@@ -6,7 +6,7 @@ import type {
   UpdateProjectInput
 } from '../types/project';
 
-const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+// Always use the same-origin Cloudflare Pages /api proxy.\nconst API_URL = '';
 
 interface ApiResponse<T> {
   success?: boolean;
