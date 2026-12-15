@@ -14,6 +14,7 @@ import {
 
 import type { RecapProject } from '../types/project';
 import type { ImportedVideo } from '../services/videoService';
+import { getProjectStorageItem, setProjectStorageItem, removeProjectStorageItem } from '../utils/projectStorage';
 
 interface ImportedBurmeseScene {
   id: string;
@@ -92,7 +93,7 @@ function formatTime(seconds?: number): string {
 }
 
 function readSavedScripts(key: string): Record<string, string> {
-  const saved = sessionStorage.getItem(key);
+  const saved = getProjectStorageItem(key);
   const result: Record<string, string> = {};
 
   if (!saved) return result;
@@ -120,7 +121,7 @@ function readSavedScripts(key: string): Record<string, string> {
 
 function readOriginalItems(key: string): OriginalScriptItem[] {
   try {
-    const saved = sessionStorage.getItem(key);
+    const saved = getProjectStorageItem(key);
 
     if (!saved) return [];
 
@@ -435,7 +436,7 @@ export default function ScriptStudio({
     setLoading(true);
 
     try {
-      const savedScenes = sessionStorage.getItem(
+      const savedScenes = getProjectStorageItem(
         `recapforge-scenes-${project.id}`
       );
 
@@ -449,7 +450,7 @@ export default function ScriptStudio({
 
       let restoredTranslations: Record<string, string> = {};
       try {
-        const savedTranslations = sessionStorage.getItem(
+        const savedTranslations = getProjectStorageItem(
           `recapforge-translations-${project.id}`
         );
         const parsedTranslations = savedTranslations ? JSON.parse(savedTranslations) : {};
@@ -526,7 +527,7 @@ export default function ScriptStudio({
       text: nextScripts[scene.id] || '',
     }));
 
-    sessionStorage.setItem(
+    setProjectStorageItem(
       scriptStorageKey,
       JSON.stringify(payload)
     );
@@ -651,7 +652,7 @@ export default function ScriptStudio({
     }
 
     try {
-      sessionStorage.setItem(
+      setProjectStorageItem(
         `recapforge-translations-${project.id}`,
         JSON.stringify(next)
       );
@@ -734,14 +735,14 @@ export default function ScriptStudio({
   function saveOriginalItems(items: OriginalScriptItem[]) {
     if (!project || !originalStorageKey) return;
 
-    sessionStorage.setItem(
+    setProjectStorageItem(
       originalStorageKey,
       JSON.stringify(items)
     );
 
     setOriginalItems(items);
     setImportedTranslations({});
-    sessionStorage.removeItem(`recapforge-translations-${project.id}`);
+    removeProjectStorageItem(`recapforge-translations-${project.id}`);
   }
 
   function downloadOriginalScript() {
@@ -782,7 +783,7 @@ export default function ScriptStudio({
     if (!project || !sceneStorageKey) return;
 
     try {
-      const saved = sessionStorage.getItem(sceneStorageKey);
+      const saved = getProjectStorageItem(sceneStorageKey);
 
       if (!saved) {
         setScenes([]);
