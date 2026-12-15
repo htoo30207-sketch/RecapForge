@@ -193,6 +193,9 @@ function addHistory(
   if (history.length > 200) {
     history.length = 200;
   }
+
+  // Every project mutation records history, so persist both together.
+  savePersistentState();
 }
 
 function findProject(id: string): Project | undefined {
