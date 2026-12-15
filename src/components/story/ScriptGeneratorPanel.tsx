@@ -2,15 +2,17 @@
 import { useState } from 'react';
 
 export const SCRIPT_STYLES = [
-  'Direct Narration',
-  'Storytelling',
-  'Cinematic',
-  'Suspense',
-  'Emotional',
-  'Action',
-  'Comedy',
-  'Professional Recap',
-  'TikTok Viral Style',
+  'Storytelling Style',
+  'Direct Narration Style',
+  'Action Style',
+  'Emotional Style',
+  'Mystery & Suspense Style',
+  'Comedy Style',
+  'Epic Fantasy Style',
+  'Revenge & Dark Style',
+  'Fast-Paced TikTok Style',
+  'Movie Recap Style',
+  'Story Recap Style',
 ] as const;
 
 export type ScriptStyle = (typeof SCRIPT_STYLES)[number];
@@ -30,7 +32,7 @@ export default function ScriptGeneratorPanel({
   onGenerate,
   isGenerating = false,
 }: ScriptGeneratorPanelProps) {
-  const [style, setStyle] = useState<ScriptStyle>('Direct Narration');
+  const [style, setStyle] = useState<ScriptStyle>('Direct Narration Style');
   const [hookEnabled, setHookEnabled] = useState(true);
   const [hookDuration, setHookDuration] = useState(10);
   const [hookScript, setHookScript] = useState('');
