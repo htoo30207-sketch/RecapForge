@@ -483,7 +483,7 @@ export default function ScriptStudio({
       '',
       'ORIGINAL SCRIPT:',
       JSON.stringify(sourceScenes, null, 2),
-    ].join('\\n');
+    ].join('\n');
 
     try {
       await navigator.clipboard.writeText(prompt);
