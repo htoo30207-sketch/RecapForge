@@ -15,6 +15,7 @@ import {
 import { unlink, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { spawn } from 'node:child_process';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
@@ -483,7 +484,7 @@ async function uploadVideoToGemini(
     body: fileStream,
     duplex: 'half',
     signal: AbortSignal.timeout(30 * 60 * 1000)
-  } as RequestInit & { duplex: 'half' });
+  } as unknown as RequestInit & { duplex: 'half' });
 
   if (!uploadResponse.ok) {
     const message = await uploadResponse.text();
@@ -1342,7 +1343,7 @@ app.get(
   '/api/ai/extract-original-script/:jobId',
   (req: Request, res: Response) => {
     const job = extractionJobs.get(
-      req.params.jobId
+      String(req.params.jobId)
     );
 
     if (!job) {
@@ -1411,7 +1412,7 @@ function runFfmpeg(args: string[]): Promise<void> {
 }
 
 app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
-  const project = findProject(req.params.id);
+  const project = findProject(String(req.params.id));
   if (!project) {
     res.status(404).json({ success: false, error: 'Project ကို မတွေ့ပါ။' });
     return;
@@ -1553,7 +1554,7 @@ app.get('/api/projects', (_req: Request, res: Response) => {
 // ======================================================
 
 app.get('/api/projects/:id', (req: Request, res: Response) => {
-  const project = findProject(req.params.id);
+  const project = findProject(String(req.params.id));
 
   if (!project) {
     res.status(404).json({
@@ -1620,7 +1621,7 @@ app.post('/api/projects', (req: Request, res: Response) => {
 // ======================================================
 
 app.put('/api/projects/:id', (req: Request, res: Response) => {
-  const project = findProject(req.params.id);
+  const project = findProject(String(req.params.id));
 
   if (!project) {
     res.status(404).json({
@@ -1689,7 +1690,7 @@ app.put('/api/projects/:id', (req: Request, res: Response) => {
 app.post(
   '/api/projects/:id/video',
   (req: Request, res: Response) => {
-    const project = findProject(req.params.id);
+    const project = findProject(String(req.params.id));
 
     if (!project) {
       res.status(404).json({
@@ -1753,7 +1754,7 @@ app.delete(
   '/api/projects/:id',
   (req: Request, res: Response) => {
     const index = projects.findIndex(
-      (project) => project.id === req.params.id
+      (project) => project.id === String(req.params.id)
     );
 
     if (index === -1) {
