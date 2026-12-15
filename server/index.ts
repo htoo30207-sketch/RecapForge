@@ -13,6 +13,7 @@ import { pipeline } from 'node:stream/promises';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 4000;
+app.set('trust proxy', 1);
 
 const MAX_VIDEO_SIZE = 2 * 1024 * 1024 * 1024;
 const GEMINI_BASE =
@@ -927,7 +928,12 @@ const SESSION_MAX_AGE_SECONDS = 12 * 60 * 60;
 function readSessionCookie(req: Request): string | undefined {
   const item = (req.headers.cookie || '').split(';').map((v) => v.trim())
     .find((v) => v.startsWith(SESSION_COOKIE + '='));
-  return item ? decodeURIComponent(item.slice(SESSION_COOKIE.length + 1)) : undefined;
+  if (!item) return undefined;
+  try {
+    return decodeURIComponent(item.slice(SESSION_COOKIE.length + 1));
+  } catch {
+    return undefined;
+  }
 }
 
 function makeSessionToken(): string {
@@ -935,6 +941,29 @@ function makeSessionToken(): string {
   const signature = createHmac('sha256', process.env.SESSION_SECRET as string)
     .update(payload).digest('base64url');
   return payload + '.' + signature;
+}
+
+const loginAttempts = new Map<string, {
+  count: number;
+  windowStartedAt: number;
+  lockedUntil: number;
+}>();
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_ATTEMPTS = 8;
+const LOGIN_LOCK_MS = 15 * 60 * 1000;
+
+function loginClientKey(req: Request): string {
+  return req.ip || req.socket.remoteAddress || 'unknown';
+}
+
+function getLoginAttemptState(key: string) {
+  const now = Date.now();
+  let state = loginAttempts.get(key);
+  if (!state || now - state.windowStartedAt >= LOGIN_WINDOW_MS) {
+    state = { count: 0, windowStartedAt: now, lockedUntil: 0 };
+    loginAttempts.set(key, state);
+  }
+  return state;
 }
 
 function sessionIsValid(req: Request): boolean {
@@ -957,12 +986,27 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
     res.status(503).json({ success: false, error: 'Backend မှာ ADMIN_PASSWORD နဲ့ အနည်းဆုံး 32 လုံးရှိတဲ့ SESSION_SECRET ကို သတ်မှတ်ပါ။' });
     return;
   }
+  const clientKey = loginClientKey(req);
+  const attemptState = getLoginAttemptState(clientKey);
+  if (attemptState.lockedUntil > Date.now()) {
+    const retrySeconds = Math.ceil((attemptState.lockedUntil - Date.now()) / 1000);
+    res.setHeader('Retry-After', String(retrySeconds));
+    res.status(429).json({ success: false, error: 'Password အကြိမ်များစွာ မှားနေပါတယ်။ ၁၅ မိနစ်အကြာ ပြန်စမ်းပါ။' });
+    return;
+  }
+
   const submitted = Buffer.from(String(req.body?.password || ''));
   const expected = Buffer.from(password);
   if (!submitted.length || submitted.length !== expected.length || !timingSafeEqual(submitted, expected)) {
+    attemptState.count += 1;
+    if (attemptState.count >= LOGIN_MAX_ATTEMPTS) {
+      attemptState.lockedUntil = Date.now() + LOGIN_LOCK_MS;
+      attemptState.count = 0;
+    }
     res.status(401).json({ success: false, error: 'Password မှားနေပါတယ်။' });
     return;
   }
+  loginAttempts.delete(clientKey);
   const token = makeSessionToken();
   res.setHeader('Set-Cookie', SESSION_COOKIE + '=' + encodeURIComponent(token) + '; HttpOnly; Secure; SameSite=None; Path=/');
   res.json({ success: true, authenticated: true });
