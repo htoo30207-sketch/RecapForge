@@ -1827,3 +1827,44 @@ a {
   }
 }
 
+
+
+/* Private single-user sign-in */
+.auth-screen {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 22px;
+  background: #09090f;
+  color: #f4f4f5;
+  font-family: Inter, "Noto Sans Myanmar", Arial, sans-serif;
+}
+.auth-card {
+  width: 100%;
+  max-width: 410px;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  padding: 30px;
+  border: 1px solid #302b43;
+  border-radius: 18px;
+  background: #14131e;
+  box-shadow: 0 20px 70px #0008;
+}
+.auth-card h1 { margin: 0; font-size: 25px; }
+.auth-card p { margin: 0; color: #a5a5b7; line-height: 1.7; font-size: 13px; }
+.auth-logo {
+  width: 52px; height: 52px; display: grid; place-items: center;
+  border-radius: 14px; color: white; background: #7042d5;
+}
+.auth-card label { margin-top: 12px; color: #c8c4d4; font-size: 12px; }
+.auth-card input {
+  width: 100%; min-height: 46px; padding: 0 13px; color: white;
+  border: 1px solid #39394f; border-radius: 9px; background: #0d0d16;
+}
+.auth-card button {
+  min-height: 46px; margin-top: 8px; color: white; border: 0;
+  border-radius: 9px; background: #7c3aed; font-weight: 700;
+}
+.auth-card button:disabled { opacity: .55; cursor: not-allowed; }
+.auth-error { color: #ff9ba5 !important; }
