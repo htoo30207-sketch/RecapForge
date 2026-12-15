@@ -38,7 +38,7 @@ export default function TTSVoicePanel({
   const [text, setText] = useState(initialText);
 
   useEffect(() => {
-    if (initialText) setText(initialText);
+    setText(initialText);
   }, [initialText]);
 
   const handleGenerate = () => {
