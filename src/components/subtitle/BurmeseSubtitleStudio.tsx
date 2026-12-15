@@ -59,7 +59,10 @@ export default function BurmeseSubtitleStudio({
     if (!additions.length) return;
     const merged = [...subtitles, ...additions].sort((a, b) => a.start - b.start);
     setSubtitles(merged);
-    setSelectedId((currentId) => currentId || initialSubtitles[0].id);
+    setSelectedId((currentId) => {
+      const currentCue = subtitles.find((cue) => cue.id === currentId);
+      return currentCue?.text.trim() ? currentId : additions[0].id;
+    });
     onSubtitlesChange?.(merged);
   }, [initialSubtitles, onSubtitlesChange, subtitles]);
 
