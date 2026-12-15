@@ -12,7 +12,7 @@ import {
   renameSync,
   writeFileSync
 } from 'node:fs';
-import { unlink, stat, writeFile } from 'node:fs/promises';
+import { unlink, stat, writeFile, truncate } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -69,7 +69,7 @@ app.use(cors({
     'X-Effect-Flip-Vertical', 'X-Effect-Zoom', 'X-Effect-Position-X',
     'X-Effect-Position-Y', 'X-Effect-Watermark-Enabled',
     'X-Effect-Watermark-Text', 'X-Effect-Watermark-Position',
-    'X-Effect-Watermark-Opacity'],
+    'X-Effect-Watermark-Opacity', 'Content-Range'],
   exposedHeaders: ['Content-Disposition', 'Content-Length', 'Content-Type']
 }));
 
@@ -1571,10 +1571,12 @@ type PendingExportUpload = {
   createdAt: number;
   complete: boolean;
   uploading: boolean;
+  lastChunkStart?: number;
+  lastChunkEnd?: number;
 };
 const pendingExportUploads = new Map<string, PendingExportUpload>();
 const EXPORT_UPLOAD_TTL_MS = 2 * 60 * 60 * 1000;
-const EXPORT_UPLOAD_CHUNK_SIZE = 16 * 1024 * 1024;
+const EXPORT_UPLOAD_CHUNK_SIZE = 8 * 1024 * 1024;
 
 function cleanupExpiredExportUploads(now = Date.now()): void {
   for (const [token, entry] of pendingExportUploads) {
@@ -1908,8 +1910,29 @@ app.put('/api/projects/:id/export-upload/:uploadId', async (req: Request, res: R
   const total = Number(range[3]);
   const expectedChunkBytes = end - start + 1;
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || total !== entry.totalBytes ||
-      start !== entry.receivedBytes || end < start || end >= total ||
+      end < start || end >= total ||
       expectedChunkBytes <= 0 || expectedChunkBytes > EXPORT_UPLOAD_CHUNK_SIZE) {
+    res.status(416).json({ success: false, error: 'Video Upload အပိုင်းအစ အစီအစဉ် မမှန်ပါ။ ပြန်စတင်ပါ။' });
+    return;
+  }
+
+  // A mobile connection can drop after the server stored a chunk but before
+  // the browser received its acknowledgement. Accept an exact retry safely.
+  if (start < entry.receivedBytes) {
+    if (entry.lastChunkStart === start && entry.lastChunkEnd === end && end + 1 === entry.receivedBytes) {
+      res.json({
+        success: true,
+        receivedBytes: entry.receivedBytes,
+        totalBytes: entry.totalBytes,
+        complete: entry.complete,
+        duplicate: true
+      });
+    } else {
+      res.status(416).json({ success: false, error: 'Video Upload အပိုင်းအစ အစီအစဉ် မမှန်ပါ။ ပြန်စတင်ပါ။' });
+    }
+    return;
+  }
+  if (start !== entry.receivedBytes) {
     res.status(416).json({ success: false, error: 'Video Upload အပိုင်းအစ အစီအစဉ် မမှန်ပါ။ ပြန်စတင်ပါ။' });
     return;
   }
@@ -1937,6 +1960,8 @@ app.put('/api/projects/:id/export-upload/:uploadId', async (req: Request, res: R
       createReadStream(chunkPath),
       createWriteStream(entry.filePath, { flags: start === 0 ? 'w' : 'a' })
     );
+    entry.lastChunkStart = start;
+    entry.lastChunkEnd = end;
     entry.receivedBytes += chunkBytes;
     entry.createdAt = Date.now();
     entry.complete = entry.receivedBytes === entry.totalBytes;
@@ -1947,11 +1972,20 @@ app.put('/api/projects/:id/export-upload/:uploadId', async (req: Request, res: R
       complete: entry.complete
     });
   } catch (error) {
-    pendingExportUploads.delete(uploadId);
-    await unlink(entry.filePath).catch(() => undefined);
+    // Keep the upload session so the phone can retry the interrupted chunk.
+    // Roll back any partial append before allowing another request at this offset.
+    await truncate(entry.filePath, entry.receivedBytes).catch(() => undefined);
+    entry.createdAt = Date.now();
     const message = error instanceof Error ? error.message : 'Video Upload မအောင်မြင်ပါ။';
-    console.error(`Chunked video upload failed: upload=${uploadId}`, error);
-    res.status(message.includes('ကျော်နေပါတယ်') ? 413 : 400).json({ success: false, error: message });
+    console.error(`Chunked video upload failed: upload=${uploadId}, received=${entry.receivedBytes}`, error);
+    if (!res.headersSent && !res.destroyed) {
+      res.status(message.includes('ကျော်နေပါတယ်') ? 413 : 400).json({
+        success: false,
+        retryable: !message.includes('ကျော်နေပါတယ်'),
+        receivedBytes: entry.receivedBytes,
+        error: message
+      });
+    }
   } finally {
     entry.uploading = false;
     await unlink(chunkPath).catch(() => undefined);
