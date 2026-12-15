@@ -370,9 +370,9 @@ export default function VideoEffectsPanel({
       </div>
 
       <p className="rounded-xl border border-yellow-500/20 bg-yellow-500/5 p-3 text-xs leading-6 text-yellow-200">
-        သတိပြုရန်။ ဒီ Panel သည် Editing Settings နှင့် Preview Simulation
-        ကိုသာ ပေးထားပါတယ်။ တကယ့် Video Crop၊ Blur၊ Mask၊ Logo Overlay
-        နှင့် MP4 Rendering အတွက် FFmpeg Backend ချိတ်ဆက်ရန် လိုအပ်ပါတယ်။
+        Export လုပ်ရာတွင် Brightness၊ Contrast၊ Saturation၊ Blur၊ Rotation၊
+        Flip နှင့် Zoom တို့ကို FFmpeg က အသုံးပြုပါမယ်။ Position X/Y၊ Watermark/Logo
+        Overlay နှင့် Subtitle၊ TTS၊ BGM ပေါင်းစပ်မှုများကို Export ထဲ မထည့်ရသေးပါ။
       </p>
     </section>
   );
