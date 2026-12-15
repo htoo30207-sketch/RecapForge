@@ -4,7 +4,12 @@ import cors from 'cors';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   createWriteStream,
-  createReadStream
+  createReadStream,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync
 } from 'node:fs';
 import { unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -129,11 +134,43 @@ interface GeminiGenerateResponse {
 }
 
 // ======================================================
-// TEMPORARY STORAGE
+// PERSISTENT PROJECT AND HISTORY STORAGE
+// Configure DATA_DIR to a mounted persistent disk in production.
 // ======================================================
 
-const projects: Project[] = [];
-const history: ProjectHistoryItem[] = [];
+interface PersistentState {
+  projects: Project[];
+  history: ProjectHistoryItem[];
+}
+
+const dataDirectory = process.env.DATA_DIR || join(process.cwd(), 'data');
+const stateFile = join(dataDirectory, 'recapforge-state.json');
+
+function loadPersistentState(): PersistentState {
+  try {
+    if (!existsSync(stateFile)) return { projects: [], history: [] };
+    const parsed = JSON.parse(readFileSync(stateFile, 'utf8')) as Partial<PersistentState>;
+    return {
+      projects: Array.isArray(parsed.projects) ? parsed.projects : [],
+      history: Array.isArray(parsed.history) ? parsed.history.slice(0, 200) : []
+    };
+  } catch (error) {
+    console.error('Persistent project data could not be loaded:', error);
+    throw new Error('Project database ဖတ်မရပါ။ Data file ကို စစ်ဆေးပါ။');
+  }
+}
+
+function savePersistentState(): void {
+  mkdirSync(dataDirectory, { recursive: true });
+  const temporaryFile = stateFile + '.tmp';
+  const payload = JSON.stringify({ projects, history }, null, 2);
+  writeFileSync(temporaryFile, payload, { encoding: 'utf8', mode: 0o600 });
+  renameSync(temporaryFile, stateFile);
+}
+
+const restoredState = loadPersistentState();
+const projects: Project[] = restoredState.projects;
+const history: ProjectHistoryItem[] = restoredState.history;
 const extractionJobs = new Map<string, ExtractionJob>();
 
 // ======================================================
@@ -1476,6 +1513,7 @@ app.get('/api/history', (_req: Request, res: Response) => {
 
 app.delete('/api/history', (_req: Request, res: Response) => {
   history.length = 0;
+  savePersistentState();
 
   res.json({
     success: true,
