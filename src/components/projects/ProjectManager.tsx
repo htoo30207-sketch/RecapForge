@@ -75,6 +75,9 @@ export default function ProjectManager({
   const [activeProject, setActiveProject] = useState<RecapProject | null>(null);
   const [video, setVideo] = useState<ImportedVideo | null>(null);
   const [loading, setLoading] = useState(false);
+  const [videoImporting, setVideoImporting] = useState(false);
+  const [videoImportProgress, setVideoImportProgress] = useState(0);
+  const [videoImportStage, setVideoImportStage] = useState('');
   const [error, setError] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -271,13 +274,20 @@ export default function ProjectManager({
     if (!file || !activeProject) return;
 
     setLoading(true);
+    setVideoImporting(true);
+    setVideoImportProgress(5);
+    setVideoImportStage('ဖုန်းထဲက Video ဖိုင်ကို ဖတ်နေပါတယ်။');
     setError('');
 
     let imported: ImportedVideo | null = null;
 
     try {
       imported = await importVideo(file);
+      setVideoImportProgress(60);
+      setVideoImportStage('Video အချက်အလက်နဲ့ Preview ကို ပြင်ဆင်ပြီးပါပြီ။');
 
+      setVideoImportProgress(85);
+      setVideoImportStage('Project ထဲမှာ Video အချက်အလက်ကို သိမ်းနေပါတယ်။');
       const updatedProject = await projectService.saveVideo(
         activeProject.id,
         {
@@ -290,6 +300,8 @@ export default function ProjectManager({
 
       setVideo(imported);
       setActiveProject(updatedProject);
+      setVideoImportProgress(100);
+      setVideoImportStage('Video ကို အောင်မြင်စွာ ထည့်သွင်းပြီးပါပြီ။');
 
       // App.tsx ဆီ Video နဲ့ Project ကို မျှဝေပေးမယ်။
       onVideoImported?.(imported, updatedProject);
@@ -307,6 +319,11 @@ export default function ProjectManager({
       );
     } finally {
       setLoading(false);
+      window.setTimeout(() => {
+        setVideoImporting(false);
+        setVideoImportProgress(0);
+        setVideoImportStage('');
+      }, 900);
 
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
@@ -522,6 +539,65 @@ export default function ProjectManager({
               {loading ? 'Importing...' : 'Import Video'}
             </button>
           </div>
+
+          {videoImporting && (
+            <div
+              className="pm-video-import-progress"
+              role="status"
+              aria-live="polite"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '16px',
+                margin: '16px 0',
+                padding: '16px',
+                borderRadius: '14px',
+                background: 'rgba(124, 92, 255, 0.10)',
+                border: '1px solid rgba(124, 92, 255, 0.28)',
+              }}
+            >
+              <div
+                role="progressbar"
+                aria-label="Video import progress"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={videoImportProgress}
+                style={{
+                  width: '66px',
+                  height: '66px',
+                  flex: '0 0 66px',
+                  borderRadius: '50%',
+                  display: 'grid',
+                  placeItems: 'center',
+                  background: `conic-gradient(#8b6cff ${videoImportProgress * 3.6}deg, rgba(139,108,255,.18) 0deg)`,
+                  transition: 'background 250ms ease',
+                }}
+              >
+                <div style={{
+                  width: '52px',
+                  height: '52px',
+                  borderRadius: '50%',
+                  display: 'grid',
+                  placeItems: 'center',
+                  background: '#15151f',
+                  color: '#fff',
+                  fontSize: '14px',
+                  fontWeight: 700,
+                  fontVariantNumeric: 'tabular-nums',
+                }}>
+                  {videoImportProgress}%
+                </div>
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <strong style={{ display: 'block', color: '#fff', marginBottom: '5px' }}>
+                  Video ထည့်သွင်းနေပါတယ်
+                </strong>
+                <span style={{ color: '#b9b5ca', fontSize: '13px' }}>
+                  {videoImportStage}
+                </span>
+              </div>
+            </div>
+          )}
 
           <input
             ref={fileInputRef}
