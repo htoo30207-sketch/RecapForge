@@ -1188,6 +1188,7 @@ app.post('/api/voice/generate', async (req: Request, res: Response) => {
       res.destroy(error instanceof Error ? error : undefined);
     }
   }
+});
 
 
 // ORIGINAL VIDEO TEXT EXTRACTION
