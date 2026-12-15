@@ -1006,9 +1006,9 @@ app.get('/api/health/media', async (_req: Request, res: Response) => {
     success: true,
     ffmpeg: ffmpeg.available,
     ffprobe: ffprobe.available,
-    subtitlesFilter: filters.available && /\\bsubtitles\\b/.test(filterText),
-    drawtextFilter: filters.available && /\\bdrawtext\\b/.test(filterText),
-    sidechaincompressFilter: filters.available && /\\bsidechaincompress\\b/.test(filterText),
+    subtitlesFilter: filters.available && filterText.includes('subtitles'),
+    drawtextFilter: filters.available && filterText.includes('drawtext'),
+    sidechaincompressFilter: filters.available && filterText.includes('sidechaincompress'),
     myanmarFont: myanmarFont.available && /Noto Sans Myanmar/i.test(fontFamily),
     fontFamily: fontFamily || null
   });
