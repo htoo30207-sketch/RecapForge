@@ -30,7 +30,7 @@ Script Studio translations, Original Script items, and Scene Detector data are a
 
 ## Myanmar voice generation
 
-The authenticated `POST /api/voice/generate` endpoint uses the `msedge-tts` Node package and Microsoft Edge Read Aloud to return an MP3 stream for `my-MM-ThihaNeural` and `my-MM-NilarNeural`. It accepts `voice`, `rate`, `pitch`, `volume`, and Burmese `text`, and limits each request to 12,000 characters. Long scripts are split into smaller sentence-based synthesis requests and concatenated into one MP3 response. Voice Studio can play the returned audio and download the MP3.
+The authenticated `POST /api/voice/generate` endpoint uses the `node-edge-tts` Node package and Microsoft Edge Read Aloud to return an MP3 stream for `my-MM-ThihaNeural` and `my-MM-NilarNeural`. It accepts `voice`, `rate`, `pitch`, `volume`, and Burmese `text`, and limits each request to 12,000 characters. Long scripts are split into smaller sentence-based synthesis requests and concatenated into one MP3 response. Voice Studio can play the returned audio and download the MP3.
 
 Important: this is an unofficial integration with the Edge Read Aloud service, not the Azure Speech API. It has no guaranteed uptime, quota, or free-use entitlement. The service may rate-limit, block, or change its protocol. The first deployment must be tested with both Myanmar voices before relying on it for production. If the provider rejects a request, the app reports an error rather than pretending an audio file was created.
 
