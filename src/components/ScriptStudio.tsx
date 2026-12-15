@@ -183,11 +183,15 @@ function normalizeOriginalItems(
       start:
         typeof item.start === 'number'
           ? item.start
-          : undefined,
+          : typeof item.startSeconds === 'number'
+            ? item.startSeconds
+            : undefined,
       end:
         typeof item.end === 'number'
           ? item.end
-          : undefined,
+          : typeof item.endSeconds === 'number'
+            ? item.endSeconds
+            : undefined,
       text:
         typeof item.text === 'string'
           ? item.text
@@ -431,6 +435,7 @@ export default function ScriptStudio({
       setScenes([]);
       setScripts({});
       setOriginalItems([]);
+      setImportedTranslations({});
       setMessage('သိမ်းထားတဲ့ Data ကို ဖတ်မရပါ။');
     } finally {
       setLoading(false);
@@ -598,6 +603,8 @@ export default function ScriptStudio({
     );
 
     setOriginalItems(items);
+    setImportedTranslations({});
+    sessionStorage.removeItem(`recapforge-translations-${project.id}`);
   }
 
   function downloadOriginalScript() {
