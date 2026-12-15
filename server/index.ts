@@ -41,6 +41,18 @@ interface ProjectHistoryItem {
   createdAt: string;
 }
 
+interface AIFrame {
+  mimeType: string;
+  data: string;
+}
+
+interface AIScene {
+  id: string;
+  start: number;
+  end: number;
+  frames: AIFrame[];
+}
+
 // Temporary in-memory storage
 const projects: Project[] = [];
 const history: ProjectHistoryItem[] = [];
@@ -87,14 +99,278 @@ app.get('/api/health', (_req: Request, res: Response) => {
   });
 });
 
+// AI connection status
+app.get('/api/ai/status', (_req: Request, res: Response) => {
+  res.json({
+    success: true,
+    provider: 'Google Gemini',
+    configured: Boolean(process.env.GEMINI_API_KEY),
+    model: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite'
+  });
+});
+
+// AI Script Generation
+app.post(
+  '/api/ai/generate-script',
+  async (req: Request, res: Response) => {
+    const apiKey = process.env.GEMINI_API_KEY;
+
+    if (!apiKey) {
+      res.status(503).json({
+        success: false,
+        error: 'Gemini API Key ကို Backend မှာ မတွေ့ပါ။'
+      });
+      return;
+    }
+
+    const body = req.body || {};
+    const scenes = body.scenes;
+    const scriptStyle = String(
+      body.scriptStyle || 'Direct Narration'
+    );
+    const voiceTone = String(body.voiceTone || 'Natural');
+
+    if (!Array.isArray(scenes) || scenes.length === 0) {
+      res.status(400).json({
+        success: false,
+        error: 'AI အတွက် Scene များ လိုအပ်ပါတယ်။'
+      });
+      return;
+    }
+
+    if (scenes.length > 8) {
+      res.status(400).json({
+        success: false,
+        error: 'တစ်ကြိမ်လျှင် Scene ၈ ခုအထိသာ ပို့နိုင်ပါတယ်။'
+      });
+      return;
+    }
+
+    const validScenes = scenes.every((scene: AIScene) =>
+      scene &&
+      typeof scene.id === 'string' &&
+      Number.isFinite(scene.start) &&
+      Number.isFinite(scene.end) &&
+      scene.end > scene.start &&
+      Array.isArray(scene.frames) &&
+      scene.frames.length >= 1 &&
+      scene.frames.length <= 3 &&
+      scene.frames.every((frame: AIFrame) =>
+        frame &&
+        frame.mimeType === 'image/jpeg' &&
+        typeof frame.data === 'string' &&
+        frame.data.length > 0 &&
+        frame.data.length <= 1500000
+      )
+    );
+
+    if (!validScenes) {
+      res.status(400).json({
+        success: false,
+        error: 'Scene ပုံရိပ် Data မမှန်ကန်ပါ။'
+      });
+      return;
+    }
+
+    try {
+      const model =
+        process.env.GEMINI_MODEL ||
+        'gemini-3.5-flash-lite';
+
+      const parts: Array<Record<string, unknown>> = [];
+
+      parts.push({
+        text: [
+          'You are a professional Myanmar movie recap script writer.',
+          'Analyze the supplied movie frames carefully.',
+          'Write narration only from visible evidence in the frames.',
+          'Never invent character names, relationships, dialogue, motives,',
+          'events, or actions that cannot be confirmed from the images.',
+          'If the images do not provide enough evidence, write a short',
+          'conservative visual description instead of guessing.',
+          '',
+          'Write natural spoken Myanmar Burmese for voice narration.',
+          'Use Myanmar script only. Do not use English letters or ASCII digits.',
+          'Do not add speaker labels, headings, quotation marks, or emojis.',
+          'Avoid stiff formal Burmese and repetitive sentence patterns.',
+          '',
+          `Script style: ${scriptStyle}`,
+          `Voice tone: ${voiceTone}`,
+          '',
+          'Each scene is identified by its scene ID and timestamps.',
+          'The frames for each scene are provided immediately after its label.',
+          'Return valid JSON only in this exact structure:',
+          '{"scripts":[{"sceneId":"scene-id","text":"Myanmar narration"}]}',
+          'Include exactly one result for every supplied scene ID.',
+          'Do not combine different scenes.'
+        ].join('\n')
+      });
+
+      for (const scene of scenes as AIScene[]) {
+        parts.push({
+          text: [
+            `SCENE ID: ${scene.id}`,
+            `START: ${scene.start} seconds`,
+            `END: ${scene.end} seconds`,
+            `FRAME COUNT: ${scene.frames.length}`
+          ].join('\n')
+        });
+
+        for (const frame of scene.frames) {
+          parts.push({
+            inlineData: {
+              mimeType: frame.mimeType,
+              data: frame.data
+            }
+          });
+        }
+      }
+
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey
+          },
+          body: JSON.stringify({
+            contents: [
+              {
+                role: 'user',
+                parts
+              }
+            ],
+            generationConfig: {
+              temperature: 0.3,
+              responseMimeType: 'application/json'
+            }
+          })
+        }
+      );
+
+      const result = await response.json() as {
+        candidates?: Array<{
+          content?: {
+            parts?: Array<{ text?: string }>;
+          };
+        }>;
+        error?: {
+          message?: string;
+          status?: string;
+        };
+      };
+
+      if (!response.ok) {
+        console.error(
+          'Gemini API request failed:',
+          response.status,
+          result.error?.status
+        );
+
+        if (response.status === 429) {
+          res.status(429).json({
+            success: false,
+            error: 'Gemini Free Tier Quota ပြည့်နေပါတယ်။ နောက်မှ ပြန်စမ်းပါ။'
+          });
+          return;
+        }
+
+        if (response.status === 403) {
+          res.status(403).json({
+            success: false,
+            error: 'Gemini API Free Tier အသုံးပြုခွင့် မရသေးပါ။ AI Studio မှာ Project Access ကို စစ်ပါ။'
+          });
+          return;
+        }
+
+        res.status(502).json({
+          success: false,
+          error: 'Gemini AI က တုံ့ပြန်မှု မအောင်မြင်ပါ။'
+        });
+        return;
+      }
+
+      const generatedText =
+        result.candidates?.[0]?.content?.parts
+          ?.map((part) => part.text || '')
+          .join('')
+          .trim();
+
+      if (!generatedText) {
+        res.status(502).json({
+          success: false,
+          error: 'Gemini AI မှာ ဇာတ်ညွှန်း မရရှိပါ။'
+        });
+        return;
+      }
+
+      const parsed = JSON.parse(generatedText) as {
+        scripts?: Array<{
+          sceneId: string;
+          text: string;
+        }>;
+      };
+
+      if (!Array.isArray(parsed.scripts)) {
+        throw new Error('Invalid Gemini script response');
+      }
+
+      const expectedIds = new Set(
+        (scenes as AIScene[]).map((scene) => scene.id)
+      );
+
+      const returnedIds = new Set<string>();
+
+      const scripts = parsed.scripts.filter((item) => {
+        if (
+          !item ||
+          typeof item.sceneId !== 'string' ||
+          typeof item.text !== 'string' ||
+          !expectedIds.has(item.sceneId) ||
+          returnedIds.has(item.sceneId)
+        ) {
+          return false;
+        }
+
+        returnedIds.add(item.sceneId);
+        return true;
+      });
+
+      if (scripts.length !== scenes.length) {
+        res.status(502).json({
+          success: false,
+          error: 'Gemini မှ Scene အားလုံးအတွက် ဇာတ်ညွှန်း မပြည့်စုံပါ။ ပြန်စမ်းပါ။'
+        });
+        return;
+      }
+
+      res.json({
+        success: true,
+        model,
+        scripts
+      });
+    } catch (error) {
+      console.error('AI script generation failed:', error);
+
+      res.status(500).json({
+        success: false,
+        error: 'AI ဇာတ်ညွှန်းရေးသားရာမှာ အမှားဖြစ်နေပါတယ်။'
+      });
+    }
+  }
+);
+
 // API information
 app.get('/api', (_req: Request, res: Response) => {
   res.json({
     success: true,
     name: 'RecapForge API',
-    version: '2.0.0',
+    version: '2.1.0',
     endpoints: [
       'GET /api/health',
+      'GET /api/ai/status',
+      'POST /api/ai/generate-script',
       'GET /api/projects',
       'GET /api/projects/:id',
       'POST /api/projects',
