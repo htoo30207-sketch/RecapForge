@@ -14,6 +14,7 @@ export interface ExportSettings {
 
 interface ExportStudioPanelProps {
   onExport: (settings: ExportSettings) => void;
+  onMusicFileChange?: (file: File | null) => void;
   isExporting?: boolean;
 }
 
@@ -30,6 +31,7 @@ const DEFAULT_SETTINGS: ExportSettings = {
 
 export default function ExportStudioPanel({
   onExport,
+  onMusicFileChange,
   isExporting = false,
 }: ExportStudioPanelProps) {
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
@@ -163,6 +165,19 @@ export default function ExportStudioPanel({
           { key: 'includeSubtitles' as const, label: 'Include Subtitles', default: true },
           { key: 'includeVoice' as const, label: 'Include Voice', default: true },
           { key: 'includeMusic' as const, label: 'Background Music', default: false },
+        {settings.includeMusic && (
+          <div className="mt-4">
+            <label className="mb-2 block text-sm text-gray-400">Background Music File</label>
+            <input
+              type="file"
+              accept="audio/*"
+              onChange={(event) => onMusicFileChange?.(event.target.files?.[0] || null)}
+              className="w-full rounded-lg border border-white/10 bg-black/20 p-3 text-sm text-gray-300 file:mr-3 file:rounded-md file:border-0 file:bg-violet-600 file:px-3 file:py-2 file:text-white"
+            />
+            <p className="mt-1 text-xs text-gray-500">Export တွင် BGM အသံကို မူရင်းအသံထက် နိမ့်သော Volume ဖြင့် ထည့်ပါမယ်။</p>
+          </div>
+        )}
+
         ].map((item) => (
           <label
             key={item.key}
@@ -193,7 +208,7 @@ export default function ExportStudioPanel({
       <p className="mt-4 text-xs leading-5 text-gray-500">
         FFmpeg Backend က မူရင်း Video ကို ရွေးထားသော ကြာချိန်၊ Resolution နှင့် Ratio အတိုင်း Render လုပ်ပေးပါမယ်။
         Subtitle Burn-in ကို ချိတ်ဆက်ထားပြီး Backend FFmpeg တွင် libass နှင့် Noto Sans Myanmar Font ရှိရန် လိုအပ်ပါတယ်။
-        သီးခြား TTS အသံနှင့် Background Music ပေါင်းစပ်မှုကို မချိတ်ဆက်ရသေးပါ။
+        TTS နှင့် ရွေးထားသော Background Music ကို Export ထဲ ပေါင်းစပ်နိုင်ပါတယ်။
       </p>
     </section>
   );
