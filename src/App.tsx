@@ -135,7 +135,7 @@ async function getApiError(response: Response, fallback: string): Promise<string
   }
 
   if (response.status === 401) return 'Login သက်တမ်းကုန်သွားပါပြီ။ ပြန်ဝင်ပြီး Export လုပ်ပါ။';
-  if (response.status === 413) return 'Video ဖိုင်အရွယ်အစားကို Hosting Proxy က လက်မခံပါ။ ပိုသေးသော Video ဖြင့် စမ်းပါ။';
+  if (response.status === 413) return 'Video Upload အရွယ်အစားသည် Hosting Server သို့မဟုတ် Proxy ကန့်သတ်ချက်ထက် ကျော်နေပါတယ်။';
   if (response.status === 502 || response.status === 503 || response.status === 504) {
     return `Backend ဆက်သွယ်မှု မအောင်မြင်ပါ။ ${fallback} (HTTP ${response.status})`;
   }
@@ -356,13 +356,13 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
         const uploadPercent = Math.round((chunkEnd / importedVideo.file.size) * 100);
         setExportNotice(`မူရင်း Video ကို Backend ဆီ Upload လုပ်နေပါတယ်။ ${uploadPercent}% ပြီးပါပြီ။`);
       }
+      setExportNotice('မူရင်း Video Upload ပြီးပါပြီ။ FFmpeg က Video ကို Render လုပ်နေပါတယ်။ အချိန်အနည်းငယ် စောင့်ပါ။');
 
       const response = await fetch(`${apiUrl}/api/projects/${encodeURIComponent(activeVideoProject.id)}/export`, {
         method: 'POST',
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          'X-File-Name': encodeURIComponent(importedVideo.file.name),
           'X-File-Name': encodeURIComponent(importedVideo.file.name),
           'X-Export-Duration': String(settings.duration),
           'X-Export-Resolution': settings.resolution,
