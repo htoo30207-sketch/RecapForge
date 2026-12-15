@@ -34,18 +34,43 @@ const GEMINI_BASE =
 
 const allowedFrontendOrigins = (process.env.FRONTEND_URL || '')
   .split(',')
-  .map((origin) => origin.trim())
+  .map((origin) => origin.trim().replace(/\/$/, ''))
   .filter(Boolean);
+
+function isRecapForgePagesOrigin(origin: string): boolean {
+  try {
+    const parsed = new URL(origin);
+    return parsed.protocol === 'https:' &&
+      (parsed.hostname === 'recapforge.pages.dev' ||
+       parsed.hostname.endsWith('.recapforge.pages.dev'));
+  } catch {
+    return false;
+  }
+}
 
 app.use(cors({
   origin: (origin, callback) => {
     const allowed = !origin ||
-      allowedFrontendOrigins.includes(origin) ||
+      allowedFrontendOrigins.includes(origin.replace(/\/$/, '')) ||
+      isRecapForgePagesOrigin(origin) ||
       origin === 'http://localhost:5173' ||
       origin === 'http://127.0.0.1:5173';
-    callback(allowed ? null : new Error('Origin not allowed'), allowed);
+    if (!allowed) console.warn('Blocked cross-origin request:', origin);
+    callback(null, allowed);
   },
-  credentials: true
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-File-Name', 'X-Export-Duration',
+    'X-Export-Resolution', 'X-Export-Format', 'X-Export-Quality', 'X-Export-Platform',
+    'X-Subtitle-Token', 'X-Voice-Token', 'X-Music-Token', 'X-Logo-Token',
+    'X-Music-Volume', 'X-Logo-Opacity', 'X-Logo-Position',
+    'X-Effect-Brightness', 'X-Effect-Contrast', 'X-Effect-Saturation',
+    'X-Effect-Blur', 'X-Effect-Rotation', 'X-Effect-Flip-Horizontal',
+    'X-Effect-Flip-Vertical', 'X-Effect-Zoom', 'X-Effect-Position-X',
+    'X-Effect-Position-Y', 'X-Effect-Watermark-Enabled',
+    'X-Effect-Watermark-Text', 'X-Effect-Watermark-Position',
+    'X-Effect-Watermark-Opacity'],
+  exposedHeaders: ['Content-Disposition', 'Content-Length', 'Content-Type']
 }));
 
 app.use(express.json({ limit: '10mb' }));
@@ -1992,9 +2017,31 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
       outputPath
     ];
 
+    console.log(`Video export started: job=${jobId}, project=${project.id}, format=${format}, duration=${durationMinutes}m, inputBytes=${receivedBytes}`);
     await runFfmpeg(args);
     const outputStats = await stat(outputPath);
     if (!outputStats.size) throw new Error('FFmpeg က ဗလာဖိုင် ထုတ်ပေးထားပါတယ်။');
+
+    const probe = await inspectCommand('ffprobe', [
+      '-v', 'error',
+      '-show_entries', 'format=format_name,duration,size',
+      '-show_entries', 'stream=codec_type,codec_name,width,height',
+      '-of', 'json',
+      outputPath
+    ]);
+    if (!probe.available) throw new Error(`Export MP4 ကို FFprobe ဖြင့် အတည်မပြုနိုင်ပါ: ${probe.output || 'FFprobe failed'}`);
+    let verifiedOutput: { format?: { format_name?: string; duration?: string }; streams?: Array<{ codec_type?: string }> };
+    try { verifiedOutput = JSON.parse(probe.output); }
+    catch { throw new Error('FFprobe က Export ဖိုင်အချက်အလက်ကို ဖတ်မရပါ။'); }
+    const formatNames = String(verifiedOutput.format?.format_name || '').split(',');
+    const hasVideo = (verifiedOutput.streams || []).some((stream) => stream.codec_type === 'video');
+    const durationSeconds = Number(verifiedOutput.format?.duration || 0);
+    if ((format === 'mp4' && !formatNames.some((name) => ['mp4', 'mov'].includes(name))) ||
+        (format === 'webm' && !formatNames.includes('webm')) ||
+        !hasVideo || !Number.isFinite(durationSeconds) || durationSeconds <= 0) {
+      throw new Error('Export ဖိုင်သည် မှန်ကန်သော Video Container မဟုတ်ပါ။ FFprobe စစ်ဆေးမှု မအောင်မြင်ပါ။');
+    }
+    console.log(`Video export verified: job=${jobId}, bytes=${outputStats.size}, duration=${durationSeconds.toFixed(2)}s, container=${formatNames.join(',')}`);
 
     res.setHeader('Content-Type', format === 'mp4' ? 'video/mp4' : 'video/webm');
     res.setHeader('Content-Length', String(outputStats.size));
@@ -2002,7 +2049,7 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     await pipeline(createReadStream(outputPath), res);
   } catch (error) {
-    console.error('FFmpeg export failed:', error);
+    console.error(`FFmpeg export failed: job=${jobId}`, error);
     if (!res.headersSent) {
       const message = error instanceof Error ? error.message : 'Video Export မအောင်မြင်ပါ။';
       res.status(message.includes('FFmpeg ကို Backend') ? 503 : 400)
@@ -2434,8 +2481,8 @@ async function startServer(): Promise<void> {
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`RecapForge API running on port ${PORT}`);
   });
-  server.requestTimeout = 30 * 60 * 1000;
-  server.timeout = 30 * 60 * 1000;
+  server.requestTimeout = 60 * 60 * 1000;
+  server.timeout = 60 * 60 * 1000;
 }
 
 void startServer();
