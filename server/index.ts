@@ -1456,6 +1456,59 @@ app.post('/api/projects/:id/export-subtitles', async (req: Request, res: Respons
 });
 
 // ======================================================
+// PREPARE GENERATED TTS AUDIO FOR VIDEO EXPORT
+// ======================================================
+
+const pendingExportVoices = new Map<string, { projectId: string; filePath: string; createdAt: number }>();
+const MAX_EXPORT_VOICE_SIZE = 100 * 1024 * 1024;
+
+app.post('/api/projects/:id/export-voice', async (req: Request, res: Response) => {
+  const project = findProject(String(req.params.id));
+  if (!project) {
+    res.status(404).json({ success: false, error: 'Project ကို မတွေ့ပါ။' });
+    return;
+  }
+
+  const contentType = String(req.headers['content-type'] || '').toLowerCase();
+  if (!contentType.includes('audio/') && !contentType.includes('application/octet-stream')) {
+    res.status(415).json({ success: false, error: 'TTS အသံဖိုင် Format မမှန်ပါ။ MP3 Audio လိုအပ်ပါတယ်။' });
+    return;
+  }
+
+  const token = randomUUID();
+  const filePath = join(tmpdir(), `recapforge-voice-${token}.mp3`);
+  let receivedBytes = 0;
+  try {
+    const sizeGuard = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        receivedBytes += chunk.length;
+        if (receivedBytes > MAX_EXPORT_VOICE_SIZE) {
+          callback(new Error('TTS အသံဖိုင်အရွယ်အစား 100MB ထက် ကျော်နေပါတယ်။'));
+          return;
+        }
+        callback(null, chunk);
+      }
+    });
+    await pipeline(req, sizeGuard, createWriteStream(filePath));
+    if (!receivedBytes) throw new Error('Export အတွက် TTS MP3 မရရှိပါ။');
+
+    const now = Date.now();
+    for (const [oldToken, entry] of pendingExportVoices) {
+      if (now - entry.createdAt > 30 * 60 * 1000) {
+        pendingExportVoices.delete(oldToken);
+        void unlink(entry.filePath).catch(() => undefined);
+      }
+    }
+    pendingExportVoices.set(token, { projectId: project.id, filePath, createdAt: now });
+    res.status(201).json({ success: true, voiceToken: token, bytes: receivedBytes });
+  } catch (error) {
+    await unlink(filePath).catch(() => undefined);
+    const message = error instanceof Error ? error.message : 'TTS ဖိုင် ပြင်ဆင်မရပါ။';
+    res.status(message.includes('100MB') ? 413 : 400).json({ success: false, error: message });
+  }
+});
+
+// ======================================================
 // FFMPEG VIDEO EXPORT
 // Requires the FFmpeg executable to be installed on the backend host.
 // Accepts the source video as a streamed request body and returns a rendered file.
@@ -1488,6 +1541,13 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
   const project = findProject(String(req.params.id));
   if (!project) {
     res.status(404).json({ success: false, error: 'Project ကို မတွေ့ပါ။' });
+    return;
+  }
+
+  const voiceToken = String(req.headers['x-voice-token'] || '');
+  const voiceEntry = voiceToken ? pendingExportVoices.get(voiceToken) : undefined;
+  if (voiceToken && (!voiceEntry || voiceEntry.projectId !== project.id)) {
+    res.status(400).json({ success: false, error: 'TTS Export Session သက်တမ်းကုန်သွားပါပြီ။ Voice ကို ပြန်ထုတ်ပြီး Export လုပ်ပါ။' });
     return;
   }
 
@@ -1533,6 +1593,10 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     if (subtitleEntry) {
       pendingExportSubtitles.delete(subtitleToken);
       await unlink(subtitleEntry.filePath).catch(() => undefined);
+    }
+    if (voiceEntry) {
+      pendingExportVoices.delete(voiceToken);
+      await unlink(voiceEntry.filePath).catch(() => undefined);
     }
     res.status(503).json({
       success: false,
@@ -1614,8 +1678,15 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
       : (quality === 'high' ? '30' : '36');
     const args = [
       '-y', '-i', inputPath,
+      ...(voiceEntry ? ['-i', voiceEntry.filePath] : []),
       '-t', String(durationMinutes * 60),
       '-vf', filter,
+      ...(voiceEntry ? [
+        '-filter_complex',
+        '[0:a:0]volume=0.25[original];[1:a:0]volume=1.0[voice];[original][voice]amix=inputs=2:duration=first:dropout_transition=2[aout]',
+        '-map', '0:v:0',
+        '-map', '[aout]'
+      ] : ['-map', '0:v:0', '-map', '0:a?']),
       '-c:v', videoCodec,
       '-crf', crf,
       ...(format === 'mp4' ? ['-preset', 'veryfast'] : ['-deadline', 'good', '-cpu-used', '2']),
@@ -1648,6 +1719,10 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     if (subtitleEntry) {
       pendingExportSubtitles.delete(subtitleToken);
       await unlink(subtitleEntry.filePath).catch(() => undefined);
+    }
+    if (voiceEntry) {
+      pendingExportVoices.delete(voiceToken);
+      await unlink(voiceEntry.filePath).catch(() => undefined);
     }
   }
 });
