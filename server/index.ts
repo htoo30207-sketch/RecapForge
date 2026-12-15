@@ -131,6 +131,8 @@ interface ExtractionJob {
   fileName: string;
   createdAt: string;
   updatedAt: string;
+  progress: number;
+  progressStage: string;
   error?: string;
   result?: {
     items: OriginalScriptItem[];
@@ -865,6 +867,8 @@ async function processExtractionJob(
 
   try {
     job.status = 'processing';
+    job.progress = 10;
+    job.progressStage = 'Gemini ဆီ Video တင်နေပါတယ်။';
     job.updatedAt = new Date().toISOString();
 
     console.log(
@@ -886,6 +890,10 @@ async function processExtractionJob(
       );
     }
 
+    job.progress = 40;
+    job.progressStage = 'Gemini Video ကို ပြင်ဆင်နေပါတယ်။';
+    job.updatedAt = new Date().toISOString();
+
     const activeFile = await waitForGeminiFile(
       uploadedFile.name,
       apiKey
@@ -897,6 +905,10 @@ async function processExtractionJob(
       );
     }
 
+    job.progress = 65;
+    job.progressStage = 'Video ထဲက မူရင်းစာသားတွေကို စစ်ထုတ်နေပါတယ်။';
+    job.updatedAt = new Date().toISOString();
+
     console.log(
       'Gemini video ready. Starting automatic model fallback.'
     );
@@ -906,6 +918,10 @@ async function processExtractionJob(
       mimeType,
       apiKey
     );
+
+    job.progress = 90;
+    job.progressStage = 'ထုတ်ယူထားတဲ့ စာသားတွေကို အတည်ပြုစစ်ဆေးနေပါတယ်။';
+    job.updatedAt = new Date().toISOString();
 
     const items = validateOriginalScript(
       extraction.generatedText
@@ -918,6 +934,8 @@ async function processExtractionJob(
     };
 
     job.status = 'completed';
+    job.progress = 100;
+    job.progressStage = 'Script ထုတ်ယူမှု ပြီးဆုံးပါပြီ။';
     job.updatedAt = new Date().toISOString();
 
     console.log(
@@ -935,6 +953,7 @@ async function processExtractionJob(
     );
 
     job.status = 'failed';
+    job.progressStage = 'အမှားဖြစ်သွားပါတယ်။';
     job.error = message;
     job.updatedAt = new Date().toISOString();
   } finally {
@@ -1371,6 +1390,8 @@ app.post(
       const job: ExtractionJob = {
         id: jobId,
         status: 'uploading',
+        progress: 5,
+        progressStage: 'Gemini ဆီ Video ပို့ရန် ပြင်ဆင်နေပါတယ်။',
         fileName,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
@@ -1439,6 +1460,8 @@ app.get(
       success: true,
       jobId: job.id,
       status: job.status,
+      progress: job.progress,
+      progressStage: job.progressStage,
       fileName: job.fileName,
       createdAt: job.createdAt,
       updatedAt: job.updatedAt,
