@@ -594,6 +594,30 @@ export default function ScriptStudio({
     }
   }
 
+  function applyMatchingTranslationsToScenes() {
+    if (!project || !validScenes.length || !Object.keys(importedTranslations).length) {
+      setMessage('Scene များနှင့် Import လုပ်ထားသော ဘာသာပြန်စာသားများ လိုအပ်ပါတယ်။');
+      return;
+    }
+    const sceneIds = new Set(validScenes.map((scene) => scene.id));
+    const matchingIds = Object.keys(importedTranslations).filter((id) => sceneIds.has(id));
+    const safeIds = matchingIds.filter((id) => !(scripts[id] || '').trim());
+    if (!safeIds.length) {
+      setMessage(matchingIds.length
+        ? 'ID ကိုက်ညီပေမယ့် ရှိပြီးသား Scene Script များကို မပြောင်းလဲထားပါ။'
+        : 'Original Script ID နဲ့ Scene ID တူညီတာ မရှိပါ။ အစဉ်လိုက် အလိုအလျောက် မချိတ်ဆက်ပါ။');
+      return;
+    }
+    const nextScripts = { ...scripts };
+    safeIds.forEach((id) => { nextScripts[id] = importedTranslations[id]; });
+    try {
+      persistScripts(nextScripts);
+      setMessage(`${safeIds.length} ခုကို တူညီတဲ့ ID အလိုက် Scene Script ထဲ ထည့်ပြီးပါပြီ။ ရှိပြီးသား Script များကို မပြောင်းလဲပါ။`);
+    } catch {
+      setMessage('ကိုက်ညီတဲ့ Scene Script များ သိမ်းဆည်းရာမှာ အမှားဖြစ်နေပါတယ်။');
+    }
+  }
+
   function saveOriginalItems(items: OriginalScriptItem[]) {
     if (!project || !originalStorageKey) return;
 
@@ -968,6 +992,18 @@ export default function ScriptStudio({
           >
             Import Burmese Translations
           </button>
+          <button
+            className="primary-button"
+            type="button"
+            onClick={applyMatchingTranslationsToScenes}
+            disabled={!Object.keys(importedTranslations).length || !validScenes.length || extracting}
+            style={{ width: '100%', marginTop: '10px' }}
+          >
+            Apply exact matching IDs to Scene Scripts
+          </button>
+          <p className="setting-note">
+            ID တိတိကျကျ တူညီတဲ့ Scene များကိုသာ ချိတ်ဆက်ပါမယ်။ ID မတူရင် အစဉ်လိုက် မခန့်မှန်းပါ။ ရှိပြီးသား Burmese Script ကိုလည်း အစားမထိုးပါ။
+          </p>
           <p className="setting-note">
             {Object.keys(importedTranslations).length} / {originalItems.length} ဘာသာပြန်စာသား သိမ်းထားသည်။
             Original Script ကို မပြောင်းလဲပါ။
