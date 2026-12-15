@@ -1,5 +1,5 @@
 
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 interface SubtitleCue {
   id: string;
@@ -12,6 +12,7 @@ type SubtitlePosition = 'top' | 'center' | 'bottom';
 
 interface BurmeseSubtitleStudioProps {
   onSubtitlesChange?: (subtitles: SubtitleCue[]) => void;
+  initialSubtitles?: SubtitleCue[];
 }
 
 const createCue = (number: number): SubtitleCue => ({
@@ -33,10 +34,11 @@ const formatSrtTime = (seconds: number) => {
 
 export default function BurmeseSubtitleStudio({
   onSubtitlesChange,
+  initialSubtitles = [],
 }: BurmeseSubtitleStudioProps) {
-  const [subtitles, setSubtitles] = useState<SubtitleCue[]>([
-    createCue(0),
-  ]);
+  const [subtitles, setSubtitles] = useState<SubtitleCue[]>(
+    initialSubtitles.length ? initialSubtitles : [createCue(0)]
+  );
   const [selectedId, setSelectedId] = useState(subtitles[0].id);
   const [fontSize, setFontSize] = useState(32);
   const [fontColor, setFontColor] = useState('#ffffff');
@@ -49,6 +51,13 @@ export default function BurmeseSubtitleStudio({
   const previewTextRef = useRef<HTMLSpanElement | null>(null);
 
   const selected = subtitles.find((item) => item.id === selectedId);
+
+  useEffect(() => {
+    if (!initialSubtitles.length) return;
+    setSubtitles(initialSubtitles);
+    setSelectedId(initialSubtitles[0]?.id ?? '');
+    onSubtitlesChange?.(initialSubtitles);
+  }, [initialSubtitles, onSubtitlesChange]);
 
   useLayoutEffect(() => {
     const box = previewBoxRef.current;
