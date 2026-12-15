@@ -1,5 +1,5 @@
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
   Film,
@@ -39,6 +39,7 @@ import ProjectManager from './components/projects/ProjectManager';
 import SceneDetector from './components/SceneDetector';
 import ScriptStudio from './components/ScriptStudio';
 import BurmeseSubtitleStudio from './components/subtitle/BurmeseSubtitleStudio';
+import TTSVoicePanel from './components/voice/TTSVoicePanel';
 import VideoEffectsPanel, { type VideoEffectsSettings } from './components/editor/VideoEffectsPanel';
 import ExportStudioPanel, { type ExportSettings } from './components/export/ExportStudioPanel';
 import { projectService } from './services/projectService';
@@ -152,6 +153,21 @@ function StudioApp({ onLogout }: { onLogout: () => void }) {
   const [subtitleCues, setSubtitleCues] = useState<
     Array<{ id: string; start: number; end: number; text: string }>
   >([]);
+  const [importedBurmeseScenes, setImportedBurmeseScenes] = useState<
+    Array<{ id: string; start: number; end: number; text: string }>
+  >([]);
+  const [voiceNotice, setVoiceNotice] = useState('');
+  const importedSubtitleCues = useMemo(
+    () => importedBurmeseScenes.map((scene) => ({ ...scene })),
+    [importedBurmeseScenes]
+  );
+  const importedVoiceText = useMemo(
+    () => [...importedBurmeseScenes]
+      .sort((a, b) => a.start - b.start)
+      .map((scene) => scene.text)
+      .join('\\n'),
+    [importedBurmeseScenes]
+  );
   const [videoEffects, setVideoEffects] =
     useState<VideoEffectsSettings | null>(null);
   const [exportSettings, setExportSettings] =
@@ -718,12 +734,32 @@ function StudioApp({ onLogout }: { onLogout: () => void }) {
               video={importedVideo}
               scriptStyle={selectedStyle}
               voiceTone={selectedTone}
+              onImportedTranslationsChange={setImportedBurmeseScenes}
             />
+          )}
+
+          {activePage === 'Voice Studio' && (
+            <div className="space-y-3">
+              <TTSVoicePanel
+                initialText={importedVoiceText}
+                onGenerate={() => setVoiceNotice('TTS Backend မချိတ်ဆက်ရသေးပါ။ အသံဖိုင် မထုတ်ရသေးပါ။')}
+              />
+              {voiceNotice && <p className="setting-note" role="status">{voiceNotice}</p>}
+              <p className="setting-note">
+                {importedBurmeseScenes.length
+                  ? `Original ID နှင့် Timestamp ပါသော ဘာသာပြန်စာသား ${importedBurmeseScenes.length} ခုကို Voice Studio ထဲ ထည့်ထားပါတယ်။`
+                  : 'Script Studio မှ ChatGPT Burmese JSON ကို Import လုပ်ပြီးမှ ဒီနေရာမှာ စာသားပေါ်လာပါမယ်။'}
+                အသံထုတ်လုပ်မှုအတွက် TTS Backend လိုအပ်ပါတယ်။
+              </p>
+            </div>
           )}
 
           {activePage === 'Subtitle Editor' && (
             <div className="space-y-3">
-              <BurmeseSubtitleStudio onSubtitlesChange={setSubtitleCues} />
+              <BurmeseSubtitleStudio
+                onSubtitlesChange={setSubtitleCues}
+                initialSubtitles={importedSubtitleCues}
+              />
               <p className="setting-note">
                 လက်ရှိ Session တွင် Subtitle {subtitleCues.length} ခု ပြင်ဆင်ထားပါတယ်။ SRT/TXT ထုတ်နိုင်ပြီး MP4 Burn-in ကို FFmpeg Backend ချိတ်ဆက်ပြီးမှ လုပ်နိုင်ပါမယ်။
               </p>
@@ -764,6 +800,7 @@ function StudioApp({ onLogout }: { onLogout: () => void }) {
             activePage !== 'My Projects' &&
             activePage !== 'Scene Detector' &&
             activePage !== 'Script Studio' &&
+            activePage !== 'Voice Studio' &&
             activePage !== 'Subtitle Editor' &&
             activePage !== 'Video Editor' &&
             activePage !== 'Export Studio' && (
