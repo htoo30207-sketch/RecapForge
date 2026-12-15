@@ -223,11 +223,47 @@ async function readResponse(response: Response): Promise<any> {
   }
 }
 
+function getUploadMimeType(file: File): string {
+  const allowedTypes = new Set([
+    'video/mp4',
+    'video/webm',
+    'video/quicktime',
+    'video/x-matroska',
+    'video/mpeg',
+    'video/avi',
+    'video/x-msvideo',
+    'video/x-flv',
+    'video/x-ms-wmv',
+    'video/3gpp',
+  ]);
+  if (allowedTypes.has(file.type.toLowerCase())) return file.type;
+
+  const extension = file.name.split('.').pop()?.toLowerCase();
+  const mimeByExtension: Record<string, string> = {
+    mp4: 'video/mp4',
+    webm: 'video/webm',
+    mov: 'video/quicktime',
+    mkv: 'video/x-matroska',
+    mpeg: 'video/mpeg',
+    mpg: 'video/mpeg',
+    avi: 'video/x-msvideo',
+    flv: 'video/x-flv',
+    wmv: 'video/x-ms-wmv',
+    '3gp': 'video/3gpp',
+  };
+  return extension ? mimeByExtension[extension] || '' : '';
+}
+
 async function uploadVideoForExtraction(
   file: File
 ): Promise<string> {
   if (!API_URL) {
     throw new Error('Vercel မှာ VITE_API_URL မရှိပါ။');
+  }
+
+  const mimeType = getUploadMimeType(file);
+  if (!mimeType) {
+    throw new Error('ဒီ Video Format ကို Backend က မထောက်ပံ့ပါ။ MP4, WebM, MOV, MKV ကို ရွေးပါ။');
   }
 
   const response = await fetch(
@@ -236,7 +272,7 @@ async function uploadVideoForExtraction(
       method: 'POST',
       credentials: 'include',
       headers: {
-        'Content-Type': file.type || 'video/mp4',
+        'Content-Type': mimeType,
         'X-File-Name': encodeURIComponent(file.name),
       },
       body: file,
