@@ -8,12 +8,17 @@ import {
   Clock,
   AlertCircle,
   FileText,
+  Sparkles,
 } from 'lucide-react';
 
 import type { RecapProject } from '../types/project';
+import type { ImportedVideo } from '../services/videoService';
 
 interface ScriptStudioProps {
   project: RecapProject | null;
+  video: ImportedVideo | null;
+  scriptStyle: string;
+  voiceTone: string;
 }
 
 interface SceneItem {
@@ -34,6 +39,17 @@ interface SceneScript {
   text: string;
 }
 
+interface AIFrame {
+  mimeType: 'image/jpeg';
+  data: string;
+}
+
+const API_URL = (
+  import.meta.env.VITE_API_URL || ''
+).replace(/\/+$/, '');
+
+const BATCH_SIZE = 4;
+
 function formatTime(seconds: number): string {
   const safe = Math.max(0, seconds);
   const minutes = Math.floor(safe / 60);
@@ -45,14 +61,149 @@ function formatTime(seconds: number): string {
   ).padStart(2, '0')}.${String(milliseconds).padStart(3, '0')}`;
 }
 
+function waitForMetadata(video: HTMLVideoElement): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (video.readyState >= 1 && video.duration > 0) {
+      resolve();
+      return;
+    }
+
+    const timeout = window.setTimeout(() => {
+      cleanup();
+      reject(new Error('Video metadata ဖတ်မရပါ။'));
+    }, 20000);
+
+    function cleanup() {
+      window.clearTimeout(timeout);
+      video.removeEventListener('loadedmetadata', onLoaded);
+      video.removeEventListener('error', onError);
+    }
+
+    function onLoaded() {
+      cleanup();
+      resolve();
+    }
+
+    function onError() {
+      cleanup();
+      reject(new Error('Video ဖွင့်မရပါ။'));
+    }
+
+    video.addEventListener('loadedmetadata', onLoaded);
+    video.addEventListener('error', onError);
+  });
+}
+
+function seekVideo(
+  video: HTMLVideoElement,
+  time: number
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const target = Math.max(
+      0,
+      Math.min(time, Math.max(0, video.duration - 0.05))
+    );
+
+    if (Math.abs(video.currentTime - target) < 0.01) {
+      resolve();
+      return;
+    }
+
+    const timeout = window.setTimeout(() => {
+      cleanup();
+      reject(new Error('Video Frame ဖတ်ချိန် ကျော်လွန်သွားပါတယ်။'));
+    }, 12000);
+
+    function cleanup() {
+      window.clearTimeout(timeout);
+      video.removeEventListener('seeked', onSeeked);
+      video.removeEventListener('error', onError);
+    }
+
+    function onSeeked() {
+      cleanup();
+      resolve();
+    }
+
+    function onError() {
+      cleanup();
+      reject(new Error('Video Frame ဖတ်မရပါ။'));
+    }
+
+    video.addEventListener('seeked', onSeeked);
+    video.addEventListener('error', onError);
+    video.currentTime = target;
+  });
+}
+
+async function captureSceneFrame(
+  video: HTMLVideoElement,
+  scene: SceneItem
+): Promise<AIFrame> {
+  const middleTime = scene.start + (scene.end - scene.start) / 2;
+
+  await seekVideo(video, middleTime);
+
+  const sourceWidth = video.videoWidth;
+  const sourceHeight = video.videoHeight;
+
+  if (!sourceWidth || !sourceHeight) {
+    throw new Error('Video Frame အရွယ်အစား မရရှိပါ။');
+  }
+
+  const scale = Math.min(
+    1,
+    480 / Math.max(sourceWidth, sourceHeight)
+  );
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(sourceWidth * scale));
+  canvas.height = Math.max(1, Math.round(sourceHeight * scale));
+
+  const context = canvas.getContext('2d');
+
+  if (!context) {
+    throw new Error('Canvas အသုံးပြုမရပါ။');
+  }
+
+  context.drawImage(
+    video,
+    0,
+    0,
+    canvas.width,
+    canvas.height
+  );
+
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.55);
+  const base64 = dataUrl.split(',')[1];
+
+  if (!base64) {
+    throw new Error('Scene ပုံထုတ်ယူမရပါ။');
+  }
+
+  if (base64.length > 1500000) {
+    throw new Error('Scene ပုံဖိုင်အရွယ်အစား ကြီးလွန်းနေပါတယ်။');
+  }
+
+  return {
+    mimeType: 'image/jpeg',
+    data: base64,
+  };
+}
+
 export default function ScriptStudio({
   project,
+  video,
+  scriptStyle,
+  voiceTone,
 }: ScriptStudioProps) {
   const [scenes, setScenes] = useState<SceneItem[]>([]);
   const [videoName, setVideoName] = useState('');
   const [scripts, setScripts] = useState<Record<string, string>>({});
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [generationProgress, setGenerationProgress] = useState(0);
 
   const sceneStorageKey = project
     ? `recapforge-scenes-${project.id}`
@@ -110,20 +261,17 @@ export default function ScriptStudio({
 
         setMessage(
           restoredScenes.length > 0
-            ? `${restoredScenes.length} Scenes ကို Scene Detector မှ ရယူပြီးပါပြီ။`
+            ? `${restoredScenes.length} Scenes ကို ရရှိပြီးပါပြီ။`
             : 'ဒီ Project မှာ Scene မတွေ့သေးပါ။'
         );
       } else {
         setScenes([]);
         setVideoName('');
-        setMessage(
-          'Scene Detector မှာ Scene တွေကို အရင် Save လုပ်ပေးပါ။'
-        );
+        setMessage('Scene Detector မှာ Scene တွေကို အရင် Save လုပ်ပါ။');
       }
 
       if (savedScripts) {
         const parsed = JSON.parse(savedScripts);
-
         const restoredScripts: Record<string, string> = {};
 
         if (Array.isArray(parsed)) {
@@ -225,6 +373,179 @@ export default function ScriptStudio({
     }
   }
 
+  async function generateScripts() {
+    if (!project || !video || generating) {
+      setMessage('Project နဲ့ Video ကို အရင်ရွေးချယ်ပါ။');
+      return;
+    }
+
+    if (validScenes.length === 0) {
+      setMessage('AI ရေးသားရန် Scene မရှိသေးပါ။');
+      return;
+    }
+
+    const missingScenes = validScenes.filter(
+      (scene) => !(scripts[scene.id] || '').trim()
+    );
+
+    if (missingScenes.length === 0) {
+      setMessage('Scene အားလုံးမှာ ဇာတ်ညွှန်း ရှိပြီးသားပါ။');
+      return;
+    }
+
+    if (!API_URL) {
+      setMessage(
+        'Vercel မှာ VITE_API_URL Environment Variable မရှိပါ။'
+      );
+      return;
+    }
+
+    setGenerating(true);
+    setGenerationProgress(0);
+    setMessage('Gemini AI အတွက် Video Frame များ ပြင်ဆင်နေပါတယ်။');
+
+    const objectUrl = URL.createObjectURL(video.file);
+    const frameVideo = document.createElement('video');
+
+    frameVideo.muted = true;
+    frameVideo.playsInline = true;
+    frameVideo.preload = 'auto';
+    frameVideo.src = objectUrl;
+
+    let completed = 0;
+
+    try {
+      await waitForMetadata(frameVideo);
+
+      for (
+        let offset = 0;
+        offset < missingScenes.length;
+        offset += BATCH_SIZE
+      ) {
+        const batch = missingScenes.slice(
+          offset,
+          offset + BATCH_SIZE
+        );
+
+        setMessage(
+          `Gemini AI က Scene ${offset + 1} မှ ${offset + batch.length} အထိ ရေးသားနေပါတယ်။`
+        );
+
+        const aiScenes = [];
+
+        for (const scene of batch) {
+          const frame = await captureSceneFrame(frameVideo, scene);
+
+          aiScenes.push({
+            id: scene.id,
+            start: scene.start,
+            end: scene.end,
+            frames: [frame],
+          });
+        }
+
+        const response = await fetch(
+          `${API_URL}/api/ai/generate-script`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              scenes: aiScenes,
+              scriptStyle,
+              voiceTone,
+            }),
+          }
+        );
+
+        const result = await response.json();
+
+        if (!response.ok || !result.success) {
+          throw new Error(
+            result.error || `AI Request Error: ${response.status}`
+          );
+        }
+
+        if (!Array.isArray(result.scripts)) {
+          throw new Error('Gemini မှ ဇာတ်ညွှန်း Data မမှန်ကန်ပါ။');
+        }
+
+        const expectedIds = new Set(
+          batch.map((scene) => scene.id)
+        );
+
+        const received: Record<string, string> = {};
+
+        for (const item of result.scripts) {
+          if (
+            item &&
+            typeof item.sceneId === 'string' &&
+            typeof item.text === 'string' &&
+            expectedIds.has(item.sceneId)
+          ) {
+            received[item.sceneId] = item.text;
+          }
+        }
+
+        if (Object.keys(received).length !== batch.length) {
+          throw new Error(
+            'Gemini မှ Scene အားလုံးအတွက် စာမရရှိပါ။'
+          );
+        }
+
+        setScripts((previous) => {
+          const next = { ...previous };
+
+          for (const [sceneId, text] of Object.entries(received)) {
+            if (!(next[sceneId] || '').trim()) {
+              next[sceneId] = text;
+            }
+          }
+
+          try {
+            const payload: SceneScript[] = validScenes.map((scene) => ({
+              sceneId: scene.id,
+              text: next[scene.id] || '',
+            }));
+
+            sessionStorage.setItem(
+              `recapforge-scripts-${project.id}`,
+              JSON.stringify(payload)
+            );
+          } catch (error) {
+            console.error('Automatic script save failed:', error);
+          }
+
+          return next;
+        });
+
+        completed += batch.length;
+        setGenerationProgress(
+          Math.round((completed / missingScenes.length) * 100)
+        );
+      }
+
+      setMessage(
+        `အောင်မြင်ပါပြီ။ Gemini AI က Scene ${completed} ခုအတွက် ဇာတ်ညွှန်းရေးပြီးပါပြီ။`
+      );
+    } catch (error) {
+      console.error('Gemini script generation failed:', error);
+
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : 'Gemini AI ဇာတ်ညွှန်းရေးသားမှု မအောင်မြင်ပါ။'
+      );
+    } finally {
+      frameVideo.pause();
+      frameVideo.removeAttribute('src');
+      frameVideo.load();
+      URL.revokeObjectURL(objectUrl);
+      setGenerating(false);
+    }
+  }
+
   if (!project) {
     return (
       <section className="page-placeholder panel">
@@ -249,7 +570,7 @@ export default function ScriptStudio({
           <div>
             <h1>Script Studio</h1>
             <p>
-              Scene များအလိုက် Movie Recap ဇာတ်ညွှန်း ရေးသားနိုင်ပါတယ်။
+              Gemini AI ဖြင့် Scene များအလိုက် Movie Recap ဇာတ်ညွှန်းရေးပါ။
             </p>
           </div>
 
@@ -261,8 +582,44 @@ export default function ScriptStudio({
 
           <div>
             <strong>{project.name}</strong>
-            <span>{videoName || 'Video မသတ်မှတ်ရသေးပါ။'}</span>
+            <span>{videoName || video?.name || 'Video မသတ်မှတ်ရသေးပါ။'}</span>
           </div>
+        </div>
+
+        <div className="panel" style={{ marginTop: '16px' }}>
+          <h3>
+            <Sparkles size={17} />
+            {' '}Gemini AI Settings
+          </h3>
+
+          <p>Script Style: <strong>{scriptStyle}</strong></p>
+          <p>Voice Tone: <strong>{voiceTone}</strong></p>
+
+          <p className="setting-note">
+            ရှိပြီးသား ကိုယ်တိုင်ရေးထားတဲ့ Scene Script များကို
+            မပြောင်းဘဲ စာမရှိသေးတဲ့ Scene များကိုသာ AI ရေးပေးပါမယ်။
+          </p>
+
+          <button
+            className="primary-button"
+            onClick={generateScripts}
+            disabled={generating || loading || !video}
+            style={{ width: '100%' }}
+          >
+            <Sparkles size={17} />
+
+            {generating
+              ? `Gemini ရေးသားနေပါတယ်... ${generationProgress}%`
+              : 'Generate Missing Scripts with Gemini AI'}
+          </button>
+
+          {generating && (
+            <progress
+              value={generationProgress}
+              max="100"
+              style={{ width: '100%', marginTop: '12px' }}
+            />
+          )}
         </div>
 
         <div className="section-heading" style={{ marginTop: '20px' }}>
@@ -274,7 +631,7 @@ export default function ScriptStudio({
           <button
             className="primary-button"
             onClick={reloadScenes}
-            disabled={loading}
+            disabled={loading || generating}
           >
             <RefreshCw size={17} />
             Reload Scenes
@@ -333,6 +690,7 @@ export default function ScriptStudio({
                     }
                     placeholder={`Scene ${index + 1} အတွက် မြန်မာ Movie Recap ဇာတ်ညွှန်း ရေးပါ...`}
                     rows={5}
+                    disabled={generating}
                     style={{
                       width: '100%',
                       resize: 'vertical',
@@ -357,6 +715,7 @@ export default function ScriptStudio({
             <button
               className="primary-button"
               onClick={saveScripts}
+              disabled={generating}
               style={{ width: '100%' }}
             >
               <Save size={17} />
@@ -373,12 +732,11 @@ export default function ScriptStudio({
 
         <p className="setting-note">
           <AlertCircle size={15} />
-          {' '}လက်ရှိမှာ ဇာတ်ညွှန်းနဲ့ Scene များကို Browser Session
-          ထဲမှာသာ သိမ်းထားပါတယ်။ AI အလိုအလျောက်ရေးသားစနစ်
-          မချိတ်ဆက်ရသေးပါ။
+          {' '}Scene နဲ့ Script များကို Browser Session ထဲမှာ သိမ်းထားပါတယ်။
         </p>
       </div>
     </section>
   );
 }
+
 
