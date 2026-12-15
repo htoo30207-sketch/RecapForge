@@ -2,9 +2,21 @@
 import express, { Request, Response } from 'express';
 import cors from 'cors';
 import { randomUUID } from 'node:crypto';
+import {
+  createWriteStream,
+  createReadStream
+} from 'node:fs';
+import { unlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pipeline } from 'node:stream/promises';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 4000;
+
+const MAX_VIDEO_SIZE = 2 * 1024 * 1024 * 1024;
+const GEMINI_BASE =
+  'https://generativelanguage.googleapis.com/v1beta';
 
 app.use(cors({
   origin: process.env.FRONTEND_URL || true
@@ -12,7 +24,10 @@ app.use(cors({
 
 app.use(express.json({ limit: '10mb' }));
 
-// Types
+// ======================================================
+// TYPES
+// ======================================================
+
 type ProjectStatus =
   | 'draft'
   | 'processing'
@@ -41,38 +56,77 @@ interface ProjectHistoryItem {
   createdAt: string;
 }
 
-interface AIFrame {
-  mimeType: string;
-  data: string;
-}
+type ExtractionStatus =
+  | 'uploading'
+  | 'processing'
+  | 'completed'
+  | 'failed';
 
-interface AIScene {
+interface OriginalScriptItem {
   id: string;
-  start: number;
-  end: number;
-  frames: AIFrame[];
+  startSeconds: number;
+  endSeconds: number;
+  sourceType:
+    | 'spoken_dialogue'
+    | 'subtitle'
+    | 'on_screen_text';
+  originalText: string;
+  verified: true;
 }
 
-interface GeminiResult {
-  candidates?: Array<{
-    content?: {
-      parts?: Array<{
-        text?: string;
-      }>;
-    };
-    finishReason?: string;
-  }>;
-  error?: {
-    message?: string;
-    status?: string;
+interface ExtractionJob {
+  id: string;
+  status: ExtractionStatus;
+  fileName: string;
+  createdAt: string;
+  updatedAt: string;
+  error?: string;
+  result?: {
+    items: OriginalScriptItem[];
+    model: string;
+    totalItems: number;
   };
 }
 
-// Temporary in-memory storage
+interface GeminiFile {
+  name?: string;
+  uri?: string;
+  mimeType?: string;
+  state?: string;
+  error?: {
+    message?: string;
+  };
+}
+
+interface GeminiInteraction {
+  id?: string;
+  status?: string;
+  output_text?: string;
+  outputs?: Array<{
+    type?: string;
+    text?: string;
+    content?: Array<{
+      type?: string;
+      text?: string;
+    }>;
+  }>;
+  error?: {
+    message?: string;
+  };
+}
+
+// ======================================================
+// TEMPORARY STORAGE
+// ======================================================
+
 const projects: Project[] = [];
 const history: ProjectHistoryItem[] = [];
+const extractionJobs = new Map<string, ExtractionJob>();
 
-// Helpers
+// ======================================================
+// HELPERS
+// ======================================================
+
 function addHistory(
   projectId: string,
   projectName: string,
@@ -104,17 +158,57 @@ function validStatus(value: unknown): value is ProjectStatus {
   );
 }
 
-function normalizeSceneId(value: string): string {
-  return String(value)
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function safeFileName(value: string): string {
+  return value
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .slice(0, 120) || 'uploaded-video';
+}
+
+function getVideoMimeType(value: string): string | null {
+  const allowed = [
+    'video/mp4',
+    'video/webm',
+    'video/quicktime',
+    'video/x-matroska',
+    'video/mpeg',
+    'video/avi',
+    'video/x-msvideo',
+    'video/x-flv',
+    'video/x-ms-wmv',
+    'video/3gpp'
+  ];
+
+  const normalized = value
+    .split(';')[0]
     .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, '');
+    .toLowerCase();
+
+  return allowed.includes(normalized)
+    ? normalized
+    : null;
+}
+
+async function readJsonResponse<T>(
+  response: globalThis.Response
+): Promise<T> {
+  const text = await response.text();
+
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error(
+      `Google API returned invalid JSON: ${text.slice(0, 300)}`
+    );
+  }
 }
 
 function extractJson(text: string): unknown {
-  let cleaned = text.trim();
-
-  cleaned = cleaned
+  const cleaned = text
+    .trim()
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```$/i, '')
     .trim();
@@ -122,220 +216,600 @@ function extractJson(text: string): unknown {
   try {
     return JSON.parse(cleaned);
   } catch {
-    const firstObject = cleaned.indexOf('{');
-    const lastObject = cleaned.lastIndexOf('}');
+    const first = cleaned.indexOf('{');
+    const last = cleaned.lastIndexOf('}');
 
-    if (firstObject !== -1 && lastObject > firstObject) {
-      const jsonPart = cleaned.slice(firstObject, lastObject + 1);
-      return JSON.parse(jsonPart);
+    if (first >= 0 && last > first) {
+      return JSON.parse(
+        cleaned.slice(first, last + 1)
+      );
     }
 
-    const firstArray = cleaned.indexOf('[');
-    const lastArray = cleaned.lastIndexOf(']');
-
-    if (firstArray !== -1 && lastArray > firstArray) {
-      const jsonPart = cleaned.slice(firstArray, lastArray + 1);
-      return JSON.parse(jsonPart);
-    }
-
-    throw new Error('Gemini did not return valid JSON');
+    throw new Error(
+      'Gemini did not return valid JSON.'
+    );
   }
 }
 
-function getScriptText(item: Record<string, unknown>): string {
-  const possibleValues = [
-    item.text,
-    item.script,
-    item.content,
-    item.narration,
-    item.story
-  ];
+function getInteractionText(
+  interaction: GeminiInteraction
+): string {
+  if (
+    typeof interaction.output_text === 'string' &&
+    interaction.output_text.trim()
+  ) {
+    return interaction.output_text.trim();
+  }
 
-  for (const value of possibleValues) {
-    if (typeof value === 'string' && value.trim()) {
-      return value.trim();
+  const collected: string[] = [];
+
+  for (const output of interaction.outputs || []) {
+    if (
+      typeof output.text === 'string' &&
+      output.text.trim()
+    ) {
+      collected.push(output.text);
+    }
+
+    for (const content of output.content || []) {
+      if (
+        typeof content.text === 'string' &&
+        content.text.trim()
+      ) {
+        collected.push(content.text);
+      }
     }
   }
 
-  return '';
+  return collected.join('\n').trim();
 }
 
-function parseGeminiScripts(
-  generatedText: string,
-  scenes: AIScene[]
-): Array<{ sceneId: string; text: string }> {
+// ======================================================
+// STRICT ORIGINAL SCRIPT VALIDATION
+// ======================================================
+
+function validateOriginalScript(
+  generatedText: string
+): OriginalScriptItem[] {
   const parsed = extractJson(generatedText) as
     | Record<string, unknown>
     | Array<unknown>;
 
-  let rawScripts: unknown[] = [];
+  let rawItems: unknown[] = [];
 
   if (Array.isArray(parsed)) {
-    rawScripts = parsed;
-  } else if (parsed && typeof parsed === 'object') {
-    const object = parsed as Record<string, unknown>;
-
-    if (Array.isArray(object.scripts)) {
-      rawScripts = object.scripts;
-    } else if (Array.isArray(object.translations)) {
-      rawScripts = object.translations;
-    } else if (Array.isArray(object.results)) {
-      rawScripts = object.results;
-    } else if (typeof object.text === 'string') {
-      rawScripts = [object];
-    }
-  }
-
-  const validItems = rawScripts
-    .filter((item): item is Record<string, unknown> =>
-      Boolean(item) &&
-      typeof item === 'object' &&
-      !Array.isArray(item)
-    )
-    .map((item) => ({
-      sceneId: String(
-        item.sceneId ??
-        item.scene_id ??
-        item.id ??
-        item.scene ??
-        ''
-      ).trim(),
-      text: getScriptText(item)
-    }))
-    .filter((item) => item.text.length > 0);
-
-  if (validItems.length === 0) {
-    throw new Error('Gemini returned no usable script text');
-  }
-
-  const expectedIds = scenes.map((scene) => scene.id);
-  const result: Array<{ sceneId: string; text: string }> = [];
-  const usedIds = new Set<string>();
-  const usedTexts = new Set<string>();
-
-  // Match IDs exactly or after normalizing their format.
-  for (const expectedId of expectedIds) {
-    const match = validItems.find((item) => {
-      if (!item.sceneId) return false;
-
-      return (
-        !usedTexts.has(item.text) &&
-        (
-          item.sceneId === expectedId ||
-          normalizeSceneId(item.sceneId) ===
-            normalizeSceneId(expectedId)
-        )
-      );
-    });
-
-    if (match && !usedIds.has(expectedId)) {
-      result.push({
-        sceneId: expectedId,
-        text: match.text
-      });
-
-      usedIds.add(expectedId);
-      usedTexts.add(match.text);
-    }
-  }
-
-  // For a single-scene request, the only returned script belongs
-  // to that scene even if Gemini omitted or changed its scene ID.
-  if (scenes.length === 1 && result.length === 0) {
-    const item = validItems[0];
-
-    return [{
-      sceneId: scenes[0].id,
-      text: item.text
-    }];
-  }
-
-  // Match by original order only when IDs cannot be matched and
-  // Gemini returned exactly one item per requested scene.
-  if (
-    result.length !== scenes.length &&
-    validItems.length === scenes.length
+    rawItems = parsed;
+  } else if (
+    parsed &&
+    typeof parsed === 'object' &&
+    Array.isArray(parsed.items)
   ) {
-    return scenes.map((scene, index) => ({
-      sceneId: scene.id,
-      text: validItems[index].text
-    }));
+    rawItems = parsed.items;
   }
 
-  if (result.length !== scenes.length) {
+  if (rawItems.length === 0) {
     throw new Error(
-      `Incomplete scripts: expected ${scenes.length}, received ${result.length}`
+      'Gemini မှ အတည်ပြုနိုင်တဲ့ မူရင်းစာသား မရရှိပါ။'
     );
   }
 
-  return result;
+  const accepted: OriginalScriptItem[] = [];
+
+  for (const raw of rawItems) {
+    if (
+      !raw ||
+      typeof raw !== 'object' ||
+      Array.isArray(raw)
+    ) {
+      continue;
+    }
+
+    const item = raw as Record<string, unknown>;
+
+    const text =
+      typeof item.originalText === 'string'
+        ? item.originalText
+        : typeof item.text === 'string'
+          ? item.text
+          : '';
+
+    const start = Number(item.startSeconds);
+    const end = Number(item.endSeconds);
+    const confidence = Number(item.confidence);
+
+    const sourceType = item.sourceType;
+
+    // Uncertain content is excluded completely.
+    if (
+      !text.trim() ||
+      !Number.isFinite(start) ||
+      !Number.isFinite(end) ||
+      start < 0 ||
+      end <= start ||
+      confidence < 0.95
+    ) {
+      continue;
+    }
+
+    if (
+      sourceType !== 'spoken_dialogue' &&
+      sourceType !== 'subtitle' &&
+      sourceType !== 'on_screen_text'
+    ) {
+      continue;
+    }
+
+    accepted.push({
+      id: randomUUID(),
+      startSeconds: start,
+      endSeconds: end,
+      sourceType,
+      originalText: text,
+      verified: true
+    });
+  }
+
+  accepted.sort(
+    (a, b) => a.startSeconds - b.startSeconds
+  );
+
+  return accepted;
 }
 
-// Script style instructions
-const styleInstructions: Record<string, string> = {
-  'Direct Narration': [
-    'Use natural, clear, conversational Myanmar Burmese.',
-    'Narrate visible events directly and objectively.',
-    'Explain what happens without dramatic exaggeration.',
-    'Use smooth spoken Burmese suitable for professional movie recap voiceover.',
-    'Keep sentences concise, connected, and easy to understand.',
-    'Do not use storytelling-style suspense or unnecessary emotional language.',
-    'Do not repeatedly begin sentences with the same words.',
-    'Do not add unnecessary phrases just to make the narration longer.'
-  ].join('\n'),
+// ======================================================
+// GEMINI FILE API UPLOAD
+// ======================================================
 
-  'Storytelling': [
-    'Use engaging storytelling with a natural narrative flow.',
-    'Build curiosity while staying faithful to the visible evidence.',
-    'Use smooth transitions between events.',
-    'Do not invent events or exaggerate the plot.'
-  ].join('\n'),
+async function uploadVideoToGemini(
+  filePath: string,
+  fileSize: number,
+  fileName: string,
+  mimeType: string,
+  apiKey: string
+): Promise<GeminiFile> {
+  const startResponse = await fetch(
+    `https://generativelanguage.googleapis.com/upload/v1beta/files`,
+    {
+      method: 'POST',
+      headers: {
+        'x-goog-api-key': apiKey,
+        'X-Goog-Upload-Protocol': 'resumable',
+        'X-Goog-Upload-Command': 'start',
+        'X-Goog-Upload-Header-Content-Length':
+          String(fileSize),
+        'X-Goog-Upload-Header-Content-Type':
+          mimeType,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        file: {
+          display_name: fileName
+        }
+      }),
+      signal: AbortSignal.timeout(60000)
+    }
+  );
 
-  'Cinematic': [
-    'Use cinematic narration with carefully paced descriptions.',
-    'Emphasize visual atmosphere only when supported by the frames.',
-    'Use polished and immersive language.',
-    'Do not invent details or actions.'
-  ].join('\n'),
+  if (!startResponse.ok) {
+    const message = await startResponse.text();
 
-  'Suspense': [
-    'Create suspense through sentence pacing and careful wording.',
-    'Build curiosity using only confirmed visual information.',
-    'Do not reveal or invent events that are not visible.'
-  ].join('\n'),
+    throw new Error(
+      `Gemini upload initialization failed: ${message.slice(0, 400)}`
+    );
+  }
 
-  'Emotional': [
-    'Use emotionally expressive but natural Myanmar narration.',
-    'Only describe emotions clearly supported by visible actions.',
-    'Avoid exaggerated or invented feelings.'
-  ].join('\n'),
+  const uploadUrl =
+    startResponse.headers.get('x-goog-upload-url');
 
-  'Action': [
-    'Use energetic, concise narration for visible action.',
-    'Describe the sequence clearly and naturally.',
-    'Do not invent movements or events.'
-  ].join('\n'),
+  if (!uploadUrl) {
+    throw new Error(
+      'Gemini upload URL မရရှိပါ။'
+    );
+  }
 
-  'Comedy': [
-    'Use light, natural humor when supported by the scene.',
-    'Keep the narration entertaining without changing the actual plot.',
-    'Do not invent jokes, dialogue, or funny events.'
-  ].join('\n'),
+  const fileStream = createReadStream(filePath);
 
-  'Professional Recap': [
-    'Use polished, informative movie recap narration.',
-    'Prioritize plot clarity, accuracy, and smooth transitions.',
-    'Avoid unnecessary descriptions and repetitive wording.'
-  ].join('\n'),
+  const uploadResponse = await fetch(uploadUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Length': String(fileSize),
+      'X-Goog-Upload-Offset': '0',
+      'X-Goog-Upload-Command': 'upload, finalize'
+    },
+    body: fileStream,
+    duplex: 'half',
+    signal: AbortSignal.timeout(30 * 60 * 1000)
+  } as RequestInit & { duplex: 'half' });
 
-  'TikTok Viral Style': [
-    'Use engaging, concise narration with a lively pace.',
-    'Keep the audience interested while preserving story accuracy.',
-    'Do not use misleading hooks or invented events.'
-  ].join('\n')
-};
+  if (!uploadResponse.ok) {
+    const message = await uploadResponse.text();
 
-// Health check
+    throw new Error(
+      `Gemini video upload failed: ${message.slice(0, 400)}`
+    );
+  }
+
+  const result = await readJsonResponse<{
+    file?: GeminiFile;
+  }>(uploadResponse);
+
+  if (!result.file?.name || !result.file.uri) {
+    throw new Error(
+      'Gemini uploaded file information မပြည့်စုံပါ။'
+    );
+  }
+
+  return result.file;
+}
+
+// ======================================================
+// WAIT FOR GEMINI VIDEO PROCESSING
+// ======================================================
+
+async function waitForGeminiFile(
+  fileName: string,
+  apiKey: string
+): Promise<GeminiFile> {
+  const deadline = Date.now() + 10 * 60 * 1000;
+
+  while (Date.now() < deadline) {
+    const response = await fetch(
+      `${GEMINI_BASE}/${fileName}`,
+      {
+        headers: {
+          'x-goog-api-key': apiKey
+        },
+        signal: AbortSignal.timeout(30000)
+      }
+    );
+
+    if (!response.ok) {
+      const message = await response.text();
+
+      throw new Error(
+        `Gemini file status error: ${message.slice(0, 300)}`
+      );
+    }
+
+    const file = await readJsonResponse<GeminiFile>(
+      response
+    );
+
+    if (file.state === 'ACTIVE') {
+      return file;
+    }
+
+    if (file.state === 'FAILED') {
+      throw new Error(
+        file.error?.message ||
+        'Gemini ဗီဒီယိုဖိုင်ကို ပြင်ဆင်မရပါ။'
+      );
+    }
+
+    await sleep(5000);
+  }
+
+  throw new Error(
+    'Gemini video processing အချိန်ကျော်သွားပါတယ်။'
+  );
+}
+
+// ======================================================
+// GEMINI ORIGINAL TEXT EXTRACTION
+// ======================================================
+
+async function startGeminiExtraction(
+  file: GeminiFile,
+  mimeType: string,
+  apiKey: string
+): Promise<GeminiInteraction> {
+  const model =
+    process.env.GEMINI_VIDEO_MODEL ||
+    'gemini-4-hydrogen';
+
+  const prompt = [
+    'TASK: Extract only exact, clearly verified original text from this source video.',
+    '',
+    'THIS IS SOURCE EXTRACTION ONLY.',
+    'You are NOT a narrator, translator, summarizer, or movie recap writer.',
+    '',
+    'SOURCE CONTENT ALLOWED:',
+    '1. Clearly audible spoken dialogue.',
+    '2. Clearly readable subtitles.',
+    '3. Clearly readable on-screen text that is part of the source.',
+    '',
+    'STRICT ACCURACY RULES:',
+    '1. Preserve the original language and original wording.',
+    '2. Do not translate any text.',
+    '3. Do not rewrite, paraphrase, summarize, correct, normalize, or improve grammar.',
+    '4. Do not invent missing words.',
+    '5. Do not infer dialogue from a character appearance or action.',
+    '6. Do not create visual descriptions or scene descriptions.',
+    '7. Do not guess names, relationships, places, or events.',
+    '8. If any word is unclear, inaudible, partially hidden, unreadable, or uncertain, omit the entire affected line.',
+    '9. Never return uncertain text or uncertainty placeholders.',
+    '10. Do not use OCR guesses or audio guesses as confirmed text.',
+    '11. Keep timestamps close to the actual source occurrence.',
+    '12. Do not create duplicate lines that are not separately present in the source.',
+    '13. Preserve original punctuation and writing as closely as possible.',
+    '14. Do not add explanations or commentary.',
+    '',
+    'CONFIDENCE RULE:',
+    'Only return a complete line when every word is clearly verified.',
+    'Use confidence 0.95 to 1.0 only for clearly readable or clearly audible complete lines.',
+    'If confidence is below 0.95, do not return that line at all.',
+    '',
+    'SOURCE TYPE:',
+    'Use spoken_dialogue for clearly audible speech.',
+    'Use subtitle for clearly readable subtitles.',
+    'Use on_screen_text for other clearly readable text visible in the video.',
+    '',
+    'OUTPUT:',
+    'Return valid JSON only.',
+    'Do not use Markdown fences.',
+    'Do not include visual descriptions.',
+    'Do not include translations.',
+    'Do not include uncertain content.',
+    '',
+    'Exact structure:',
+    '{"items":[{"startSeconds":0,"endSeconds":2,"sourceType":"spoken_dialogue","originalText":"exact original words","confidence":0.99}]}',
+    '',
+    'If no complete source line can be confidently verified, return:',
+    '{"items":[]}'
+  ].join('\n');
+
+  const response = await fetch(
+    `${GEMINI_BASE}/interactions`,
+    {
+      method: 'POST',
+      headers: {
+        'x-goog-api-key': apiKey,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        model,
+        background: true,
+        input: [
+          {
+            type: 'video',
+            uri: file.uri,
+            mime_type: mimeType,
+            processing: 'agentic'
+          },
+          {
+            type: 'text',
+            text: prompt
+          }
+        ]
+      }),
+      signal: AbortSignal.timeout(60000)
+    }
+  );
+
+  if (!response.ok) {
+    const message = await response.text();
+
+    throw new Error(
+      `Gemini extraction request failed: ${message.slice(0, 500)}`
+    );
+  }
+
+  return readJsonResponse<GeminiInteraction>(
+    response
+  );
+}
+
+// ======================================================
+// POLL GEMINI BACKGROUND INTERACTION
+// ======================================================
+
+async function waitForGeminiInteraction(
+  interactionId: string,
+  apiKey: string
+): Promise<GeminiInteraction> {
+  const deadline = Date.now() + 20 * 60 * 1000;
+
+  while (Date.now() < deadline) {
+    const response = await fetch(
+      `${GEMINI_BASE}/interactions/${interactionId}`,
+      {
+        headers: {
+          'x-goog-api-key': apiKey
+        },
+        signal: AbortSignal.timeout(30000)
+      }
+    );
+
+    if (!response.ok) {
+      const message = await response.text();
+
+      throw new Error(
+        `Gemini interaction status error: ${message.slice(0, 300)}`
+      );
+    }
+
+    const interaction =
+      await readJsonResponse<GeminiInteraction>(
+        response
+      );
+
+    if (
+      interaction.status === 'completed' ||
+      interaction.status === 'succeeded'
+    ) {
+      return interaction;
+    }
+
+    if (
+      interaction.status === 'failed' ||
+      interaction.status === 'cancelled'
+    ) {
+      throw new Error(
+        interaction.error?.message ||
+        'Gemini extraction failed.'
+      );
+    }
+
+    await sleep(5000);
+  }
+
+  throw new Error(
+    'Gemini extraction အချိန်ကျော်သွားပါတယ်။'
+  );
+}
+
+// ======================================================
+// DELETE TEMPORARY GEMINI FILE
+// ======================================================
+
+async function deleteGeminiFile(
+  fileName: string,
+  apiKey: string
+): Promise<void> {
+  try {
+    await fetch(
+      `${GEMINI_BASE}/${fileName}`,
+      {
+        method: 'DELETE',
+        headers: {
+          'x-goog-api-key': apiKey
+        },
+        signal: AbortSignal.timeout(30000)
+      }
+    );
+  } catch (error) {
+    console.error(
+      'Temporary Gemini file cleanup failed:',
+      error
+    );
+  }
+}
+
+// ======================================================
+// COMPLETE EXTRACTION JOB
+// ======================================================
+
+async function processExtractionJob(
+  job: ExtractionJob,
+  filePath: string,
+  fileSize: number,
+  mimeType: string,
+  apiKey: string
+): Promise<void> {
+  let uploadedFile: GeminiFile | null = null;
+
+  try {
+    job.status = 'processing';
+    job.updatedAt = new Date().toISOString();
+
+    const model =
+      process.env.GEMINI_VIDEO_MODEL ||
+      'gemini-4-hydrogen';
+
+    console.log(
+      `Uploading original video for extraction: ${job.fileName}`
+    );
+
+    uploadedFile = await uploadVideoToGemini(
+      filePath,
+      fileSize,
+      job.fileName,
+      mimeType,
+      apiKey
+    );
+
+    const activeFile = await waitForGeminiFile(
+      uploadedFile.name!,
+      apiKey
+    );
+
+    if (!activeFile.uri) {
+      throw new Error(
+        'Gemini ACTIVE file URI မရရှိပါ။'
+      );
+    }
+
+    console.log(
+      `Gemini video ready. Starting original text extraction with ${model}.`
+    );
+
+    const interaction = await startGeminiExtraction(
+      activeFile,
+      mimeType,
+      apiKey
+    );
+
+    if (!interaction.id) {
+      throw new Error(
+        'Gemini interaction ID မရရှိပါ။'
+      );
+    }
+
+    const completed = await waitForGeminiInteraction(
+      interaction.id,
+      apiKey
+    );
+
+    const generatedText = getInteractionText(
+      completed
+    );
+
+    if (!generatedText) {
+      throw new Error(
+        'Gemini မှ Original Script မရရှိပါ။'
+      );
+    }
+
+    const items = validateOriginalScript(
+      generatedText
+    );
+
+    job.result = {
+      items,
+      model,
+      totalItems: items.length
+    };
+
+    job.status = 'completed';
+    job.updatedAt = new Date().toISOString();
+
+    console.log(
+      `Original extraction completed: ${items.length} verified lines.`
+    );
+  } catch (error) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : 'Unknown extraction error';
+
+    console.error(
+      'Original extraction job failed:',
+      message
+    );
+
+    job.status = 'failed';
+    job.error = message;
+    job.updatedAt = new Date().toISOString();
+  } finally {
+    if (uploadedFile?.name) {
+      await deleteGeminiFile(
+        uploadedFile.name,
+        apiKey
+      );
+    }
+
+    try {
+      await unlink(filePath);
+    } catch {
+      // Temporary file may already be removed.
+    }
+  }
+}
+
+// ======================================================
+// HEALTH CHECK
+// ======================================================
+
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({
     success: true,
@@ -345,19 +819,38 @@ app.get('/api/health', (_req: Request, res: Response) => {
   });
 });
 
-// AI connection status
+// ======================================================
+// AI CONNECTION STATUS
+// ======================================================
+
 app.get('/api/ai/status', (_req: Request, res: Response) => {
   res.json({
     success: true,
     provider: 'Google Gemini',
     configured: Boolean(process.env.GEMINI_API_KEY),
-    model: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite'
+    model:
+      process.env.GEMINI_VIDEO_MODEL ||
+      'gemini-4-hydrogen',
+    capabilities: [
+      'original-video-text-extraction',
+      'verified-source-lines',
+      'uncertain-content-exclusion'
+    ]
   });
 });
 
-// AI Script Generation
+// ======================================================
+// ORIGINAL VIDEO TEXT EXTRACTION
+// ======================================================
+
+// Send the actual video file as the raw request body.
+// Content-Type: video/mp4
+// X-File-Name: movie.mp4
+//
+// Returns HTTP 202 with a jobId.
+
 app.post(
-  '/api/ai/generate-script',
+  '/api/ai/extract-original-script',
   async (req: Request, res: Response) => {
     const apiKey = process.env.GEMINI_API_KEY;
 
@@ -369,335 +862,166 @@ app.post(
       return;
     }
 
-    const body = req.body || {};
-    const scenes = body.scenes;
-
-    const requestedStyle = String(
-      body.scriptStyle || 'Direct Narration'
+    const mimeType = getVideoMimeType(
+      String(req.headers['content-type'] || '')
     );
 
-    const scriptStyle = styleInstructions[requestedStyle]
-      ? requestedStyle
-      : 'Direct Narration';
-
-    const voiceTone = String(body.voiceTone || 'Natural');
-
-    if (!Array.isArray(scenes) || scenes.length === 0) {
+    if (!mimeType) {
       res.status(400).json({
         success: false,
-        error: 'AI အတွက် Scene များ လိုအပ်ပါတယ်။'
+        error: 'ထောက်ပံ့ထားတဲ့ Video Format ကိုသာ ပို့ပါ။'
       });
       return;
     }
 
-    if (scenes.length > 8) {
+    const fileSize = Number(
+      req.headers['content-length']
+    );
+
+    if (
+      !Number.isFinite(fileSize) ||
+      fileSize <= 0 ||
+      fileSize > MAX_VIDEO_SIZE
+    ) {
       res.status(400).json({
         success: false,
-        error: 'တစ်ကြိမ်လျှင် Scene ၈ ခုအထိသာ ပို့နိုင်ပါတယ်။'
+        error: 'Video ဖိုင်အရွယ်အစား မမှန်ပါ။ အများဆုံး 2GB အထိသာ ခွင့်ပြုပါတယ်။'
       });
       return;
     }
 
-    const validScenes = scenes.every((scene: AIScene) =>
-      scene &&
-      typeof scene.id === 'string' &&
-      Number.isFinite(scene.start) &&
-      Number.isFinite(scene.end) &&
-      scene.end > scene.start &&
-      Array.isArray(scene.frames) &&
-      scene.frames.length >= 1 &&
-      scene.frames.length <= 3 &&
-      scene.frames.every((frame: AIFrame) =>
-        frame &&
-        frame.mimeType === 'image/jpeg' &&
-        typeof frame.data === 'string' &&
-        frame.data.length > 0 &&
-        frame.data.length <= 1500000
+    const fileName = safeFileName(
+      String(
+        req.headers['x-file-name'] ||
+        'uploaded-video'
       )
     );
 
-    if (!validScenes) {
-      res.status(400).json({
-        success: false,
-        error: 'Scene ပုံရိပ် Data မမှန်ကန်ပါ။'
-      });
-      return;
-    }
+    const jobId = randomUUID();
 
-    const model =
-      process.env.GEMINI_MODEL ||
-      'gemini-3.5-flash-lite';
-
-    const selectedStyleInstructions =
-      styleInstructions[scriptStyle];
-
-    const parts: Array<Record<string, unknown>> = [];
-
-    parts.push({
-      text: [
-        'You are a professional Myanmar movie recap script writer.',
-        'Your task is to write accurate Myanmar Burmese narration for the supplied movie scenes.',
-        '',
-        'IMPORTANT: ACCURACY RULES',
-        '1. Carefully inspect every supplied frame.',
-        '2. Narrate only actions and details supported by the supplied frames.',
-        '3. Never invent character names, relationships, dialogue, motives, or events.',
-        '4. Never guess what happened between scenes.',
-        '5. If evidence is insufficient, describe only what can actually be seen.',
-        '6. Do not repeat the same information unnecessarily.',
-        '7. Do not create a continuation that is not supported by the frames.',
-        '8. Do not pretend that an unclear object or person has a confirmed identity.',
-        '',
-        'IMPORTANT: MYANMAR LANGUAGE RULES',
-        '1. Write natural spoken Myanmar Burmese.',
-        '2. Use Myanmar Unicode script only.',
-        '3. Do not use English letters or ASCII digits.',
-        '4. Do not produce broken, corrupted, or mixed-script Burmese.',
-        '5. Use natural Myanmar sentence structure.',
-        '6. Avoid stiff formal writing and unnatural translated expressions.',
-        '7. Avoid repetitive sentence openings and endings.',
-        '8. Do not add speaker labels, headings, explanations, or emojis.',
-        '9. Do not use quotation marks around narration.',
-        '10. Write narration that sounds natural when read aloud.',
-        '11. Do not add filler words just to increase narration length.',
-        '',
-        'SCRIPT STYLE:',
-        scriptStyle,
-        selectedStyleInstructions,
-        '',
-        'VOICE TONE:',
-        voiceTone,
-        'Voice tone controls vocal emotion only.',
-        'Voice tone must not change the selected script style.',
-        '',
-        'SCENE RULES:',
-        '1. Each scene is identified by its scene ID and timestamps.',
-        '2. The frames for each scene are provided immediately after its label.',
-        '3. Keep every scene separate.',
-        '4. Do not merge two scenes into one narration.',
-        '5. Do not change the scene order.',
-        '6. Produce one narration for each supplied scene.',
-        '',
-        'OUTPUT RULES:',
-        '1. Return valid JSON only.',
-        '2. Do not use Markdown code fences.',
-        '3. Include exactly one script for every supplied scene.',
-        '4. Copy every scene ID exactly as supplied.',
-        '5. Do not omit a scene.',
-        '6. Do not add extra scenes.',
-        '7. The text field must contain narration only.',
-        '8. Do not return explanations or extra fields.',
-        '',
-        'Use this exact JSON structure:',
-        '{"scripts":[{"sceneId":"EXACT_SCENE_ID","text":"Myanmar narration"}]}'
-      ].join('\n')
-    });
-
-    for (const scene of scenes as AIScene[]) {
-      parts.push({
-        text: [
-          `SCENE ID: ${scene.id}`,
-          `START: ${scene.start} seconds`,
-          `END: ${scene.end} seconds`,
-          `FRAME COUNT: ${scene.frames.length}`
-        ].join('\n')
-      });
-
-      for (const frame of scene.frames) {
-        parts.push({
-          inlineData: {
-            mimeType: frame.mimeType,
-            data: frame.data
-          }
-        });
-      }
-    }
-
-    const requestBody = JSON.stringify({
-      contents: [
-        {
-          role: 'user',
-          parts
-        }
-      ],
-      generationConfig: {
-        temperature: 0.3,
-        responseMimeType: 'application/json',
-        maxOutputTokens: 4096
-      }
-    });
-
-    let response: globalThis.Response | null = null;
-    let result: GeminiResult | null = null;
-
-    const delays = [2000, 4000, 8000, 12000];
-
-    for (let attempt = 0; attempt < 5; attempt++) {
-      try {
-        console.log(
-          `Gemini request attempt ${attempt + 1}/5, model: ${model}, style: ${scriptStyle}`
-        );
-
-        response = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-goog-api-key': apiKey
-            },
-            body: requestBody,
-            signal: AbortSignal.timeout(60000)
-          }
-        );
-
-        const responseText = await response.text();
-
-        try {
-          result = JSON.parse(responseText) as GeminiResult;
-        } catch {
-          result = null;
-        }
-
-        if (response.ok) {
-          break;
-        }
-
-        const status = response.status;
-        const message =
-          result?.error?.message || responseText.slice(0, 500);
-
-        console.error(
-          'Gemini API error:',
-          status,
-          result?.error?.status,
-          message
-        );
-
-        if (status === 429) {
-          res.status(429).json({
-            success: false,
-            error: 'Gemini API Quota ပြည့်နေပါတယ်။ Quota ပြန်ရမှ ထပ်စမ်းပါ။'
-          });
-          return;
-        }
-
-        if (status === 403) {
-          res.status(403).json({
-            success: false,
-            error: 'Gemini API အသုံးပြုခွင့် မရပါ။ API Key နှင့် Project Access ကို စစ်ဆေးပါ။'
-          });
-          return;
-        }
-
-        const retryable = [500, 502, 503, 504].includes(status);
-
-        if (!retryable || attempt === 4) {
-          res.status(retryable ? 503 : 502).json({
-            success: false,
-            error: `Gemini API Error (${status}): ${message.slice(0, 300)}`
-          });
-          return;
-        }
-      } catch (error) {
-        console.error(
-          `Gemini network error, attempt ${attempt + 1}/5:`,
-          error
-        );
-
-        if (attempt === 4) {
-          res.status(503).json({
-            success: false,
-            error: 'Gemini Server ကို ဆက်သွယ်မရပါ။ ခဏနားပြီး ပြန်စမ်းပါ။'
-          });
-          return;
-        }
-      }
-
-      const delay = delays[attempt];
-
-      console.log(`Retrying Gemini request in ${delay}ms`);
-
-      await new Promise((resolve) =>
-        setTimeout(resolve, delay)
-      );
-    }
-
-    if (!response?.ok || !result) {
-      res.status(503).json({
-        success: false,
-        error: 'Gemini AI မှ တုံ့ပြန်မှု မရရှိပါ။'
-      });
-      return;
-    }
+    const filePath = join(
+      tmpdir(),
+      `recapforge-${jobId}.video`
+    );
 
     try {
-      const candidate = result.candidates?.[0];
-
-      const generatedText =
-        candidate?.content?.parts
-          ?.map((part) => part.text || '')
-          .join('')
-          .trim() || '';
-
-      if (!generatedText) {
-        console.error(
-          'Gemini returned empty content. Finish reason:',
-          candidate?.finishReason
-        );
-
-        res.status(502).json({
-          success: false,
-          error: 'Gemini AI မှာ ဇာတ်ညွှန်း မရရှိပါ။ ထပ်မံစမ်းကြည့်ပါ။'
-        });
-        return;
-      }
-
-      const scripts = parseGeminiScripts(
-        generatedText,
-        scenes as AIScene[]
+      await pipeline(
+        req,
+        createWriteStream(filePath)
       );
 
-      console.log(
-        `Gemini generated ${scripts.length}/${scenes.length} scripts successfully using ${scriptStyle}`
+      const job: ExtractionJob = {
+        id: jobId,
+        status: 'uploading',
+        fileName,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      };
+
+      extractionJobs.set(jobId, job);
+
+      // Start processing after the upload request is complete.
+      // The client can poll the job status endpoint.
+      void processExtractionJob(
+        job,
+        filePath,
+        fileSize,
+        mimeType,
+        apiKey
       );
 
-      res.json({
+      res.status(202).json({
         success: true,
-        model,
-        scriptStyle,
-        voiceTone,
-        scripts
+        message: 'Video လက်ခံရရှိပါပြီ။ Original Script ထုတ်ယူနေပါတယ်။',
+        jobId,
+        status: job.status,
+        statusUrl:
+          `/api/ai/extract-original-script/${jobId}`
       });
     } catch (error) {
       console.error(
-        'Gemini response parsing failed:',
+        'Video receiving failed:',
         error
       );
 
-      const message =
-        error instanceof Error
-          ? error.message
-          : 'Unknown parsing error';
+      try {
+        await unlink(filePath);
+      } catch {
+        // Ignore cleanup errors.
+      }
 
-      res.status(502).json({
-        success: false,
-        error: `Gemini ဇာတ်ညွှန်း Data ကို ဖတ်မရပါ။ ${message}`
-      });
+      if (!res.headersSent) {
+        res.status(400).json({
+          success: false,
+          error: 'Video ဖိုင်ကို လက်ခံမရပါ။ ပြန်လည်စမ်းသပ်ပါ။'
+        });
+      }
     }
   }
 );
 
-// API information
+// ======================================================
+// CHECK ORIGINAL EXTRACTION JOB
+// ======================================================
+
+app.get(
+  '/api/ai/extract-original-script/:jobId',
+  (req: Request, res: Response) => {
+    const job = extractionJobs.get(
+      req.params.jobId
+    );
+
+    if (!job) {
+      res.status(404).json({
+        success: false,
+        error: 'Extraction Job ကို မတွေ့ပါ။'
+      });
+      return;
+    }
+
+    res.json({
+      success: true,
+      jobId: job.id,
+      status: job.status,
+      fileName: job.fileName,
+      createdAt: job.createdAt,
+      updatedAt: job.updatedAt,
+      error: job.error,
+      result: job.result
+    });
+  }
+);
+
+// ======================================================
+// DISABLE OLD IMAGE-BASED SCRIPT GENERATION
+// ======================================================
+
+app.post(
+  '/api/ai/generate-script',
+  (_req: Request, res: Response) => {
+    res.status(410).json({
+      success: false,
+      error:
+        'Image-based narration generation ကို ပိတ်ထားပါတယ်။ မူရင်းဗီဒီယိုမှ စာသားထုတ်ယူရန် /api/ai/extract-original-script ကို အသုံးပြုပါ။'
+    });
+  }
+);
+
+// ======================================================
+// API INFORMATION
+// ======================================================
+
 app.get('/api', (_req: Request, res: Response) => {
   res.json({
     success: true,
     name: 'RecapForge API',
-    version: '2.2.0',
+    version: '3.0.0',
     endpoints: [
       'GET /api/health',
       'GET /api/ai/status',
-      'POST /api/ai/generate-script',
+      'POST /api/ai/extract-original-script',
+      'GET /api/ai/extract-original-script/:jobId',
+      'POST /api/ai/generate-script (disabled)',
       'GET /api/projects',
       'GET /api/projects/:id',
       'POST /api/projects',
@@ -710,7 +1034,10 @@ app.get('/api', (_req: Request, res: Response) => {
   });
 });
 
-// GET all projects
+// ======================================================
+// GET ALL PROJECTS
+// ======================================================
+
 app.get('/api/projects', (_req: Request, res: Response) => {
   res.json({
     success: true,
@@ -718,7 +1045,10 @@ app.get('/api/projects', (_req: Request, res: Response) => {
   });
 });
 
-// GET one project
+// ======================================================
+// GET ONE PROJECT
+// ======================================================
+
 app.get('/api/projects/:id', (req: Request, res: Response) => {
   const project = findProject(req.params.id);
 
@@ -736,10 +1066,18 @@ app.get('/api/projects/:id', (req: Request, res: Response) => {
   });
 });
 
-// CREATE project
+// ======================================================
+// CREATE PROJECT
+// ======================================================
+
 app.post('/api/projects', (req: Request, res: Response) => {
-  const name = String(req.body?.name || '').trim();
-  const description = String(req.body?.description || '').trim();
+  const name = String(
+    req.body?.name || ''
+  ).trim();
+
+  const description = String(
+    req.body?.description || ''
+  ).trim();
 
   if (!name) {
     res.status(400).json({
@@ -774,7 +1112,10 @@ app.post('/api/projects', (req: Request, res: Response) => {
   });
 });
 
-// UPDATE project
+// ======================================================
+// UPDATE PROJECT
+// ======================================================
+
 app.put('/api/projects/:id', (req: Request, res: Response) => {
   const project = findProject(req.params.id);
 
@@ -803,7 +1144,9 @@ app.put('/api/projects/:id', (req: Request, res: Response) => {
   }
 
   if (body.description !== undefined) {
-    project.description = String(body.description).trim();
+    project.description = String(
+      body.description
+    ).trim();
   }
 
   if (body.status !== undefined) {
@@ -836,82 +1179,107 @@ app.put('/api/projects/:id', (req: Request, res: Response) => {
   });
 });
 
-// SAVE video metadata
-app.post('/api/projects/:id/video', (req: Request, res: Response) => {
-  const project = findProject(req.params.id);
+// ======================================================
+// SAVE VIDEO METADATA
+// ======================================================
 
-  if (!project) {
-    res.status(404).json({
-      success: false,
-      error: 'Project not found'
+app.post(
+  '/api/projects/:id/video',
+  (req: Request, res: Response) => {
+    const project = findProject(req.params.id);
+
+    if (!project) {
+      res.status(404).json({
+        success: false,
+        error: 'Project not found'
+      });
+      return;
+    }
+
+    const name = String(
+      req.body?.name || ''
+    ).trim();
+
+    const size = Number(req.body?.size);
+    const type = String(req.body?.type || '');
+    const duration = Number(req.body?.duration);
+
+    if (
+      !name ||
+      !Number.isFinite(size) ||
+      size <= 0
+    ) {
+      res.status(400).json({
+        success: false,
+        error: 'Valid video name and size are required'
+      });
+      return;
+    }
+
+    project.videoName = name;
+    project.videoSize = size;
+    project.videoType = type;
+
+    if (
+      Number.isFinite(duration) &&
+      duration > 0
+    ) {
+      project.videoDuration = duration;
+    }
+
+    project.updatedAt = new Date().toISOString();
+
+    addHistory(
+      project.id,
+      project.name,
+      `Video imported: ${name}`
+    );
+
+    res.json({
+      success: true,
+      project
     });
-    return;
   }
+);
 
-  const name = String(req.body?.name || '').trim();
-  const size = Number(req.body?.size);
-  const type = String(req.body?.type || '');
-  const duration = Number(req.body?.duration);
+// ======================================================
+// DELETE PROJECT
+// ======================================================
 
-  if (!name || !Number.isFinite(size) || size <= 0) {
-    res.status(400).json({
-      success: false,
-      error: 'Valid video name and size are required'
+app.delete(
+  '/api/projects/:id',
+  (req: Request, res: Response) => {
+    const index = projects.findIndex(
+      (project) => project.id === req.params.id
+    );
+
+    if (index === -1) {
+      res.status(404).json({
+        success: false,
+        error: 'Project not found'
+      });
+      return;
+    }
+
+    const [project] = projects.splice(index, 1);
+
+    addHistory(
+      project.id,
+      project.name,
+      'Project deleted'
+    );
+
+    res.json({
+      success: true,
+      message: 'Project deleted successfully'
     });
-    return;
   }
+);
 
-  project.videoName = name;
-  project.videoSize = size;
-  project.videoType = type;
+// ======================================================
+// GET PROJECT HISTORY
+// ======================================================
 
-  if (Number.isFinite(duration) && duration > 0) {
-    project.videoDuration = duration;
-  }
-
-  project.updatedAt = new Date().toISOString();
-
-  addHistory(
-    project.id,
-    project.name,
-    `Video imported: ${name}`
-  );
-
-  res.json({
-    success: true,
-    project
-  });
-});
-
-// DELETE project
-app.delete('/api/projects/:id', (req: Request, res: Response) => {
-  const index = projects.findIndex(
-    (project) => project.id === req.params.id
-  );
-
-  if (index === -1) {
-    res.status(404).json({
-      success: false,
-      error: 'Project not found'
-    });
-    return;
-  }
-
-  const [project] = projects.splice(index, 1);
-
-  addHistory(
-    project.id,
-    project.name,
-    'Project deleted'
-  );
-
-  res.json({
-    success: true,
-    message: 'Project deleted successfully'
-  });
-});
-
-// GET project history
 app.get('/api/history', (_req: Request, res: Response) => {
   res.json({
     success: true,
@@ -919,7 +1287,10 @@ app.get('/api/history', (_req: Request, res: Response) => {
   });
 });
 
-// CLEAR project history
+// ======================================================
+// CLEAR PROJECT HISTORY
+// ======================================================
+
 app.delete('/api/history', (_req: Request, res: Response) => {
   history.length = 0;
 
@@ -929,7 +1300,10 @@ app.delete('/api/history', (_req: Request, res: Response) => {
   });
 });
 
-// 404 handler
+// ======================================================
+// 404 HANDLER
+// ======================================================
+
 app.use((_req: Request, res: Response) => {
   res.status(404).json({
     success: false,
@@ -937,7 +1311,10 @@ app.use((_req: Request, res: Response) => {
   });
 });
 
-// Error handler
+// ======================================================
+// ERROR HANDLER
+// ======================================================
+
 app.use((
   error: Error,
   _req: Request,
@@ -946,15 +1323,22 @@ app.use((
 ) => {
   console.error('API Error:', error);
 
+  if (res.headersSent) {
+    return;
+  }
+
   res.status(500).json({
     success: false,
     error: 'Internal server error'
   });
 });
 
-// Start server
+// ======================================================
+// START SERVER
+// ======================================================
+
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`RecapForge API running on port ${PORT}`);
+  console.log(
+    `RecapForge API running on port ${PORT}`
+  );
 });
-
-
