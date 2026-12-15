@@ -176,6 +176,9 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
   const [exportSettings, setExportSettings] =
     useState<ExportSettings | null>(null);
   const [exportNotice, setExportNotice] = useState('');
+  const [exporting, setExporting] = useState(false);
+  const [exportDownloadUrl, setExportDownloadUrl] = useState('');
+  const [exportDownloadName, setExportDownloadName] = useState('recapforge-export.mp4');
 
   useEffect(() => {
     return () => {
@@ -184,6 +187,64 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
       }
     };
   }, [importedVideo]);
+
+  async function generateVideoExport(settings: ExportSettings) {
+    if (!activeVideoProject?.id || !importedVideo?.file) {
+      setExportNotice('Export မလုပ်မီ My Projects မှ Project တစ်ခုဖွင့်ပြီး Video ကို Import လုပ်ပါ။');
+      return;
+    }
+    setExporting(true);
+    setExportNotice('FFmpeg က Video ကို Render လုပ်နေပါတယ်။ Video အရှည်နှင့် Server စွမ်းဆောင်ရည်ပေါ်မူတည်ပြီး အချိန်ယူနိုင်ပါတယ်။');
+    try {
+      const response = await fetch(`${apiUrl}/api/projects/${encodeURIComponent(activeVideoProject.id)}/export`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': importedVideo.file.type || 'video/mp4',
+          'X-File-Name': encodeURIComponent(importedVideo.file.name),
+          'X-Export-Duration': String(settings.duration),
+          'X-Export-Resolution': settings.resolution,
+          'X-Export-Format': settings.format,
+          'X-Export-Quality': settings.quality,
+          'X-Export-Platform': settings.platform
+        },
+        body: importedVideo.file,
+        signal: AbortSignal.timeout(45 * 60 * 1000)
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || `Video Export မအောင်မြင်ပါ။ HTTP ${response.status}`);
+      }
+      const expectedType = settings.format === 'mp4' ? 'video/mp4' : 'video/webm';
+      if (!(response.headers.get('content-type') || '').includes(expectedType)) {
+        throw new Error('Backend မှ မှန်ကန်သော Video ဖိုင် မရရှိပါ။');
+      }
+      const blob = await response.blob();
+      if (!blob.size) throw new Error('ထုတ်ပေးလာသော Video ဖိုင်မှာ ဗလာဖြစ်နေပါတယ်။');
+      const nextUrl = URL.createObjectURL(blob);
+      setExportDownloadUrl((previous) => {
+        if (previous) URL.revokeObjectURL(previous);
+        return nextUrl;
+      });
+      setExportDownloadName(`recapforge-${settings.duration}min.${settings.format}`);
+      const extraOptions = [
+        settings.includeSubtitles ? 'Subtitle burn-in' : '',
+        settings.includeVoice ? 'သီးခြား TTS အသံပေါင်းစပ်မှု' : '',
+        settings.includeMusic ? 'Background Music' : ''
+      ].filter(Boolean);
+      setExportNotice(`Video ${settings.duration} မိနစ် Export ပြီးပါပြီ။ မူရင်း Video အသံကို ထိန်းထားပါတယ်။ ${extraOptions.length ? 'သတိပြုရန် - ' + extraOptions.join(', ') + ' ကို လက်ရှိ Render မှာ မပေါင်းစပ်ရသေးပါ။' : ''}`);
+    } catch (error) {
+      setExportNotice(error instanceof Error ? error.message : 'Video Export မအောင်မြင်ပါ။');
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      if (exportDownloadUrl) URL.revokeObjectURL(exportDownloadUrl);
+    };
+  }, [exportDownloadUrl]);
 
   async function generateVoice(settings: {
     voice: string;
@@ -842,14 +903,20 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
           {activePage === 'Export Studio' && (
             <div className="space-y-3">
               <ExportStudioPanel
+                isExporting={exporting}
                 onExport={(settings) => {
                   setExportSettings(settings);
-                  setExportNotice(
-                    'Export Settings ကို သိမ်းထားပါတယ်။ MP4 ဖိုင်ထုတ်ပေးမည့် FFmpeg Backend ကို မချိတ်ဆက်ရသေးသောကြောင့် Video ဖိုင် မထုတ်ရသေးပါ။'
-                  );
+                  void generateVideoExport(settings);
                 }}
               />
-              {exportNotice && <p className="setting-note">{exportNotice}</p>}
+              {exportNotice && <p className="setting-note" role="status">{exportNotice}</p>}
+              {exportDownloadUrl && (
+                <div className="panel">
+                  <a className="primary-button inline-flex" href={exportDownloadUrl} download={exportDownloadName}>
+                    <Download size={17} /> Rendered Video Download
+                  </a>
+                </div>
+              )}
               {exportSettings && (
                 <p className="setting-note">
                   ရွေးထားသော Export ကြာချိန် - {exportSettings.duration} မိနစ်။
