@@ -275,6 +275,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
           'X-Export-Resolution': settings.resolution,
           'X-Export-Format': settings.format,
           'X-Export-Quality': settings.quality,
+          'X-Music-Volume': String(settings.musicVolume ?? 15),
           'X-Export-Platform': settings.platform,
           'X-Effect-Brightness': String(videoEffects?.brightness ?? 100),
           'X-Effect-Contrast': String(videoEffects?.contrast ?? 100),
