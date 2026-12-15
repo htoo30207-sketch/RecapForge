@@ -6,7 +6,8 @@ import type {
   UpdateProjectInput
 } from '../types/project';
 
-// Always use the same-origin Cloudflare Pages /api proxy.\nconst API_URL = '';
+// Always use the same-origin Cloudflare Pages /api proxy.
+const API_URL = '';
 
 interface ApiResponse<T> {
   success?: boolean;
