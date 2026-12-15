@@ -1517,6 +1517,29 @@ app.post('/api/projects/:id/export-voice', async (req: Request, res: Response) =
 const EXPORT_FORMATS = new Set(['mp4', 'webm']);
 const EXPORT_PRESETS = new Set(['youtube', 'tiktok', 'shorts', 'custom']);
 
+function hasAudioStream(filePath: string): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('ffprobe', [
+      '-v', 'error',
+      '-select_streams', 'a:0',
+      '-show_entries', 'stream=index',
+      '-of', 'csv=p=0',
+      filePath
+    ], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let output = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => { output += chunk; });
+    child.stderr.on('data', (chunk: string) => { stderr = (stderr + chunk).slice(-2000); });
+    child.once('error', reject);
+    child.once('close', (code) => {
+      if (code === 0) resolve(Boolean(output.trim()));
+      else reject(new Error(`FFprobe Audio စစ်ဆေးမရပါ: ${stderr}`));
+    });
+  });
+}
+
 function runFfmpeg(args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
@@ -1676,14 +1699,17 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     const crf = format === 'mp4'
       ? (quality === 'high' ? '20' : '25')
       : (quality === 'high' ? '30' : '36');
+    const sourceHasAudio = voiceEntry ? await hasAudioStream(inputPath) : false;
+    const audioMixFilter = sourceHasAudio
+      ? '[0:a:0]volume=0.25[original];[1:a:0]volume=1.0[voice];[original][voice]amix=inputs=2:duration=first:dropout_transition=2[aout]'
+      : '[1:a:0]volume=1.0[aout]';
     const args = [
       '-y', '-i', inputPath,
       ...(voiceEntry ? ['-i', voiceEntry.filePath] : []),
       '-t', String(durationMinutes * 60),
       '-vf', filter,
       ...(voiceEntry ? [
-        '-filter_complex',
-        '[0:a:0]volume=0.25[original];[1:a:0]volume=1.0[voice];[original][voice]amix=inputs=2:duration=first:dropout_transition=2[aout]',
+        '-filter_complex', audioMixFilter,
         '-map', '0:v:0',
         '-map', '[aout]'
       ] : ['-map', '0:v:0', '-map', '0:a?']),
