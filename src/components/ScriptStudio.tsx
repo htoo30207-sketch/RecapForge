@@ -541,7 +541,8 @@ export default function ScriptStudio({
     }
 
     const expectedIds = new Set(originalItems.map((item) => item.id));
-    const next: Record<string, string> = {};
+    const next: Record<string, string> = { ...importedTranslations };
+    const seenIds = new Set<string>();
     const errors: string[] = [];
 
     entries.forEach((entry, index) => {
@@ -558,23 +559,17 @@ export default function ScriptStudio({
         errors.push(`မူရင်းမှာမရှိတဲ့ ID: ${item.id}`);
         return;
       }
-      if (Object.prototype.hasOwnProperty.call(next, item.id)) {
-        errors.push(`ထပ်နေတဲ့ ID: ${item.id}`);
+      if (seenIds.has(item.id)) {
+        errors.push(`ဒီ JSON ထဲမှာ ထပ်နေတဲ့ ID: ${item.id}`);
         return;
       }
       if (typeof item.text !== 'string' || !item.text.trim()) {
         errors.push(`ID ${item.id}: ဘာသာပြန်စာသား မရှိပါ။`);
         return;
       }
+      seenIds.add(item.id);
       next[item.id] = item.text;
     });
-
-    const missing = originalItems
-      .filter((item) => !Object.prototype.hasOwnProperty.call(next, item.id))
-      .map((item) => item.id);
-    if (missing.length) {
-      errors.push('ဘာသာပြန်မပါသေးတဲ့ ID: ' + missing.join(', '));
-    }
 
     if (errors.length) {
       setMessage('Import မလုပ်နိုင်ပါ။ ' + errors.slice(0, 5).join(' | '));
@@ -588,7 +583,7 @@ export default function ScriptStudio({
       );
       setImportedTranslations(next);
       setTranslationJson('');
-      setMessage(`ChatGPT ဘာသာပြန် ${Object.keys(next).length} ခုကို Original Script နဲ့ သီးခြားသိမ်းပြီးပါပြီ။`);
+      setMessage(`ဘာသာပြန် ${Object.keys(next).length} / ${originalItems.length} ခု သိမ်းပြီးပါပြီ။ ကျန်တဲ့ ID များကို နောက်ထပ် JSON Chunk နဲ့ ဆက်ထည့်နိုင်ပါတယ်။`);
     } catch {
       setMessage('ဘာသာပြန်သိမ်းဆည်းရာမှာ အမှားဖြစ်နေပါတယ်။ Browser Storage ကို စစ်ပါ။');
     }
@@ -937,7 +932,7 @@ export default function ScriptStudio({
           <h3>Import ChatGPT Burmese JSON</h3>
           <p className="setting-note">
             ChatGPT က ပြန်ပေးတဲ့ {"{"}translations: [...]{"}"} JSON ကို ဒီမှာ Paste လုပ်ပြီး Import နှိပ်ပါ။
-            ID အားလုံး မူရင်းနဲ့ ကိုက်ညီပြီး ဘာသာပြန်စာသား မလွတ်မှသာ သိမ်းပါမယ်။
+            Chunk တစ်ခုချင်း Import လုပ်နိုင်ပါတယ်။ မူရင်း ID မဟုတ်တာ၊ ID ထပ်တာနဲ့ စာသားဗလာဖြစ်တာကိုသာ ပယ်ချပါမယ်။
           </p>
           <textarea
             value={translationJson}
