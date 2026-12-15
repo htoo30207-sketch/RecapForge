@@ -1,5 +1,6 @@
 
 import { useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
 import {
   Film,
   LayoutDashboard,
@@ -774,7 +775,7 @@ function App() {
     return () => { active = false; };
   }, [API_URL]);
 
-  async function login(event: React.FormEvent<HTMLFormElement>) {
+  async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
     setError('');
