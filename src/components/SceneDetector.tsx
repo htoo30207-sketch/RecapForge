@@ -118,23 +118,52 @@ function seekVideo(
   });
 }
 
+/**
+ * Compare frames using RGB histograms.
+ * This reduces sensitivity to small pixel-level movements.
+ */
 function compareFrames(
   previous: Uint8ClampedArray,
   current: Uint8ClampedArray
 ): number {
-  let difference = 0;
-  let count = 0;
+  const bins = 16;
+  const previousHist = new Float64Array(bins * 3);
+  const currentHist = new Float64Array(bins * 3);
+  const pixelCount = Math.floor(previous.length / 4);
 
-  for (let i = 0; i < previous.length; i += 4) {
-    const red = Math.abs(previous[i] - current[i]);
-    const green = Math.abs(previous[i + 1] - current[i + 1]);
-    const blue = Math.abs(previous[i + 2] - current[i + 2]);
-
-    difference += (red + green + blue) / 3;
-    count++;
+  if (pixelCount === 0 || previous.length !== current.length) {
+    return 0;
   }
 
-  return count > 0 ? difference / (count * 255) : 0;
+  for (let i = 0; i < pixelCount; i++) {
+    const offset = i * 4;
+
+    for (let channel = 0; channel < 3; channel++) {
+      const oldBin = Math.min(
+        bins - 1,
+        Math.floor(previous[offset + channel] / 16)
+      );
+
+      const newBin = Math.min(
+        bins - 1,
+        Math.floor(current[offset + channel] / 16)
+      );
+
+      previousHist[channel * bins + oldBin]++;
+      currentHist[channel * bins + newBin]++;
+    }
+  }
+
+  let difference = 0;
+
+  for (let i = 0; i < previousHist.length; i++) {
+    difference += Math.abs(
+      previousHist[i] / pixelCount -
+      currentHist[i] / pixelCount
+    );
+  }
+
+  return difference / 6;
 }
 
 async function detectScenesAutomatically(
@@ -163,9 +192,13 @@ async function detectScenesAutomatically(
     }
 
     const actualDuration = Math.min(
-      duration,
+      duration > 0 ? duration : detectorVideo.duration,
       detectorVideo.duration
     );
+
+    if (actualDuration <= 0) {
+      throw new Error('Video Duration မမှန်ကန်ပါ။');
+    }
 
     const canvas = document.createElement('canvas');
     canvas.width = 64;
@@ -179,8 +212,9 @@ async function detectScenesAutomatically(
       throw new Error('Canvas အသုံးပြုမရပါ။');
     }
 
-    // Limit frame samples to protect mobile browsers.
-    const interval = Math.max(1, actualDuration / 1800);
+    // Sample every 0.5 seconds.
+    const interval = 0.5;
+    const minimumSceneDuration = 2.5;
 
     const boundaries: number[] = [0];
 
@@ -192,7 +226,7 @@ async function detectScenesAutomatically(
       Math.ceil(actualDuration / interval)
     );
 
-    for (let index = 0; index < totalSamples; index++) {
+    for (let index = 0; index <= totalSamples; index++) {
       const time = Math.min(
         index * interval,
         Math.max(0, actualDuration - 0.05)
@@ -208,14 +242,14 @@ async function detectScenesAutomatically(
         canvas.height
       );
 
-      const imageData = context.getImageData(
-        0,
-        0,
-        canvas.width,
-        canvas.height
+      const currentFrame = new Uint8ClampedArray(
+        context.getImageData(
+          0,
+          0,
+          canvas.width,
+          canvas.height
+        ).data
       );
-
-      const currentFrame = imageData.data;
 
       if (previousFrame) {
         const difference = compareFrames(
@@ -223,37 +257,78 @@ async function detectScenesAutomatically(
           currentFrame
         );
 
-        // Ignore very short changes to reduce false scene cuts.
+        const enoughTimePassed =
+          time - lastBoundary >= minimumSceneDuration;
+
+        const notNearVideoEnd =
+          time < actualDuration - minimumSceneDuration;
+
         if (
           difference >= threshold &&
-          time - lastBoundary >= 2.5
+          enoughTimePassed &&
+          notNearVideoEnd
         ) {
           boundaries.push(time);
           lastBoundary = time;
         }
       }
 
-      previousFrame = new Uint8ClampedArray(currentFrame);
+      previousFrame = currentFrame;
 
-      if (index % 5 === 0 || index === totalSamples - 1) {
+      if (index % 5 === 0 || index === totalSamples) {
         onProgress(
-          Math.round(((index + 1) / totalSamples) * 100)
+          Math.min(
+            100,
+            Math.round(
+              ((index + 1) / (totalSamples + 1)) * 100
+            )
+          )
         );
+      }
+
+      if (time >= actualDuration - 0.05) {
+        break;
       }
     }
 
-    const scenes: SceneItem[] = boundaries
-      .map((start, index) => {
-        const end =
-          boundaries[index + 1] ?? actualDuration;
+    boundaries.push(actualDuration);
 
-        return {
-          id: createId(),
-          start,
-          end,
-        };
-      })
-      .filter((scene) => scene.end > scene.start);
+    const scenes: SceneItem[] = [];
+
+    for (let index = 0; index < boundaries.length - 1; index++) {
+      const start = boundaries[index];
+      const end = boundaries[index + 1];
+
+      if (end <= start) continue;
+
+      // Merge short final or intermediate scenes into the previous scene.
+      if (
+        end - start < minimumSceneDuration &&
+        scenes.length > 0
+      ) {
+        scenes[scenes.length - 1].end = end;
+        continue;
+      }
+
+      scenes.push({
+        id: createId(),
+        start,
+        end,
+      });
+    }
+
+    // Ensure the final scene reaches the actual video duration.
+    if (scenes.length > 0) {
+      scenes[scenes.length - 1].end = actualDuration;
+    } else {
+      scenes.push({
+        id: createId(),
+        start: 0,
+        end: actualDuration,
+      });
+    }
+
+    onProgress(100);
 
     return scenes;
   } finally {
@@ -346,13 +421,25 @@ export default function SceneDetector({
       previous.map((scene) => {
         if (scene.id !== id) return scene;
 
-        return {
+        const safeValue = Math.max(
+          0,
+          Math.min(value, totalDuration)
+        );
+
+        const updated = {
           ...scene,
-          [field]: Math.max(
-            0,
-            Math.min(value, totalDuration)
-          ),
+          [field]: safeValue,
         };
+
+        if (updated.end < updated.start) {
+          if (field === 'start') {
+            updated.end = updated.start;
+          } else {
+            updated.start = updated.end;
+          }
+        }
+
+        return updated;
       })
     );
   }
@@ -570,6 +657,7 @@ export default function SceneDetector({
             style={{ width: '100%' }}
           >
             <RefreshCw size={17} />
+
             {detecting
               ? `Detecting... ${progress}%`
               : 'Auto Detect Scenes'}
@@ -582,6 +670,7 @@ export default function SceneDetector({
                 max="100"
                 style={{ width: '100%' }}
               />
+
               <p className="setting-note">
                 Video Frame များကို စစ်ဆေးနေပါတယ်။
                 ဒီအချိန်မှာ Browser ကို မပိတ်ပါနဲ့။
@@ -706,4 +795,3 @@ export default function SceneDetector({
     </section>
   );
 }
-
