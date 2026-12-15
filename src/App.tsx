@@ -302,11 +302,67 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
         if (!subtitleToken) throw new Error('Subtitle Export Token မရရှိပါ။');
       }
 
+      const uploadInitResponse = await fetch(`${apiUrl}/api/projects/${encodeURIComponent(activeVideoProject.id)}/export-upload`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fileName: importedVideo.file.name,
+          contentType: importedVideo.file.type || 'video/mp4',
+          size: importedVideo.file.size
+        })
+      });
+      if (!uploadInitResponse.ok) {
+        throw new Error(await getApiError(uploadInitResponse, 'Video Upload ပြင်ဆင်မရပါ။'));
+      }
+      const uploadInit = await uploadInitResponse.json() as {
+        success?: boolean;
+        uploadId?: string;
+        chunkSizeBytes?: number;
+        totalBytes?: number;
+      };
+      const uploadId = String(uploadInit.uploadId || '');
+      const chunkSizeBytes = Number(uploadInit.chunkSizeBytes);
+      if (!uploadInit.success || !uploadId || !Number.isSafeInteger(chunkSizeBytes) ||
+          chunkSizeBytes <= 0 || chunkSizeBytes > 32 * 1024 * 1024 ||
+          Number(uploadInit.totalBytes) !== importedVideo.file.size) {
+        throw new Error('Backend မှ Video Upload Session မှန်ကန်စွာ မရရှိပါ။');
+      }
+
+      for (let offset = 0; offset < importedVideo.file.size; offset += chunkSizeBytes) {
+        const chunkEnd = Math.min(importedVideo.file.size, offset + chunkSizeBytes);
+        const chunkResponse = await fetch(`${apiUrl}/api/projects/${encodeURIComponent(activeVideoProject.id)}/export-upload/${uploadId}`, {
+          method: 'PUT',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'Content-Range': `bytes ${offset}-${chunkEnd - 1}/${importedVideo.file.size}`
+          },
+          body: importedVideo.file.slice(offset, chunkEnd)
+        });
+        if (!chunkResponse.ok) {
+          throw new Error(await getApiError(chunkResponse, 'Video Upload မအောင်မြင်ပါ။'));
+        }
+        const chunkResult = await chunkResponse.json() as {
+          success?: boolean;
+          receivedBytes?: number;
+          totalBytes?: number;
+          complete?: boolean;
+        };
+        if (!chunkResult.success || Number(chunkResult.receivedBytes) !== chunkEnd ||
+            Number(chunkResult.totalBytes) !== importedVideo.file.size) {
+          throw new Error('Video Upload အပိုင်းတစ်ခု မပြည့်စုံပါ။ ပြန်ကြိုးစားပါ။');
+        }
+        const uploadPercent = Math.round((chunkEnd / importedVideo.file.size) * 100);
+        setExportNotice(`မူရင်း Video ကို Backend ဆီ Upload လုပ်နေပါတယ်။ ${uploadPercent}% ပြီးပါပြီ။`);
+      }
+
       const response = await fetch(`${apiUrl}/api/projects/${encodeURIComponent(activeVideoProject.id)}/export`, {
         method: 'POST',
         credentials: 'include',
         headers: {
-          'Content-Type': importedVideo.file.type || 'video/mp4',
+          'Content-Type': 'application/json',
+          'X-File-Name': encodeURIComponent(importedVideo.file.name),
           'X-File-Name': encodeURIComponent(importedVideo.file.name),
           'X-Export-Duration': String(settings.duration),
           'X-Export-Resolution': settings.resolution,
@@ -335,7 +391,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
           ...(musicToken ? { 'X-Music-Token': musicToken } : {}),
           ...(logoToken ? { 'X-Logo-Token': logoToken } : {})
         },
-        body: importedVideo.file,
+        body: JSON.stringify({ uploadId }),
         signal: AbortSignal.timeout(45 * 60 * 1000)
       });
       if (!response.ok) {
