@@ -28,6 +28,7 @@ const MEDIA_FONT_HOME = join(tmpdir(), 'recapforge-font-home');
 const MEDIA_FONT_DIR = join(MEDIA_FONT_HOME, '.local', 'share', 'fonts');
 const MEDIA_FONT_PATH = join(MEDIA_FONT_DIR, 'NotoSansMyanmar-Regular.ttf');
 const MEDIA_FONT_URL = 'https://notofonts.github.io/myanmar/fonts/NotoSansMyanmar/hinted/ttf/NotoSansMyanmar-Regular.ttf';
+let mediaSmokeResult: { success: boolean; duration?: number; error?: string } = { success: false, error: 'not-run' };
 const GEMINI_BASE =
   'https://generativelanguage.googleapis.com/v1beta';
 
@@ -1022,7 +1023,8 @@ app.get('/api/health/media', async (_req: Request, res: Response) => {
     fontFileExists: existsSync(MEDIA_FONT_PATH),
     fontFamily: fontFamily || null,
     runtimeUserId: userId.output.trim() || null,
-    aptGetAvailable: apt.available
+    aptGetAvailable: apt.available,
+    mediaSmoke: mediaSmokeResult
   });
 });
 
@@ -2379,12 +2381,56 @@ async function ensureMyanmarFont(): Promise<void> {
   console.log('Noto Sans Myanmar font is ready for FFmpeg exports.');
 }
 
+async function runRuntimeMediaSmokeTest(): Promise<{ success: boolean; duration?: number; error?: string }> {
+  const subtitlePath = join(tmpdir(), 'recapforge-runtime-smoke.srt');
+  const watermarkPath = join(tmpdir(), 'recapforge-runtime-smoke.txt');
+  const outputPath = join(tmpdir(), 'recapforge-runtime-smoke.mp4');
+  try {
+    await writeFile(subtitlePath, '1\\n00:00:00,000 --> 00:00:00,900\\nမြန်မာစာ စမ်းသပ်ချက်\\n', 'utf8');
+    await writeFile(watermarkPath, 'RecapForge စမ်းသပ်ချက်', 'utf8');
+    const escapeFilterPath = (value: string) => value.replace(/\\\\/g, '/').replace(/:/g, '\\\\:').replace(/'/g, "\\\\'");
+    const subtitleFile = escapeFilterPath(subtitlePath);
+    const watermarkFile = escapeFilterPath(watermarkPath);
+    const fontFile = escapeFilterPath(MEDIA_FONT_PATH);
+    const fontDir = escapeFilterPath(MEDIA_FONT_DIR);
+    const videoFilter = `subtitles='${subtitleFile}':fontsdir='${fontDir}':force_style='Fontname=Noto Sans Myanmar,FontSize=22',drawtext=textfile='${watermarkFile}':fontfile='${fontFile}':fontcolor=white:fontsize=18:x=10:y=10`;
+    const encode = await inspectCommand('ffmpeg', [
+      '-y', '-hide_banner', '-loglevel', 'error',
+      '-f', 'lavfi', '-i', 'color=c=black:s=320x240:d=1',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1',
+      '-f', 'lavfi', '-i', 'sine=frequency=220:duration=1',
+      '-filter_complex', '[1:a][2:a]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=250[mixed]',
+      '-vf', videoFilter,
+      '-map', '0:v:0', '-map', '[mixed]',
+      '-t', '1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
+      '-shortest', outputPath
+    ]);
+    if (!encode.available) throw new Error('FFmpeg smoke encode failed.');
+    const probe = await inspectCommand('ffprobe', [
+      '-v', 'error', '-show_entries', 'format=duration',
+      '-of', 'default=noprint_wrappers=1:nokey=1', outputPath
+    ]);
+    const duration = Number(probe.output.trim());
+    if (!probe.available || !Number.isFinite(duration) || duration <= 0) {
+      throw new Error('FFprobe could not verify the smoke MP4.');
+    }
+    return { success: true, duration };
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : 'Media smoke test failed.' };
+  } finally {
+    await Promise.all([subtitlePath, watermarkPath, outputPath].map((file) => unlink(file).catch(() => undefined)));
+  }
+}
+
 async function startServer(): Promise<void> {
   try {
     await ensureMyanmarFont();
   } catch (error) {
     console.warn('Myanmar subtitle/watermark font unavailable:', error);
   }
+  mediaSmokeResult = await runRuntimeMediaSmokeTest();
+  if (!mediaSmokeResult.success) console.warn('Runtime FFmpeg smoke test failed:', mediaSmokeResult.error);
+  else console.log('Runtime FFmpeg smoke test passed:', mediaSmokeResult.duration, 'seconds');
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`RecapForge API running on port ${PORT}`);
   });
