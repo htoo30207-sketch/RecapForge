@@ -26,7 +26,7 @@ Project metadata and project history are stored in a JSON state file at `DATA_DI
 
 The app writes the state file atomically after project/history changes. Keep backups of the mounted data directory. This JSON-file storage is intended for this single-owner app and one backend instance; do not run multiple backend replicas against the same file.
 
-Script Studio translations, Original Script items, and Scene Detector data are also retained in the current browser's local storage per project (with automatic migration from older tab-session storage). This browser-side data does not sync between devices and can be removed if the browser's site data is cleared. Uploaded video files and generated MP4 files are not yet stored as persistent project assets.
+Script Studio translations, Original Script items, and Scene Detector data are also retained in the current browser's local storage per project (with automatic migration from older tab-session storage). This browser-side data does not sync between devices and can be removed if the browser's site data is cleared. Source videos used for extraction and export are streamed to temporary storage and are removed after processing; generated exports are downloaded by the browser and are not retained as persistent project assets.
 
 ## Myanmar voice generation
 
@@ -52,3 +52,12 @@ The Script Studio uses these 11 selectable styles:
 11. Story Recap Style
 
 The selected style controls narration and translation wording only. It must never authorize adding events or changing facts from the verified Original Script. Original Script and Burmese translation remain separate. Script Studio can copy a style-aware ChatGPT translation prompt containing the extracted source items.
+
+
+## FFmpeg video export
+
+The authenticated `POST /api/projects/:id/export` endpoint accepts the original video as a streamed request body and renders a downloadable MP4 (H.264/AAC) or WebM (VP9/Opus). It supports 1–10 minute output limits, 720p/1080p, YouTube 16:9 and TikTok/Shorts 9:16 center-crop presets, and standard/high quality settings. The source video's original audio is retained.
+
+**The backend host must have the FFmpeg executable installed and available on PATH.** This repository does not bundle a system FFmpeg binary. If FFmpeg is absent, the endpoint returns HTTP 503 with a clear setup error. Confirm the host's request-body size limit supports the 2GB upload cap and long-running requests; a hosting proxy may impose a lower limit.
+
+This first render stage does not yet burn in subtitles, mix the generated Myanmar TTS MP3, add background music, or apply the Video Editor's blur/logo/watermark/zoom/filter settings. The related UI options are still collected, and the app warns when selected options have not been composited. Those render stages and real-device end-to-end tests remain outstanding.
