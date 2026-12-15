@@ -1234,7 +1234,7 @@ function App() {
         setAuthenticated(Boolean(data.authenticated));
       })
       .catch(() => {
-        if (active) setError('Backend API ကို ဆက်သွယ်မရပါ။ VITE_API_URL ကို စစ်ပါ။');
+        if (active) setError('Backend API ကို ဆက်သွယ်မရပါ။ ခဏစောင့်ပြီး ပြန်စမ်းပါ။');
       })
       .finally(() => {
         if (active) setChecking(false);
