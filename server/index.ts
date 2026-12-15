@@ -1,7 +1,7 @@
 
 import express, { Request, Response } from 'express';
 import cors from 'cors';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   createWriteStream,
   createReadStream
@@ -18,8 +18,20 @@ const MAX_VIDEO_SIZE = 2 * 1024 * 1024 * 1024;
 const GEMINI_BASE =
   'https://generativelanguage.googleapis.com/v1beta';
 
+const allowedFrontendOrigins = (process.env.FRONTEND_URL || '')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
 app.use(cors({
-  origin: process.env.FRONTEND_URL || true
+  origin: (origin, callback) => {
+    const allowed = !origin ||
+      allowedFrontendOrigins.includes(origin) ||
+      origin === 'http://localhost:5173' ||
+      origin === 'http://127.0.0.1:5173';
+    callback(allowed ? null : new Error('Origin not allowed'), allowed);
+  },
+  credentials: true
 }));
 
 app.use(express.json({ limit: '10mb' }));
