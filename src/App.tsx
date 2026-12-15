@@ -122,6 +122,26 @@ const tools: ToolItem[] = [
   },
 ];
 
+async function getApiError(response: Response, fallback: string): Promise<string> {
+  const raw = await response.text().catch(() => '');
+  if (raw) {
+    try {
+      const data = JSON.parse(raw) as { error?: unknown; message?: unknown };
+      if (typeof data.error === 'string' && data.error.trim()) return data.error;
+      if (typeof data.message === 'string' && data.message.trim()) return data.message;
+    } catch {
+      // Ignore non-JSON proxy/server error pages and show a concise status instead.
+    }
+  }
+
+  if (response.status === 401) return 'Login သက်တမ်းကုန်သွားပါပြီ။ ပြန်ဝင်ပြီး Export လုပ်ပါ။';
+  if (response.status === 413) return 'Video ဖိုင်အရွယ်အစားကို Hosting Proxy က လက်မခံပါ။ ပိုသေးသော Video ဖြင့် စမ်းပါ။';
+  if (response.status === 502 || response.status === 503 || response.status === 504) {
+    return `Backend ဆက်သွယ်မှု မအောင်မြင်ပါ။ ${fallback} (HTTP ${response.status})`;
+  }
+  return `${fallback} (HTTP ${response.status})`;
+}
+
 const styles = [
   'Storytelling Style',
   'Direct Narration Style',
@@ -204,6 +224,8 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
       return;
     }
     setExporting(true);
+    setExportDownloadUrl('');
+    setExportDownloadName('recapforge-export.mp4');
     setExportNotice('FFmpeg က Video ကို Render လုပ်နေပါတယ်။ Video အရှည်နှင့် Server စွမ်းဆောင်ရည်ပေါ်မူတည်ပြီး အချိန်ယူနိုင်ပါတယ်။');
     try {
       let logoToken = '';
@@ -216,8 +238,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
           body: exportLogoFile
         });
         if (!logoResponse.ok) {
-          const data = await logoResponse.json().catch(() => ({}));
-          throw new Error(data.error || `Image Logo ပြင်ဆင်မရပါ။ HTTP ${logoResponse.status}`);
+          throw new Error(await getApiError(logoResponse, 'Image Logo ပြင်ဆင်မရပါ။'));
         }
         const logoData = await logoResponse.json();
         logoToken = String(logoData.logoToken || '');
@@ -236,8 +257,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
           body: exportMusicFile
         });
         if (!musicResponse.ok) {
-          const data = await musicResponse.json().catch(() => ({}));
-          throw new Error(data.error || `Background Music ပြင်ဆင်မရပါ။ HTTP ${musicResponse.status}`);
+          throw new Error(await getApiError(musicResponse, 'Background Music ပြင်ဆင်မရပါ။'));
         }
         const musicData = await musicResponse.json();
         musicToken = String(musicData.musicToken || '');
@@ -256,8 +276,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
           body: voiceAudioBlob
         });
         if (!voiceResponse.ok) {
-          const data = await voiceResponse.json().catch(() => ({}));
-          throw new Error(data.error || `TTS အသံကို Export အတွက် ပြင်ဆင်မရပါ။ HTTP ${voiceResponse.status}`);
+          throw new Error(await getApiError(voiceResponse, 'TTS အသံကို Export အတွက် ပြင်ဆင်မရပါ။'));
         }
         const voiceData = await voiceResponse.json();
         voiceToken = String(voiceData.voiceToken || '');
@@ -276,8 +295,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
           body: JSON.stringify({ cues: subtitleCues, appearance: subtitleAppearance })
         });
         if (!subtitleResponse.ok) {
-          const data = await subtitleResponse.json().catch(() => ({}));
-          throw new Error(data.error || `Subtitle ပြင်ဆင်မရပါ။ HTTP ${subtitleResponse.status}`);
+          throw new Error(await getApiError(subtitleResponse, 'Subtitle ပြင်ဆင်မရပါ။'));
         }
         const subtitleData = await subtitleResponse.json();
         subtitleToken = String(subtitleData.subtitleToken || '');
@@ -321,34 +339,42 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
         signal: AbortSignal.timeout(45 * 60 * 1000)
       });
       if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        throw new Error(data.error || `Video Export မအောင်မြင်ပါ။ HTTP ${response.status}`);
+        throw new Error(await getApiError(response, 'Video Export မအောင်မြင်ပါ။'));
       }
-      const expectedType = settings.format === 'mp4' ? 'video/mp4' : 'video/webm';
-      if (!(response.headers.get('content-type') || '').includes(expectedType)) {
-        throw new Error('Backend မှ မှန်ကန်သော Video ဖိုင် မရရှိပါ။');
+      const responseType = response.headers.get('content-type') || '';
+      if (!responseType.includes('application/json')) {
+        throw new Error('Backend မှ Download အချက်အလက် မရရှိပါ။ ပြန် Export လုပ်ပါ။');
       }
-      const blob = await response.blob();
-      if (!blob.size) throw new Error('ထုတ်ပေးလာသော Video ဖိုင်မှာ ဗလာဖြစ်နေပါတယ်။');
-      const nextUrl = URL.createObjectURL(blob);
-      setExportDownloadUrl((previous) => {
-        if (previous) URL.revokeObjectURL(previous);
-        return nextUrl;
-      });
-      setExportDownloadName(`recapforge-${settings.duration}min.${settings.format}`);
-      setExportNotice(`Video ${settings.duration} မိနစ် Export ပြီးပါပြီ။ ${settings.includeSubtitles ? 'Subtitle များကို Burn-in လုပ်ထားပါတယ်။ ' : ''}${settings.includeVoice ? 'TTS အသံကို မူရင်းအသံနဲ့ ပေါင်းစပ်ထားပါတယ်။ ' : 'မူရင်း Video အသံကို ထိန်းထားပါတယ်။ '}${settings.includeMusic ? 'ရွေးထားသော Background Music ကိုလည်း ထည့်ထားပါတယ်။' : ''}`);
+      const exportResult = await response.json() as {
+        success?: boolean;
+        downloadUrl?: string;
+        fileName?: string;
+        bytes?: number;
+      };
+      const expectedDownloadPrefix = `/api/projects/${encodeURIComponent(activeVideoProject.id)}/export-download/`;
+      if (!exportResult.success ||
+          typeof exportResult.downloadUrl !== 'string' ||
+          !exportResult.downloadUrl.startsWith(expectedDownloadPrefix) ||
+          !Number.isFinite(Number(exportResult.bytes)) ||
+          Number(exportResult.bytes) <= 0) {
+        throw new Error('Backend က Download ဖိုင်လင့်ခ် မှန်ကန်စွာ မပေးနိုင်ပါ။ ပြန် Export လုပ်ပါ။');
+      }
+      setExportDownloadUrl(exportResult.downloadUrl);
+      setExportDownloadName(
+        typeof exportResult.fileName === 'string' && exportResult.fileName.trim()
+          ? exportResult.fileName
+          : `recapforge-${settings.duration}min.${settings.format}`
+      );
+      const fileSizeMb = (Number(exportResult.bytes) / (1024 * 1024)).toFixed(1);
+      setExportNotice(`Video ${settings.duration} မိနစ် Render ပြီးပါပြီ။ ဖိုင်အရွယ်အစား ${fileSizeMb} MB ဖြစ်ပါတယ်။ အောက်က Download ခလုတ်ကိုနှိပ်ပြီး ဖိုင်ကို တိုက်ရိုက်သိမ်းနိုင်ပါပြီ။ ${settings.includeSubtitles ? 'Subtitle Burn-in ပါဝင်ပါတယ်။ ' : ''}${settings.includeVoice ? 'TTS အသံပါဝင်ပါတယ်။ ' : 'မူရင်း Video အသံကို ထိန်းထားပါတယ်။ '}${settings.includeMusic ? 'Background Music ပါဝင်ပါတယ်။' : ''}`);
     } catch (error) {
-      setExportNotice(error instanceof Error ? error.message : 'Video Export မအောင်မြင်ပါ။');
+      const message = error instanceof Error ? error.message : 'Video Export မအောင်မြင်ပါ။';
+      console.error('RecapForge video export failed:', error);
+      setExportNotice(message);
     } finally {
       setExporting(false);
     }
   }
-
-  useEffect(() => {
-    return () => {
-      if (exportDownloadUrl) URL.revokeObjectURL(exportDownloadUrl);
-    };
-  }, [exportDownloadUrl]);
 
   async function generateVoice(settings: {
     voice: string;
