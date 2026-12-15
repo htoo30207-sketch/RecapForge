@@ -191,8 +191,9 @@ export default function ExportStudioPanel({
       </button>
 
       <p className="mt-4 text-xs leading-5 text-gray-500">
-        Export အမှန်တကယ်ပြုလုပ်ရန် FFmpeg Video Processing Backend
-        လိုအပ်ပါတယ်။ လက်ရှိ Panel က Export Settings ကို စုစည်းပေးတာဖြစ်ပါတယ်။
+        FFmpeg Backend က မူရင်း Video ကို ရွေးထားသော ကြာချိန်၊ Resolution နှင့် Ratio အတိုင်း Render လုပ်ပေးပါမယ်။
+        Subtitle၊ သီးခြား TTS အသံနှင့် Background Music ပေါင်းစပ်မှုကို မချိတ်ဆက်ရသေးပါ။
+        Backend Server တွင် FFmpeg install လုပ်ထားရန် လိုအပ်ပါတယ်။
       </p>
     </section>
   );
