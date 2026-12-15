@@ -169,6 +169,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
   const [voiceAudioBlob, setVoiceAudioBlob] = useState<Blob | null>(null);
   const [voiceAudioName, setVoiceAudioName] = useState('recapforge-voice.mp3');
   const [exportMusicFile, setExportMusicFile] = useState<File | null>(null);
+  const [exportLogoFile, setExportLogoFile] = useState<File | null>(null);
   const importedSubtitleCues = useMemo(
     () => importedBurmeseScenes.map((scene) => ({ ...scene })),
     [importedBurmeseScenes]
@@ -205,6 +206,24 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
     setExporting(true);
     setExportNotice('FFmpeg က Video ကို Render လုပ်နေပါတယ်။ Video အရှည်နှင့် Server စွမ်းဆောင်ရည်ပေါ်မူတည်ပြီး အချိန်ယူနိုင်ပါတယ်။');
     try {
+      let logoToken = '';
+      if (videoEffects?.logoEnabled) {
+        if (!exportLogoFile) throw new Error('Image Logo ဖွင့်ထားပါတယ်။ Video Editor မှာ PNG, JPG သို့မဟုတ် WebP Logo ပုံကို ရွေးပါ။');
+        const logoResponse = await fetch(`${apiUrl}/api/projects/${encodeURIComponent(activeVideoProject.id)}/export-logo`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': exportLogoFile.type || 'image/png' },
+          body: exportLogoFile
+        });
+        if (!logoResponse.ok) {
+          const data = await logoResponse.json().catch(() => ({}));
+          throw new Error(data.error || `Image Logo ပြင်ဆင်မရပါ။ HTTP ${logoResponse.status}`);
+        }
+        const logoData = await logoResponse.json();
+        logoToken = String(logoData.logoToken || '');
+        if (!logoToken) throw new Error('Image Logo Export Token မရရှိပါ။');
+      }
+
       let musicToken = '';
       if (settings.includeMusic) {
         if (!exportMusicFile) {
@@ -276,6 +295,8 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
           'X-Export-Format': settings.format,
           'X-Export-Quality': settings.quality,
           'X-Music-Volume': String(settings.musicVolume ?? 15),
+          'X-Logo-Opacity': String(videoEffects?.logoOpacity ?? 85),
+          'X-Logo-Position': String(videoEffects?.logoPosition ?? 'bottom-right'),
           'X-Export-Platform': settings.platform,
           'X-Effect-Brightness': String(videoEffects?.brightness ?? 100),
           'X-Effect-Contrast': String(videoEffects?.contrast ?? 100),
@@ -293,7 +314,8 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
           'X-Effect-Watermark-Opacity': String(videoEffects?.watermarkOpacity ?? 70),
           ...(subtitleToken ? { 'X-Subtitle-Token': subtitleToken } : {}),
           ...(voiceToken ? { 'X-Voice-Token': voiceToken } : {}),
-          ...(musicToken ? { 'X-Music-Token': musicToken } : {})
+          ...(musicToken ? { 'X-Music-Token': musicToken } : {}),
+          ...(logoToken ? { 'X-Logo-Token': logoToken } : {})
         },
         body: importedVideo.file,
         signal: AbortSignal.timeout(45 * 60 * 1000)
@@ -980,10 +1002,10 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
 
           {activePage === 'Video Editor' && (
             <div className="space-y-3">
-              <VideoEffectsPanel onSettingsChange={setVideoEffects} />
+              <VideoEffectsPanel onSettingsChange={setVideoEffects} onLogoFileChange={setExportLogoFile} />
               <p className="setting-note">
                 {videoEffects
-                  ? 'Brightness၊ Contrast၊ Saturation၊ Blur၊ Rotation၊ Flip၊ Zoom၊ Position X/Y နှင့် Text Watermark ကို Export တွင် အသုံးပြုပါမယ်။ Final aspect ratio ကို Export Studio ရှိ Platform Preset က သတ်မှတ်ပါတယ်။ Image Logo Overlay ကို မထည့်ရသေးပါ။'
+                  ? 'Brightness၊ Contrast၊ Saturation၊ Blur၊ Rotation၊ Flip၊ Zoom၊ Position X/Y၊ Text Watermark နှင့် Image Logo Overlay ကို Export တွင် အသုံးပြုပါမယ်။ Final aspect ratio ကို Export Studio ရှိ Platform Preset က သတ်မှတ်ပါတယ်။'
                   : 'Video Effect များကို ရွေးချယ်ပြီး Export လုပ်နိုင်ပါတယ်။ Final aspect ratio ကို Export Studio ရှိ Platform Preset က သတ်မှတ်ပါတယ်။'}
               </p>
             </div>
