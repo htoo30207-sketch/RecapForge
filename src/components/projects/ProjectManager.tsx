@@ -4,7 +4,6 @@ import {
   FolderPlus,
   Film,
   Upload,
-  Plus,
   Search,
   Pencil,
   Trash2,
