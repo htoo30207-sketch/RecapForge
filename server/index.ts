@@ -2136,6 +2136,8 @@ app.get('/api/projects/:id/export-download/:token', async (req: Request, res: Re
     res.status(404).json({ success: false, error: 'Download ဖိုင် သက်တမ်းကုန်သွားပါပြီ။ Video ကို ပြန် Export လုပ်ပါ။' });
     return;
   }
+  // Extend the retention window when a download or resume request starts.
+  entry.createdAt = Date.now();
 
   try {
     const currentStats = await stat(entry.filePath);
