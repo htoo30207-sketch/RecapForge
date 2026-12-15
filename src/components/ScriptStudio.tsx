@@ -454,6 +454,45 @@ export default function ScriptStudio({
     }
   }
 
+  async function copyChatGPTTranslationPrompt() {
+    if (!originalItems.length) {
+      setMessage('ChatGPT Prompt ပြုလုပ်ရန် Original Script မရှိသေးပါ။');
+      return;
+    }
+
+    const sourceScenes = originalItems.map((item, index) => ({
+      id: item.id || String(index + 1),
+      originalText: item.text,
+      startTime: item.start,
+      endTime: item.end,
+    }));
+
+    const prompt = [
+      'သင်သည် မြန်မာ Movie Recap ဘာသာပြန်ပညာရှင်ဖြစ်သည်။',
+      `ရွေးချယ်ထားသော Script Style: ${scriptStyle}`,
+      `Voice Tone: ${voiceTone}`,
+      'အောက်ပါ Original Script ကို မြန်မာဘာသာဖြင့်သာ ပြန်ဆိုပါ။',
+      'မူရင်းစာသား၏ အဓိပ္ပာယ်၊ ဖြစ်ရပ်အစဉ်၊ ဇာတ်ကောင်အမည်နှင့် အချက်အလက်များကို မပြောင်းလဲပါနှင့်။',
+      'မူရင်းတွင် မပါသော အဖြစ်အပျက်၊ အကြောင်းအရာ၊ ဆက်ဆံရေး သို့မဟုတ် အသေးစိတ်ကို လုံးဝမဖြည့်စွက်ပါနှင့်။',
+      'Original Script ကို ပြန်ရေးခြင်း၊ အကျဉ်းချုပ်ခြင်း၊ ခန့်မှန်းဖြည့်စွက်ခြင်း မလုပ်ပါနှင့်။',
+      'Script Style သည် ရေးသားဟန်ကိုသာ သတ်မှတ်ပြီး မူရင်းအချက်အလက်ကို မပြောင်းလဲရပါ။',
+      'Movie Recap Style ဆိုလျှင် ရုပ်ရှင်၏ အဓိကဖြစ်ရပ်များကို အစဉ်လိုက် ချိတ်ဆက်၍ တိုတောင်းရှင်းလင်းစွာ ပြောပြပါ။',
+      'Story Recap Style ဆိုလျှင် ပုံပြင်တစ်ပုဒ်လို သဘာဝကျကျ ဆက်စပ်ပြောပြပါ၊ သို့သော် မူရင်းတွင် မပါသော အသေးစိတ်ကို မတီထွင်ပါနှင့်။',
+      'အဖြေကို {"translations":[{"id":"မူရင်း ID","text":"မြန်မာဘာသာပြန်"}]} ပုံစံရှိ JSON သာ ပြန်ပေးပါ။',
+      'ID အစဉ်နှင့် ID တန်ဖိုးများကို မပြောင်းပါနှင့်။ မူရင်းစာသားကို output ထဲတွင် ပြန်မထည့်ပါနှင့်။',
+      '',
+      'ORIGINAL SCRIPT:',
+      JSON.stringify(sourceScenes, null, 2),
+    ].join('\\n');
+
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setMessage('ChatGPT ဘာသာပြန် Prompt ကို Copy လုပ်ပြီးပါပြီ။ ChatGPT ထဲ Paste လုပ်ပါ။');
+    } catch {
+      setMessage('Copy မလုပ်နိုင်ပါ။ Browser Clipboard Permission ကို စစ်ပါ။');
+    }
+  }
+
   function saveOriginalItems(items: OriginalScriptItem[]) {
     if (!project || !originalStorageKey) return;
 
@@ -780,6 +819,17 @@ export default function ScriptStudio({
             ကို သီးခြားထည့်သွင်းနိုင်ပါတယ်။ Gemini က
             Burmese Script ကို အလိုအလျောက် မရေးပေးပါ။
           </p>
+
+          <button
+            className="primary-button"
+            type="button"
+            onClick={copyChatGPTTranslationPrompt}
+            disabled={originalItems.length === 0}
+            style={{ width: '100%', marginTop: '12px' }}
+          >
+            <Sparkles size={17} />
+            Copy ChatGPT Translation Prompt
+          </button>
         </div>
 
         <div className="section-heading" style={{ marginTop: '20px' }}>
