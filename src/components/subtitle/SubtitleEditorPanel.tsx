@@ -1,5 +1,5 @@
 
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 export interface SubtitleItem {
   id: number;
@@ -20,6 +20,42 @@ export default function SubtitleEditorPanel({
   const [fontSize, setFontSize] = useState(42);
   const [fontColor, setFontColor] = useState('#ffffff');
   const [activeId, setActiveId] = useState<number | null>(null);
+  const [fittedFontSize, setFittedFontSize] = useState(fontSize);
+  const previewBoxRef = useRef<HTMLDivElement | null>(null);
+  const previewTextRef = useRef<HTMLParagraphElement | null>(null);
+  const activeText =
+    subtitles.find((item) => item.id === activeId)?.text || 'Subtitle Preview';
+
+
+  useLayoutEffect(() => {
+    const box = previewBoxRef.current;
+    const text = previewTextRef.current;
+    if (!box || !text) return;
+
+    const fitText = () => {
+      const maxHeight = Math.max(24, box.clientHeight - 24);
+      const maxWidth = Math.max(24, box.clientWidth - 24);
+      let nextSize = fontSize;
+      text.style.fontSize = String(nextSize) + 'px';
+
+      while (
+        nextSize > 10 &&
+        (text.scrollHeight > maxHeight || text.scrollWidth > maxWidth)
+      ) {
+        nextSize -= 1;
+        text.style.fontSize = String(nextSize) + 'px';
+      }
+
+      setFittedFontSize((current) =>
+        current === nextSize ? current : nextSize
+      );
+    };
+
+    fitText();
+    const observer = new ResizeObserver(fitText);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [fontSize, activeText]);
 
   const updateSubtitle = (
     id: number,
@@ -105,18 +141,22 @@ export default function SubtitleEditorPanel({
         </button>
       </div>
 
-      <div className="mt-5 rounded-xl bg-black p-5 text-center">
+      <div ref={previewBoxRef} className="mt-5 flex aspect-video min-h-48 w-full items-center justify-center overflow-hidden rounded-xl bg-black p-3">
         <p
+          ref={previewTextRef}
           style={{
             color: fontColor,
-            fontSize: `${fontSize}px`,
+            fontSize: `${fittedFontSize}px`,
+            maxWidth: '100%',
+            maxHeight: '100%',
+            overflow: 'hidden',
             overflowWrap: 'anywhere',
+            boxSizing: 'border-box',
             textShadow: '2px 2px 4px black',
           }}
-          className="font-bold"
+          className="w-full text-center font-bold leading-snug"
         >
-          {subtitles.find((item) => item.id === activeId)?.text ||
-            'Subtitle Preview'}
+          {activeText}
         </p>
       </div>
 
