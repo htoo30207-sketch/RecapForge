@@ -60,4 +60,11 @@ The authenticated `POST /api/projects/:id/export` endpoint accepts the original 
 
 **The backend host must have the FFmpeg executable installed and available on PATH.** This repository does not bundle a system FFmpeg binary. If FFmpeg is absent, the endpoint returns HTTP 503 with a clear setup error. Confirm the host's request-body size limit supports the 2GB upload cap and long-running requests; a hosting proxy may impose a lower limit.
 
-The renderer can burn in prepared SRT subtitles, mix a generated Myanmar TTS MP3 with source audio, loop optional background music, and duck BGM while narration is present. It also applies brightness, contrast, saturation, blur, rotation, flips, zoom, position X/Y, and a text watermark. It does not yet support image-file logo overlays, scene-by-scene TTS alignment, or every editor mask/crop control. These features still require end-to-end verification on the deployed backend with a real movie file.
+The renderer can burn in prepared SRT subtitles, mix a generated Myanmar TTS MP3 with source audio, loop optional background music, and duck BGM while narration is present. It also applies brightness, contrast, saturation, blur, rotation, flips, zoom, position X/Y, a text watermark, and the newly added image-file logo overlay (PNG/JPEG/WebP). Scene-by-scene TTS alignment and every editor mask/crop control are not yet complete. Image-logo rendering and the full export flow still require end-to-end verification on the deployed backend with a real movie file.
+
+
+## Cloudflare Pages frontend option
+
+The frontend can be hosted on Cloudflare Pages while the existing Node/Express + FFmpeg backend stays on its current host. A same-origin Pages Function proxy forwards `/api/*` requests to the backend, including streaming video uploads and downloads, and avoids relying on third-party session cookies in the browser.
+
+See [Cloudflare Pages deployment setup](docs/CLOUDFLARE_PAGES_SETUP.md) for the Pages build settings, `BACKEND_ORIGIN` variable, and required backend `FRONTEND_URL` update. This is a prepared deployment path; it is not live until a Cloudflare Pages project is created and configured.
