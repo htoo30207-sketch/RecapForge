@@ -22,12 +22,10 @@ async function apiRequest<T>(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<T> {
-  if (!API_URL) {
-    throw new Error('Backend API URL မသတ်မှတ်ရသေးပါ။');
-  }
-
+  // Empty VITE_API_URL intentionally uses the same-origin Cloudflare Pages /api proxy.
   const response = await fetch(`${API_URL}${endpoint}`, {
     ...options,
+    credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
       ...options.headers
