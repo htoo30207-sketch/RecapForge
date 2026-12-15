@@ -129,7 +129,7 @@ const styles = [
   'TikTok Viral Style',
 ];
 
-function App() {
+function StudioApp() {
   const [activePage, setActivePage] = useState('Dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -741,5 +741,92 @@ function App() {
   );
 }
 
-export default App;
 
+
+
+function App() {
+  const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\\/+$/, '');
+  const [checking, setChecking] = useState(true);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [configured, setConfigured] = useState(false);
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch(API_URL + '/api/auth/session', {
+      credentials: 'include',
+      headers: { Accept: 'application/json' }
+    })
+      .then((response) => response.json())
+      .then((data) => {
+        if (!active) return;
+        setConfigured(Boolean(data.configured));
+        setAuthenticated(Boolean(data.authenticated));
+      })
+      .catch(() => {
+        if (active) setError('Backend API ကို ဆက်သွယ်မရပါ။ VITE_API_URL ကို စစ်ပါ။');
+      })
+      .finally(() => {
+        if (active) setChecking(false);
+      });
+    return () => { active = false; };
+  }, [API_URL]);
+
+  async function login(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const response = await fetch(API_URL + '/api/auth/login', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Login မအောင်မြင်ပါ။');
+      setAuthenticated(true);
+      setPassword('');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Login မအောင်မြင်ပါ။');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (checking) {
+    return <div className="auth-screen"><div className="auth-card">RecapForge ကို ဖွင့်နေပါတယ်...</div></div>;
+  }
+
+  if (!configured) {
+    return <div className="auth-screen"><div className="auth-card">
+      <h1>RecapForge Setup</h1>
+      <p>Backend Environment Variables မှာ ADMIN_PASSWORD နဲ့ SESSION_SECRET ကို သတ်မှတ်ပြီး Server ကို Restart လုပ်ပါ။</p>
+      {error && <p className="auth-error">{error}</p>}
+    </div></div>;
+  }
+
+  if (!authenticated) {
+    return <div className="auth-screen">
+      <form className="auth-card" onSubmit={login}>
+        <div className="auth-logo"><Film size={26} /></div>
+        <h1>RecapForge</h1>
+        <p>ကိုယ်ပိုင် AI Production Studio</p>
+        <label htmlFor="recapforge-password">Password</label>
+        <input id="recapforge-password" type="password" autoComplete="current-password"
+          value={password} onChange={(event) => setPassword(event.target.value)}
+          placeholder="သင့် Password ထည့်ပါ" required />
+        {error && <p className="auth-error">{error}</p>}
+        <button type="submit" disabled={busy || !password}>
+          {busy ? 'ဝင်နေပါတယ်...' : 'ဝင်မည်'}
+        </button>
+      </form>
+    </div>;
+  }
+
+  return <StudioApp />;
+}
+
+export default App;
