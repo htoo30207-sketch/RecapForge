@@ -1677,10 +1677,6 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
       pendingExportMusic.delete(musicToken);
       await unlink(musicEntry.filePath).catch(() => undefined);
     }
-    if (musicEntry) {
-      pendingExportMusic.delete(musicToken);
-      await unlink(musicEntry.filePath).catch(() => undefined);
-    }
     res.status(503).json({
       success: false,
       error: 'ဒီ Server မှာ FFmpeg မတပ်ဆင်ရသေးပါ။ Video ကို Upload မလုပ်မီ Hosting Server တွင် FFmpeg ကို install လုပ်ပေးရန် လိုအပ်ပါတယ်။'
@@ -1797,7 +1793,10 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
       audioInputs.push('-stream_loop', '-1', '-i', musicEntry.filePath);
       audioFilters.push(`[${nextAudioInput}:a:0]volume=0.15[music]`);
       if (voiceEntry) {
-        audioFilters.push('[music][voice]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=500[ducked]');
+        // Narration is used by both the sidechain detector and final mix.
+        // Split it explicitly so the filtergraph has no multiply-consumed output.
+        audioFilters.push('[voice]asplit=2[voice_sc][voice_mix]');
+        audioFilters.push('[music][voice_sc]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=500[ducked]');
       }
     }
     const mixLabels: string[] = [];
@@ -1805,7 +1804,7 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
       audioFilters.unshift('[0:a:0]volume=0.25[original]');
       mixLabels.push('[original]');
     }
-    if (voiceEntry) mixLabels.push('[voice]');
+    if (voiceEntry) mixLabels.push(musicEntry ? '[voice_mix]' : '[voice]');
     if (musicEntry) mixLabels.push(voiceEntry ? '[ducked]' : '[music]');
     if (mixLabels.length > 1) {
       audioFilters.push(`${mixLabels.join('')}amix=inputs=${mixLabels.length}:duration=longest:dropout_transition=2[aout]`);
@@ -1858,6 +1857,10 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     if (voiceEntry) {
       pendingExportVoices.delete(voiceToken);
       await unlink(voiceEntry.filePath).catch(() => undefined);
+    }
+    if (musicEntry) {
+      pendingExportMusic.delete(musicToken);
+      await unlink(musicEntry.filePath).catch(() => undefined);
     }
   }
 });
