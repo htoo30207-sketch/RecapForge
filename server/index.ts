@@ -1541,6 +1541,28 @@ function hasAudioStream(filePath: string): Promise<boolean> {
   });
 }
 
+function checkFfprobeAvailable(): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('ffprobe', ['-hide_banner', '-version'], {
+      stdio: ['ignore', 'ignore', 'pipe']
+    });
+    let stderr = '';
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk: string) => {
+      stderr = (stderr + chunk).slice(-1200);
+    });
+    child.once('error', (error) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        reject(new Error('FFprobe ကို Backend Server မှာ မတွေ့ပါ။'));
+      } else reject(error);
+    });
+    child.once('close', (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`FFprobe စတင်မရပါ: ${stderr}`));
+    });
+  });
+}
+
 function runFfmpeg(args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
@@ -1663,6 +1685,7 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
   // This avoids making the user upload up to 2GB only to fail because FFmpeg is absent.
   try {
     await runFfmpeg(['-hide_banner', '-version']);
+    await checkFfprobeAvailable();
   } catch (error) {
     console.error('FFmpeg preflight failed:', error);
     if (subtitleEntry) {
@@ -1679,7 +1702,7 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     }
     res.status(503).json({
       success: false,
-      error: 'ဒီ Server မှာ FFmpeg မတပ်ဆင်ရသေးပါ။ Video ကို Upload မလုပ်မီ Hosting Server တွင် FFmpeg ကို install လုပ်ပေးရန် လိုအပ်ပါတယ်။'
+      error: 'ဒီ Server မှာ FFmpeg သို့မဟုတ် FFprobe မတပ်ဆင်ရသေးပါ။ Video ကို Upload မလုပ်မီ Hosting Server နှစ်ခုလုံးကို install လုပ်ပေးရန် လိုအပ်ပါတယ်။'
     });
     return;
   }
