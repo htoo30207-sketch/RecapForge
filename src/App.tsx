@@ -748,7 +748,7 @@ function StudioApp() {
 
 
 function App() {
-  const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\\/+$/, '');
+  const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
   const [checking, setChecking] = useState(true);
   const [authenticated, setAuthenticated] = useState(false);
   const [configured, setConfigured] = useState(false);
