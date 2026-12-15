@@ -1750,6 +1750,91 @@ a {
   font-size: 12px;
 }
 
+
+.pm-upload-dropzone {
+  min-height: 220px;
+  padding: 28px 20px;
+  border-width: 2px;
+  border-style: dashed;
+  cursor: pointer;
+  outline: none;
+  user-select: none;
+}
+
+.pm-upload-dropzone:focus-visible,
+.pm-upload-dropzone:hover,
+.pm-upload-dropzone.is-dragging {
+  border-color: #a78bfa;
+  background: rgba(124, 58, 237, 0.14);
+  box-shadow: 0 0 0 3px rgba(167, 139, 250, 0.12);
+}
+
+.pm-upload-formats {
+  color: #a1a1b3;
+  font-size: 12px;
+  letter-spacing: .02em;
+}
+
+.pm-upload-select-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 38px;
+  margin-top: 8px;
+  padding: 8px 20px;
+  border: 1px solid rgba(167, 139, 250, .42);
+  border-radius: 9px;
+  background: #7046c8;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.pm-video-import-progress {
+  margin: 14px 0;
+  padding: 14px 16px;
+  border: 1px solid rgba(124, 92, 255, .28);
+  border-radius: 12px;
+  background: rgba(124, 92, 255, .08);
+}
+
+.pm-video-import-progress-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: #f4f0ff;
+  font-size: 13px;
+}
+
+.pm-video-import-progress-heading span {
+  color: #c4b5fd;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.pm-video-import-progress-track {
+  height: 8px;
+  margin-top: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(167, 139, 250, .18);
+}
+
+.pm-video-import-progress-track span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #8b6cff;
+  transition: width 250ms ease;
+}
+
+.pm-video-import-progress p {
+  margin: 8px 0 0;
+  color: #b9b5ca;
+  font-size: 12px;
+}
+
 /* TABLET */
 
 @media (max-width: 1000px) {
