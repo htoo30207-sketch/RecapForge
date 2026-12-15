@@ -25,3 +25,9 @@ jobs:
         run: npm run build
       - name: Type-check backend
         run: npx tsc --noEmit --target ES2022 --module NodeNext --moduleResolution NodeNext --esModuleInterop --skipLibCheck server/index.ts
+      - name: Install FFmpeg and Myanmar fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-core fonts-noto-extra fontconfig
+      - name: Smoke-test FFmpeg video, subtitles, watermark, TTS and BGM mix
+        run: bash .github/scripts/ffmpeg-smoke.sh
