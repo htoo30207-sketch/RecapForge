@@ -1,4 +1,3 @@
-
 import { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
@@ -46,13 +45,9 @@ interface AIFrame {
 
 const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
 
-// တစ်ကြိမ်မှာ Scene ၂ ခုသာ Gemini ဆီပို့မယ်။
-const BATCH_SIZE = 2;
-
-// ပထမအကြိမ်အပါအဝင် စုစုပေါင်း ၅ ကြိမ် ကြိုးစားမယ်။
-const MAX_ATTEMPTS = 5;
-
-const RETRY_DELAYS = [2000, 4000, 8000, 12000];
+const BATCH_SIZE = 1;
+const MAX_ATTEMPTS = 3;
+const RETRY_DELAYS = [2000, 5000];
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
@@ -64,9 +59,7 @@ function formatTime(seconds: number): string {
   const remaining = Math.floor(safe % 60);
   const milliseconds = Math.floor((safe % 1) * 1000);
 
-  return `${String(minutes).padStart(2, '0')}:${String(
-    remaining
-  ).padStart(2, '0')}.${String(milliseconds).padStart(3, '0')}`;
+  return `${String(minutes).padStart(2, '0')}:${String(remaining).padStart(2, '0')}.${String(milliseconds).padStart(3, '0')}`;
 }
 
 function waitForMetadata(video: HTMLVideoElement): Promise<void> {
@@ -174,23 +167,13 @@ async function captureSceneFrame(
     throw new Error('Canvas အသုံးပြုမရပါ။');
   }
 
-  context.drawImage(
-    video,
-    0,
-    0,
-    canvas.width,
-    canvas.height
-  );
+  context.drawImage(video, 0, 0, canvas.width, canvas.height);
 
   const dataUrl = canvas.toDataURL('image/jpeg', 0.55);
   const base64 = dataUrl.split(',')[1];
 
-  if (!base64) {
-    throw new Error('Scene ပုံထုတ်ယူမရပါ။');
-  }
-
-  if (base64.length > 1500000) {
-    throw new Error('Scene ပုံဖိုင်အရွယ်အစား ကြီးလွန်းနေပါတယ်။');
+  if (!base64 || base64.length > 1500000) {
+    throw new Error('Scene ပုံ Data မမှန်ကန်ပါ။');
   }
 
   return {
@@ -199,56 +182,60 @@ async function captureSceneFrame(
   };
 }
 
-// 503, 429 နှင့် ယာယီ Server Error များကို အလိုအလျောက် ပြန်ကြိုးစားခြင်း။
-async function fetchWithRetry(
+async function requestWithRetry(
   url: string,
-  options: RequestInit,
-  onRetry: (attempt: number, delay: number) => void
+  options: RequestInit
 ): Promise<Response> {
-  let lastError: unknown;
-
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
-      const response = await fetch(url, options);
+      const response = await fetch(url, {
+        ...options,
+        signal: AbortSignal.timeout(90000),
+      });
 
-      const temporaryError =
-        response.status === 429 ||
-        response.status === 500 ||
-        response.status === 502 ||
-        response.status === 503 ||
-        response.status === 504;
-
-      if (!temporaryError) {
+      if (
+        ![429, 500, 502, 503, 504].includes(response.status) ||
+        attempt === MAX_ATTEMPTS
+      ) {
         return response;
       }
-
-      if (attempt === MAX_ATTEMPTS) {
-        return response;
-      }
-
-      const delay = RETRY_DELAYS[attempt - 1];
-
-      onRetry(attempt, delay);
-      await sleep(delay);
     } catch (error) {
-      lastError = error;
-
       if (attempt === MAX_ATTEMPTS) {
-        throw new Error(
-          `Backend ချိတ်ဆက်မရပါ။ ${error instanceof Error ? error.message : 'Network Error'}`
-        );
+        throw error;
       }
-
-      const delay = RETRY_DELAYS[attempt - 1];
-
-      onRetry(attempt, delay);
-      await sleep(delay);
     }
+
+    await sleep(RETRY_DELAYS[attempt - 1] || 5000);
   }
 
-  throw lastError instanceof Error
-    ? lastError
-    : new Error('Gemini API တုံ့ပြန်မှု မရရှိပါ။');
+  throw new Error('Gemini API တုံ့ပြန်မှု မရရှိပါ။');
+}
+
+function readSavedScripts(key: string): Record<string, string> {
+  const saved = sessionStorage.getItem(key);
+  const result: Record<string, string> = {};
+
+  if (!saved) return result;
+
+  try {
+    const parsed = JSON.parse(saved);
+
+    if (Array.isArray(parsed)) {
+      parsed.forEach((item: SceneScript) => {
+        if (
+          item &&
+          typeof item.sceneId === 'string' &&
+          typeof item.text === 'string'
+        ) {
+          result[item.sceneId] = item.text;
+        }
+      });
+    }
+  } catch {
+    console.error('Saved scripts could not be parsed.');
+  }
+
+  return result;
 }
 
 export default function ScriptStudio({
@@ -294,7 +281,7 @@ export default function ScriptStudio({
         `recapforge-scenes-${project.id}`
       );
 
-      const savedScripts = sessionStorage.getItem(
+      const restoredScripts = readSavedScripts(
         `recapforge-scripts-${project.id}`
       );
 
@@ -318,38 +305,14 @@ export default function ScriptStudio({
             ? payload.videoName
             : ''
         );
-
-        setMessage(
-          restoredScenes.length > 0
-            ? `${restoredScenes.length} Scenes ကို ရရှိပြီးပါပြီ။`
-            : 'ဒီ Project မှာ Scene မတွေ့သေးပါ။'
-        );
+        setMessage(`${restoredScenes.length} Scenes ကို ရရှိပြီးပါပြီ။`);
       } else {
         setScenes([]);
         setVideoName('');
         setMessage('Scene Detector မှာ Scene တွေကို အရင် Save လုပ်ပါ။');
       }
 
-      if (savedScripts) {
-        const parsed = JSON.parse(savedScripts);
-        const restoredScripts: Record<string, string> = {};
-
-        if (Array.isArray(parsed)) {
-          parsed.forEach((item: SceneScript) => {
-            if (
-              item &&
-              typeof item.sceneId === 'string' &&
-              typeof item.text === 'string'
-            ) {
-              restoredScripts[item.sceneId] = item.text;
-            }
-          });
-        }
-
-        setScripts(restoredScripts);
-      } else {
-        setScripts({});
-      }
+      setScripts(restoredScripts);
     } catch (error) {
       console.error('Script Studio loading failed:', error);
       setScenes([]);
@@ -367,6 +330,22 @@ export default function ScriptStudio({
     }));
   }
 
+  function persistScripts(nextScripts: Record<string, string>) {
+    if (!project || !scriptStorageKey) return;
+
+    const payload: SceneScript[] = validScenes.map((scene) => ({
+      sceneId: scene.id,
+      text: nextScripts[scene.id] || '',
+    }));
+
+    sessionStorage.setItem(
+      scriptStorageKey,
+      JSON.stringify(payload)
+    );
+
+    setScripts(nextScripts);
+  }
+
   function saveScripts() {
     if (!project || !scriptStorageKey) {
       setMessage('Project မရှိသေးပါ။');
@@ -374,19 +353,8 @@ export default function ScriptStudio({
     }
 
     try {
-      const payload: SceneScript[] = validScenes.map((scene) => ({
-        sceneId: scene.id,
-        text: scripts[scene.id] || '',
-      }));
-
-      sessionStorage.setItem(
-        scriptStorageKey,
-        JSON.stringify(payload)
-      );
-
-      setMessage(
-        `${payload.length} Scenes ရဲ့ ဇာတ်ညွှန်းများကို Browser Session မှာ သိမ်းပြီးပါပြီ။`
-      );
+      persistScripts(scripts);
+      setMessage('ဇာတ်ညွှန်းများကို Browser Session မှာ သိမ်းပြီးပါပြီ။');
     } catch (error) {
       console.error('Script save failed:', error);
       setMessage('ဇာတ်ညွှန်း သိမ်းဆည်းရာမှာ အမှားဖြစ်နေပါတယ်။');
@@ -420,12 +388,8 @@ export default function ScriptStudio({
         : [];
 
       setScenes(restored);
-      setVideoName(
-        typeof payload.videoName === 'string'
-          ? payload.videoName
-          : ''
-      );
-
+      setVideoName(payload.videoName || '');
+      setScripts(readSavedScripts(scriptStorageKey));
       setMessage(`${restored.length} Scenes ကို ပြန်ဖတ်ပြီးပါပြီ။`);
     } catch (error) {
       console.error('Scene reload failed:', error);
@@ -439,31 +403,34 @@ export default function ScriptStudio({
       return;
     }
 
-    if (validScenes.length === 0) {
+    if (!validScenes.length) {
       setMessage('AI ရေးသားရန် Scene မရှိသေးပါ။');
       return;
     }
 
-    // ရှိပြီးသားစာသားများကို မထိဘဲ စာမရှိသေးသော Scene များကိုသာ ရွေးမယ်။
+    const latestScripts = readSavedScripts(scriptStorageKey);
+
+    const combinedScripts = {
+      ...scripts,
+      ...latestScripts,
+    };
+
     const missingScenes = validScenes.filter(
-      (scene) => !(scripts[scene.id] || '').trim()
+      (scene) => !(combinedScripts[scene.id] || '').trim()
     );
 
-    if (missingScenes.length === 0) {
+    if (!missingScenes.length) {
       setMessage('Scene အားလုံးမှာ ဇာတ်ညွှန်း ရှိပြီးသားပါ။');
       return;
     }
 
     if (!API_URL) {
-      setMessage(
-        'Vercel မှာ VITE_API_URL Environment Variable မရှိပါ။'
-      );
+      setMessage('Vercel မှာ VITE_API_URL မရှိပါ။');
       return;
     }
 
     setGenerating(true);
     setGenerationProgress(0);
-    setMessage('Gemini AI အတွက် Video Frame များ ပြင်ဆင်နေပါတယ်။');
 
     const objectUrl = URL.createObjectURL(video.file);
     const frameVideo = document.createElement('video');
@@ -474,170 +441,119 @@ export default function ScriptStudio({
     frameVideo.src = objectUrl;
 
     let completed = 0;
+    let failed = 0;
+    let lastError = '';
 
     try {
       await waitForMetadata(frameVideo);
 
-      const totalBatches = Math.ceil(
-        missingScenes.length / BATCH_SIZE
-      );
-
-      for (
-        let offset = 0, batchNumber = 1;
-        offset < missingScenes.length;
-        offset += BATCH_SIZE, batchNumber++
-      ) {
-        const batch = missingScenes.slice(
-          offset,
-          offset + BATCH_SIZE
-        );
+      for (let offset = 0; offset < missingScenes.length; offset += BATCH_SIZE) {
+        const batch = missingScenes.slice(offset, offset + BATCH_SIZE);
+        const scene = batch[0];
+        const sceneNumber = validScenes.findIndex(
+          (item) => item.id === scene.id
+        ) + 1;
 
         setMessage(
-          `Gemini AI က Scene ${offset + 1} မှ ${offset + batch.length} အထိ ရေးသားနေပါတယ်။ (${batchNumber}/${totalBatches})`
+          `Scene ${sceneNumber}/${validScenes.length} ကို Gemini AI ရေးသားနေပါတယ်။`
         );
-
-        const aiScenes = [];
-
-        for (const scene of batch) {
-          const frame = await captureSceneFrame(frameVideo, scene);
-
-          aiScenes.push({
-            id: scene.id,
-            start: scene.start,
-            end: scene.end,
-            frames: [frame],
-          });
-        }
-
-        const response = await fetchWithRetry(
-          `${API_URL}/api/ai/generate-script`,
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              scenes: aiScenes,
-              scriptStyle,
-              voiceTone,
-            }),
-          },
-          (attempt, delay) => {
-            setMessage(
-              `Gemini Server ခဏအလုပ်များနေပါတယ်။ ${attempt} ကြိမ်မြောက် ပြန်ကြိုးစားနေပါတယ်။`
-            );
-          }
-        );
-
-        let result: any;
 
         try {
-          result = await response.json();
-        } catch {
-          throw new Error(
-            `Gemini API က မှန်ကန်တဲ့ Response မပေးပါ။ HTTP ${response.status}`
-          );
-        }
+          const frame = await captureSceneFrame(frameVideo, scene);
 
-        if (!response.ok || !result.success) {
-          throw new Error(
-            result.error ||
-              `Gemini API Error: HTTP ${response.status}`
-          );
-        }
-
-        if (!Array.isArray(result.scripts)) {
-          throw new Error('Gemini မှ ဇာတ်ညွှန်း Data မမှန်ကန်ပါ။');
-        }
-
-        const expectedIds = new Set(
-          batch.map((scene) => scene.id)
-        );
-
-        const received: Record<string, string> = {};
-
-        for (const item of result.scripts) {
-          if (
-            item &&
-            typeof item.sceneId === 'string' &&
-            typeof item.text === 'string' &&
-            item.text.trim() &&
-            expectedIds.has(item.sceneId)
-          ) {
-            received[item.sceneId] = item.text.trim();
-          }
-        }
-
-        if (Object.keys(received).length !== batch.length) {
-          throw new Error(
-            'Gemini မှ Scene အားလုံးအတွက် စာမရရှိပါ။'
-          );
-        }
-
-        // အောင်မြင်တဲ့ Batch တစ်ခုချင်းစီကို ချက်ချင်း သိမ်းမယ်။
-        const currentSaved = sessionStorage.getItem(
-          `recapforge-scripts-${project.id}`
-        );
-
-        const savedMap: Record<string, string> = {};
-
-        if (currentSaved) {
-          try {
-            const parsed = JSON.parse(currentSaved);
-
-            if (Array.isArray(parsed)) {
-              parsed.forEach((item: SceneScript) => {
-                if (
-                  item &&
-                  typeof item.sceneId === 'string' &&
-                  typeof item.text === 'string'
-                ) {
-                  savedMap[item.sceneId] = item.text;
-                }
-              });
+          const response = await requestWithRetry(
+            `${API_URL}/api/ai/generate-script`,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                scenes: [{
+                  id: scene.id,
+                  start: scene.start,
+                  end: scene.end,
+                  frames: [frame],
+                }],
+                scriptStyle,
+                voiceTone,
+              }),
             }
+          );
+
+          let result: any;
+
+          try {
+            result = await response.json();
           } catch {
-            // သိမ်းထားတဲ့ Data မဖတ်ရရင် လက်ရှိ State ကို အသုံးပြုမယ်။
+            throw new Error(`HTTP ${response.status}: Response ဖတ်မရပါ။`);
           }
-        }
 
-        const nextScripts = {
-          ...savedMap,
-          ...scripts,
-        };
-
-        for (const [sceneId, text] of Object.entries(received)) {
-          // အရင်က ရှိပြီးသား Script ကို မအစားထိုးပါ။
-          if (!(nextScripts[sceneId] || '').trim()) {
-            nextScripts[sceneId] = text;
+          if (!response.ok || !result.success) {
+            throw new Error(
+              result.error || `Gemini API Error: HTTP ${response.status}`
+            );
           }
+
+          if (!Array.isArray(result.scripts)) {
+            throw new Error('Gemini မှ Script Data မမှန်ကန်ပါ။');
+          }
+
+          const received = result.scripts.find(
+            (item: SceneScript) =>
+              item &&
+              item.sceneId === scene.id &&
+              typeof item.text === 'string' &&
+              item.text.trim()
+          );
+
+          if (!received) {
+            throw new Error('ဒီ Scene အတွက် Script မရရှိပါ။');
+          }
+
+          const current = readSavedScripts(scriptStorageKey);
+          const next = {
+            ...current,
+            ...scripts,
+          };
+
+          if (!(next[scene.id] || '').trim()) {
+            next[scene.id] = received.text.trim();
+          }
+
+          persistScripts(next);
+          completed++;
+        } catch (error) {
+          failed++;
+          lastError = error instanceof Error
+            ? error.message
+            : 'Unknown Error';
+
+          console.error(`Scene ${sceneNumber} generation failed:`, error);
         }
-
-        const payload: SceneScript[] = validScenes.map((scene) => ({
-          sceneId: scene.id,
-          text: nextScripts[scene.id] || '',
-        }));
-
-        sessionStorage.setItem(
-          `recapforge-scripts-${project.id}`,
-          JSON.stringify(payload)
-        );
-
-        setScripts(nextScripts);
-
-        completed += batch.length;
 
         setGenerationProgress(
-          Math.round((completed / missingScenes.length) * 100)
+          Math.round(((offset + 1) / missingScenes.length) * 100)
         );
       }
 
-      setMessage(
-        `အောင်မြင်ပါပြီ။ Gemini AI က Scene ${completed} ခုအတွက် ဇာတ်ညွှန်းရေးပြီးပါပြီ။`
-      );
-    } catch (error) {
-      console.error('Gemini script generation failed:', error);
+      const remaining = validScenes.filter(
+        (scene) => !(
+          readSavedScripts(scriptStorageKey)[scene.id] ||
+          scripts[scene.id] ||
+          ''
+        ).trim()
+      ).length;
 
+      if (remaining === 0) {
+        setMessage(`အောင်မြင်ပါပြီ။ Scene ${completed} ခုအတွက် Script ရရှိပါပြီ။`);
+      } else {
+        setMessage(
+          `ပြီးဆုံးပါပြီ။ အောင်မြင် ${completed} ခု၊ မအောင်မြင် ${failed} ခု၊ ကျန်ရှိ ${remaining} ခု။ ${lastError}`
+        );
+      }
+    } catch (error) {
+      console.error('Gemini generation failed:', error);
       setMessage(
         error instanceof Error
           ? error.message
@@ -658,9 +574,7 @@ export default function ScriptStudio({
         <div className="placeholder-icon">
           <BookOpen size={30} />
         </div>
-
         <h1>Script Studio</h1>
-
         <p>
           Script Studio အသုံးပြုရန် My Projects ထဲမှာ
           Project တစ်ခုကို အရင်ရွေးချယ်ပါ။
@@ -679,13 +593,11 @@ export default function ScriptStudio({
               Gemini AI ဖြင့် Scene များအလိုက် Movie Recap ဇာတ်ညွှန်းရေးပါ။
             </p>
           </div>
-
           <BookOpen size={26} />
         </div>
 
         <div className="scene-video-info">
           <Film size={18} />
-
           <div>
             <strong>{project.name}</strong>
             <span>{videoName || video?.name || 'Video မသတ်မှတ်ရသေးပါ။'}</span>
@@ -702,8 +614,8 @@ export default function ScriptStudio({
           <p>Voice Tone: <strong>{voiceTone}</strong></p>
 
           <p className="setting-note">
-            ရှိပြီးသား ကိုယ်တိုင်ရေးထားတဲ့ Scene Script များကို
-            မပြောင်းဘဲ စာမရှိသေးတဲ့ Scene များကိုသာ AI ရေးပေးပါမယ်။
+            ရှိပြီးသား Scene Script များကို မပြောင်းဘဲ
+            စာမရှိသေးသော Scene များကိုသာ AI ရေးပေးပါမယ်။
           </p>
 
           <button
@@ -713,7 +625,6 @@ export default function ScriptStudio({
             style={{ width: '100%' }}
           >
             <Sparkles size={17} />
-
             {generating
               ? `Gemini ရေးသားနေပါတယ်... ${generationProgress}%`
               : 'Generate Missing Scripts with Gemini AI'}
@@ -772,7 +683,6 @@ export default function ScriptStudio({
                       <h3>
                         Scene {String(index + 1).padStart(2, '0')}
                       </h3>
-
                       <p>
                         <Clock
                           size={14}
@@ -785,7 +695,6 @@ export default function ScriptStudio({
                         {formatTime(scene.start)} – {formatTime(scene.end)}
                       </p>
                     </div>
-
                     <FileText size={20} />
                   </div>
 
@@ -843,4 +752,4 @@ export default function ScriptStudio({
       </div>
     </section>
   );
-}
+    }
