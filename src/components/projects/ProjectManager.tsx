@@ -4,6 +4,7 @@ import {
   FolderPlus,
   Film,
   Upload,
+  Plus,
   Search,
   Pencil,
   Trash2,
@@ -577,20 +578,19 @@ export default function ProjectManager({
             </div>
           ) : (
             <div className="pm-upload-box">
-              <Upload size={42} />
-              <h3>Import Your Movie</h3>
+              <span className="pm-upload-plus" aria-hidden="true">
+                <Plus size={25} strokeWidth={2.5} />
+              </span>
+              <h3>Choose Movie Video</h3>
 
-              <p>
-                Select MP4, WebM, MOV or MKV video from your device.
-              </p>
+              <p>MP4 · MOV · MKV · WebM</p>
 
               <button
-                className="pm-primary-button"
+                className="pm-primary-button pm-upload-select-button"
                 onClick={openFilePicker}
                 disabled={loading}
               >
-                <Upload size={17} />
-                {loading ? 'Please Wait...' : 'Choose Video File'}
+                {loading ? 'Please Wait...' : 'Select Video'}
               </button>
             </div>
           )}
