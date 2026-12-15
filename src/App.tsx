@@ -36,6 +36,7 @@ import {
 
 import ProjectManager from './components/projects/ProjectManager';
 import SceneDetector from './components/SceneDetector';
+import ScriptStudio from './components/ScriptStudio';
 import { projectService } from './services/projectService';
 import type { ImportedVideo } from './services/videoService';
 import type { RecapProject } from './types/project';
@@ -696,9 +697,14 @@ function App() {
             />
           )}
 
+          {activePage === 'Script Studio' && (
+            <ScriptStudio project={activeVideoProject} />
+          )}
+
           {activePage !== 'Dashboard' &&
             activePage !== 'My Projects' &&
-            activePage !== 'Scene Detector' && (
+            activePage !== 'Scene Detector' &&
+            activePage !== 'Script Studio' && (
               <section className="page-placeholder panel">
                 <div className="placeholder-icon">
                   <WandSparkles size={30} />
