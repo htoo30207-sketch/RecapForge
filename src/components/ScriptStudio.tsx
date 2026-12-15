@@ -418,10 +418,14 @@ export default function ScriptStudio({
         );
         const parsedTranslations = savedTranslations ? JSON.parse(savedTranslations) : {};
         if (parsedTranslations && typeof parsedTranslations === 'object' && !Array.isArray(parsedTranslations)) {
-          restoredTranslations = Object.fromEntries(
-            Object.entries(parsedTranslations).filter(
-              ([id, text]) => typeof id === 'string' && typeof text === 'string'
-            )
+          restoredTranslations = Object.entries(parsedTranslations).reduce<Record<string, string>>(
+            (valid, [id, text]) => {
+              if (typeof id === 'string' && typeof text === 'string') {
+                valid[id] = text;
+              }
+              return valid;
+            },
+            {}
           );
         }
       } catch {
