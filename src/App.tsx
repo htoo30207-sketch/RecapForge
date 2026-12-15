@@ -982,8 +982,8 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
               <VideoEffectsPanel onSettingsChange={setVideoEffects} />
               <p className="setting-note">
                 {videoEffects
-                  ? 'Video Effect Settings ကို လက်ရှိ Session အတွင်း မှတ်ထားပါတယ်။ MP4 ထဲ အမှန်တကယ် ထည့်သွင်းရန် Export Renderer ချိတ်ဆက်ရန် လိုအပ်ပါတယ်။'
-                  : 'Video Effect များကို ရွေးချယ်နိုင်ပါတယ်။ Export Renderer မချိတ်ဆက်ရသေးပါ။'}
+                  ? 'Brightness၊ Contrast၊ Saturation၊ Blur၊ Rotation၊ Flip၊ Zoom၊ Position X/Y နှင့် Text Watermark ကို Export တွင် အသုံးပြုပါမယ်။ Final aspect ratio ကို Export Studio ရှိ Platform Preset က သတ်မှတ်ပါတယ်။ Image Logo Overlay ကို မထည့်ရသေးပါ။'
+                  : 'Video Effect များကို ရွေးချယ်ပြီး Export လုပ်နိုင်ပါတယ်။ Final aspect ratio ကို Export Studio ရှိ Platform Preset က သတ်မှတ်ပါတယ်။'}
               </p>
             </div>
           )}
