@@ -166,6 +166,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
   const [voiceNotice, setVoiceNotice] = useState('');
   const [voiceGenerating, setVoiceGenerating] = useState(false);
   const [voiceAudioUrl, setVoiceAudioUrl] = useState('');
+  const [voiceAudioBlob, setVoiceAudioBlob] = useState<Blob | null>(null);
   const [voiceAudioName, setVoiceAudioName] = useState('recapforge-voice.mp3');
   const importedSubtitleCues = useMemo(
     () => importedBurmeseScenes.map((scene) => ({ ...scene })),
@@ -203,6 +204,26 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
     setExporting(true);
     setExportNotice('FFmpeg က Video ကို Render လုပ်နေပါတယ်။ Video အရှည်နှင့် Server စွမ်းဆောင်ရည်ပေါ်မူတည်ပြီး အချိန်ယူနိုင်ပါတယ်။');
     try {
+      let voiceToken = '';
+      if (settings.includeVoice) {
+        if (!voiceAudioBlob?.size) {
+          throw new Error('Include Voice ဖွင့်ထားပါတယ်။ Voice Studio မှာ Thiha သို့မဟုတ် Nilar အသံကို အရင် Generate လုပ်ပါ။');
+        }
+        const voiceResponse = await fetch(`${apiUrl}/api/projects/${encodeURIComponent(activeVideoProject.id)}/export-voice`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'audio/mpeg' },
+          body: voiceAudioBlob
+        });
+        if (!voiceResponse.ok) {
+          const data = await voiceResponse.json().catch(() => ({}));
+          throw new Error(data.error || `TTS အသံကို Export အတွက် ပြင်ဆင်မရပါ။ HTTP ${voiceResponse.status}`);
+        }
+        const voiceData = await voiceResponse.json();
+        voiceToken = String(voiceData.voiceToken || '');
+        if (!voiceToken) throw new Error('TTS Export Token မရရှိပါ။');
+      }
+
       let subtitleToken = '';
       if (settings.includeSubtitles) {
         if (!subtitleCues.some((cue) => cue.text.trim() && cue.end > cue.start)) {
@@ -242,7 +263,8 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
           'X-Effect-Flip-Horizontal': String(videoEffects?.flipHorizontal ?? false),
           'X-Effect-Flip-Vertical': String(videoEffects?.flipVertical ?? false),
           'X-Effect-Zoom': String(videoEffects?.zoom ?? 100),
-          ...(subtitleToken ? { 'X-Subtitle-Token': subtitleToken } : {})
+          ...(subtitleToken ? { 'X-Subtitle-Token': subtitleToken } : {}),
+          ...(voiceToken ? { 'X-Voice-Token': voiceToken } : {})
         },
         body: importedVideo.file,
         signal: AbortSignal.timeout(45 * 60 * 1000)
@@ -264,10 +286,9 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
       });
       setExportDownloadName(`recapforge-${settings.duration}min.${settings.format}`);
       const extraOptions = [
-        settings.includeVoice ? 'သီးခြား TTS အသံပေါင်းစပ်မှု' : '',
         settings.includeMusic ? 'Background Music' : ''
       ].filter(Boolean);
-      setExportNotice(`Video ${settings.duration} မိနစ် Export ပြီးပါပြီ။ ${settings.includeSubtitles ? 'ရွေးထားသော Subtitle များကို ဗီဒီယိုပေါ် Burn-in လုပ်ထားပါတယ်။ ' : ''}မူရင်း Video အသံကို ထိန်းထားပါတယ်။ ${extraOptions.length ? 'သတိပြုရန် - ' + extraOptions.join(', ') + ' ကို လက်ရှိ Render မှာ မပေါင်းစပ်ရသေးပါ။' : ''}`);
+      setExportNotice(`Video ${settings.duration} မိနစ် Export ပြီးပါပြီ။ ${settings.includeSubtitles ? 'Subtitle များကို Burn-in လုပ်ထားပါတယ်။ ' : ''}${settings.includeVoice ? 'TTS အသံကို မူရင်းအသံနဲ့ ပေါင်းစပ်ထားပါတယ်။ ' : 'မူရင်း Video အသံကို ထိန်းထားပါတယ်။ '}${extraOptions.length ? 'သတိပြုရန် - ' + extraOptions.join(', ') + ' ကို လက်ရှိ Render မှာ မပေါင်းစပ်ရသေးပါ။' : ''}`);
     } catch (error) {
       setExportNotice(error instanceof Error ? error.message : 'Video Export မအောင်မြင်ပါ။');
     } finally {
@@ -307,6 +328,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
       }
       const audioBlob = await response.blob();
       if (!audioBlob.size) throw new Error('ထုတ်ပေးလာသော MP3 ဖိုင်မှာ ဗလာဖြစ်နေပါတယ်။');
+      setVoiceAudioBlob(audioBlob);
       const nextUrl = URL.createObjectURL(audioBlob);
       setVoiceAudioUrl((previous) => {
         if (previous) URL.revokeObjectURL(previous);
