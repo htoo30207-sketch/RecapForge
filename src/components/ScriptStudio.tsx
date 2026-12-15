@@ -15,11 +15,19 @@ import {
 import type { RecapProject } from '../types/project';
 import type { ImportedVideo } from '../services/videoService';
 
+interface ImportedBurmeseScene {
+  id: string;
+  start: number;
+  end: number;
+  text: string;
+}
+
 interface ScriptStudioProps {
   project: RecapProject | null;
   video: ImportedVideo | null;
   scriptStyle: string;
   voiceTone: string;
+  onImportedTranslationsChange?: (scenes: ImportedBurmeseScene[]) => void;
 }
 
 interface SceneItem {
@@ -326,6 +334,7 @@ export default function ScriptStudio({
   video,
   scriptStyle,
   voiceTone,
+  onImportedTranslationsChange,
 }: ScriptStudioProps) {
   const [scenes, setScenes] = useState<SceneItem[]>([]);
   const [videoName, setVideoName] = useState('');
@@ -354,6 +363,26 @@ export default function ScriptStudio({
     () => [...scenes].sort((a, b) => a.start - b.start),
     [scenes]
   );
+
+  useEffect(() => {
+    if (!onImportedTranslationsChange) return;
+    const importedScenes = originalItems
+      .filter((item) =>
+        Object.prototype.hasOwnProperty.call(importedTranslations, item.id) &&
+        typeof item.start === 'number' &&
+        Number.isFinite(item.start) &&
+        typeof item.end === 'number' &&
+        Number.isFinite(item.end) &&
+        item.end > item.start
+      )
+      .map((item) => ({
+        id: item.id,
+        start: item.start as number,
+        end: item.end as number,
+        text: importedTranslations[item.id],
+      }));
+    onImportedTranslationsChange(importedScenes);
+  }, [originalItems, importedTranslations, onImportedTranslationsChange]);
 
   useEffect(() => {
     if (!project) {
