@@ -1413,7 +1413,16 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
   const format = String(req.headers['x-export-format'] || 'mp4');
   const quality = String(req.headers['x-export-quality'] || 'high');
   const platform = String(req.headers['x-export-platform'] || 'youtube');
-  const mimeType = getVideoMimeType(String(req.headers['content-type'] || ''));
+  const fileNameHeader = decodeURIComponent(String(req.headers['x-file-name'] || 'uploaded-video'));
+  const sourceExtension = fileNameHeader.split('.').pop()?.toLowerCase() || '';
+  const mimeByExtension: Record<string, string> = {
+    mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime',
+    mkv: 'video/x-matroska', mpeg: 'video/mpeg', mpg: 'video/mpeg',
+    avi: 'video/x-msvideo', flv: 'video/x-flv', wmv: 'video/x-ms-wmv',
+    '3gp': 'video/3gpp'
+  };
+  const mimeType = getVideoMimeType(String(req.headers['content-type'] || '')) ||
+    mimeByExtension[sourceExtension] || null;
   const extension = format === 'webm' ? 'webm' : 'mp4';
 
   if (!mimeType || !Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 10 ||
