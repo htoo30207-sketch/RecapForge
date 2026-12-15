@@ -327,6 +327,8 @@ export default function ScriptStudio({
   const [videoName, setVideoName] = useState('');
   const [scripts, setScripts] = useState<Record<string, string>>({});
   const [originalItems, setOriginalItems] = useState<OriginalScriptItem[]>([]);
+  const [translationJson, setTranslationJson] = useState('');
+  const [importedTranslations, setImportedTranslations] = useState<Record<string, string>>({});
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(false);
   const [extracting, setExtracting] = useState(false);
@@ -354,6 +356,8 @@ export default function ScriptStudio({
       setScenes([]);
       setScripts({});
       setOriginalItems([]);
+      setImportedTranslations({});
+      setTranslationJson('');
       setVideoName('');
       setMessage('');
       return;
@@ -373,6 +377,25 @@ export default function ScriptStudio({
       const restoredOriginal = readOriginalItems(
         `recapforge-original-script-${project.id}`
       );
+
+      let restoredTranslations: Record<string, string> = {};
+      try {
+        const savedTranslations = sessionStorage.getItem(
+          `recapforge-translations-${project.id}`
+        );
+        const parsedTranslations = savedTranslations ? JSON.parse(savedTranslations) : {};
+        if (parsedTranslations && typeof parsedTranslations === 'object' && !Array.isArray(parsedTranslations)) {
+          restoredTranslations = Object.fromEntries(
+            Object.entries(parsedTranslations).filter(
+              ([id, text]) => typeof id === 'string' && typeof text === 'string'
+            )
+          );
+        }
+      } catch {
+        console.error('Saved Burmese translations could not be parsed.');
+      }
+      setImportedTranslations(restoredTranslations);
+      setTranslationJson('');
 
       if (savedScenes) {
         const payload = JSON.parse(savedScenes) as SavedScenePayload;
@@ -490,6 +513,84 @@ export default function ScriptStudio({
       setMessage('ChatGPT ဘာသာပြန် Prompt ကို Copy လုပ်ပြီးပါပြီ။ ChatGPT ထဲ Paste လုပ်ပါ။');
     } catch {
       setMessage('Copy မလုပ်နိုင်ပါ။ Browser Clipboard Permission ကို စစ်ပါ။');
+    }
+  }
+
+  function importChatGPTTranslations() {
+    if (!project || !originalItems.length) {
+      setMessage('ဘာသာပြန်ထည့်ရန် Original Script အရင်ထုတ်ယူပါ။');
+      return;
+    }
+
+    let parsed: unknown;
+    try {
+      const cleaned = translationJson
+        .trim()
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/, '');
+      parsed = JSON.parse(cleaned);
+    } catch {
+      setMessage('JSON ပုံစံမမှန်ပါ။ ChatGPT ရဲ့ JSON အဖြေတစ်ခုလုံးကို ထည့်ပါ။');
+      return;
+    }
+
+    const entries = (parsed as { translations?: unknown })?.translations;
+    if (!Array.isArray(entries) || entries.length === 0) {
+      setMessage('JSON ထဲမှာ translations စာရင်း မတွေ့ပါ။');
+      return;
+    }
+
+    const expectedIds = new Set(originalItems.map((item) => item.id));
+    const next: Record<string, string> = {};
+    const errors: string[] = [];
+
+    entries.forEach((entry, index) => {
+      if (!entry || typeof entry !== 'object') {
+        errors.push(`အမှတ် ${index + 1}: Translation ပုံစံမမှန်ပါ။`);
+        return;
+      }
+      const item = entry as { id?: unknown; text?: unknown };
+      if (typeof item.id !== 'string' || !item.id.trim()) {
+        errors.push(`အမှတ် ${index + 1}: ID မရှိပါ။`);
+        return;
+      }
+      if (!expectedIds.has(item.id)) {
+        errors.push(`မူရင်းမှာမရှိတဲ့ ID: ${item.id}`);
+        return;
+      }
+      if (Object.prototype.hasOwnProperty.call(next, item.id)) {
+        errors.push(`ထပ်နေတဲ့ ID: ${item.id}`);
+        return;
+      }
+      if (typeof item.text !== 'string' || !item.text.trim()) {
+        errors.push(`ID ${item.id}: ဘာသာပြန်စာသား မရှိပါ။`);
+        return;
+      }
+      next[item.id] = item.text;
+    });
+
+    const missing = originalItems
+      .filter((item) => !Object.prototype.hasOwnProperty.call(next, item.id))
+      .map((item) => item.id);
+    if (missing.length) {
+      errors.push('ဘာသာပြန်မပါသေးတဲ့ ID: ' + missing.join(', '));
+    }
+
+    if (errors.length) {
+      setMessage('Import မလုပ်နိုင်ပါ။ ' + errors.slice(0, 5).join(' | '));
+      return;
+    }
+
+    try {
+      sessionStorage.setItem(
+        `recapforge-translations-${project.id}`,
+        JSON.stringify(next)
+      );
+      setImportedTranslations(next);
+      setTranslationJson('');
+      setMessage(`ChatGPT ဘာသာပြန် ${Object.keys(next).length} ခုကို Original Script နဲ့ သီးခြားသိမ်းပြီးပါပြီ။`);
+    } catch {
+      setMessage('ဘာသာပြန်သိမ်းဆည်းရာမှာ အမှားဖြစ်နေပါတယ်။ Browser Storage ကို စစ်ပါ။');
     }
   }
 
@@ -830,6 +931,57 @@ export default function ScriptStudio({
             <Sparkles size={17} />
             Copy ChatGPT Translation Prompt
           </button>
+        </div>
+
+        <div className="panel" style={{ marginTop: '16px' }}>
+          <h3>Import ChatGPT Burmese JSON</h3>
+          <p className="setting-note">
+            ChatGPT က ပြန်ပေးတဲ့ {"{"}translations: [...]{"}"} JSON ကို ဒီမှာ Paste လုပ်ပြီး Import နှိပ်ပါ။
+            ID အားလုံး မူရင်းနဲ့ ကိုက်ညီပြီး ဘာသာပြန်စာသား မလွတ်မှသာ သိမ်းပါမယ်။
+          </p>
+          <textarea
+            value={translationJson}
+            onChange={(event) => setTranslationJson(event.target.value)}
+            placeholder={'{"translations":[{"id":"original-1","text":"မြန်မာဘာသာပြန်"}]}'}
+            rows={7}
+            spellCheck={false}
+            style={{
+              width: '100%',
+              boxSizing: 'border-box',
+              padding: '12px',
+              borderRadius: '10px',
+              border: '1px solid var(--border-color, #444)',
+              background: 'var(--input-bg, transparent)',
+              color: 'inherit',
+              font: 'inherit',
+              lineHeight: 1.6,
+            }}
+          />
+          <button
+            className="primary-button"
+            type="button"
+            onClick={importChatGPTTranslations}
+            disabled={!originalItems.length || !translationJson.trim() || extracting}
+            style={{ width: '100%', marginTop: '10px' }}
+          >
+            Import Burmese Translations
+          </button>
+          <p className="setting-note">
+            {Object.keys(importedTranslations).length} / {originalItems.length} ဘာသာပြန်စာသား သိမ်းထားသည်။
+            Original Script ကို မပြောင်းလဲပါ။
+          </p>
+          {Object.keys(importedTranslations).length > 0 && (
+            <div className="scene-list">
+              {originalItems.filter((item) => importedTranslations[item.id]).map((item) => (
+                <div className="panel" key={item.id} style={{ marginBottom: '10px' }}>
+                  <strong>Original ID: {item.id}</strong>
+                  <p style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
+                    {importedTranslations[item.id]}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="section-heading" style={{ marginTop: '20px' }}>
