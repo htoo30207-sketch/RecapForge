@@ -135,7 +135,7 @@ const styles = [
   'Story Recap Style',
 ];
 
-function StudioApp() {
+function StudioApp({ onLogout }: { onLogout: () => void }) {
   const [activePage, setActivePage] = useState('Dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -405,6 +405,7 @@ function StudioApp() {
               <Bell size={19} />
               <i />
             </button>
+            <button className="icon-button" type="button" onClick={onLogout} title="Logout" aria-label="Logout">Logout</button>
             <div className="top-avatar">U</div>
           </div>
         </header>
@@ -852,6 +853,20 @@ function App() {
     }
   }
 
+  async function logout() {
+    setError('');
+    try {
+      const response = await fetch(API_URL + '/api/auth/logout', {
+        method: 'POST',
+        credentials: 'include'
+      });
+      if (!response.ok) throw new Error('Logout မအောင်မြင်ပါ။');
+      setAuthenticated(false);
+    } catch {
+      setError('Logout မအောင်မြင်ပါ။ Backend ကို ပြန်စစ်ပါ။');
+    }
+  }
+
   if (checking) {
     return <div className="auth-screen"><div className="auth-card">RecapForge ကို ဖွင့်နေပါတယ်...</div></div>;
   }
@@ -882,7 +897,7 @@ function App() {
     </div>;
   }
 
-  return <StudioApp />;
+  return <StudioApp onLogout={logout} />;
 }
 
 export default App;
