@@ -211,6 +211,7 @@ function parseGeminiScripts(
   const expectedIds = scenes.map((scene) => scene.id);
   const result: Array<{ sceneId: string; text: string }> = [];
   const usedIds = new Set<string>();
+  const usedTexts = new Set<string>();
 
   // Match IDs exactly or after normalizing their format.
   for (const expectedId of expectedIds) {
@@ -218,18 +219,23 @@ function parseGeminiScripts(
       if (!item.sceneId) return false;
 
       return (
-        item.sceneId === expectedId ||
-        normalizeSceneId(item.sceneId) ===
-          normalizeSceneId(expectedId)
+        !usedTexts.has(item.text) &&
+        (
+          item.sceneId === expectedId ||
+          normalizeSceneId(item.sceneId) ===
+            normalizeSceneId(expectedId)
+        )
       );
     });
 
-    if (match && !usedIds.has(match.text)) {
+    if (match && !usedIds.has(expectedId)) {
       result.push({
         sceneId: expectedId,
         text: match.text
       });
-      usedIds.add(match.text);
+
+      usedIds.add(expectedId);
+      usedTexts.add(match.text);
     }
   }
 
@@ -244,8 +250,8 @@ function parseGeminiScripts(
     }];
   }
 
-  // If Gemini returned exactly one usable script per requested
-  // scene but changed all IDs, safely match by original order.
+  // Match by original order only when IDs cannot be matched and
+  // Gemini returned exactly one item per requested scene.
   if (
     result.length !== scenes.length &&
     validItems.length === scenes.length
@@ -264,6 +270,70 @@ function parseGeminiScripts(
 
   return result;
 }
+
+// Script style instructions
+const styleInstructions: Record<string, string> = {
+  'Direct Narration': [
+    'Use natural, clear, conversational Myanmar Burmese.',
+    'Narrate visible events directly and objectively.',
+    'Explain what happens without dramatic exaggeration.',
+    'Use smooth spoken Burmese suitable for professional movie recap voiceover.',
+    'Keep sentences concise, connected, and easy to understand.',
+    'Do not use storytelling-style suspense or unnecessary emotional language.',
+    'Do not repeatedly begin sentences with the same words.',
+    'Do not add unnecessary phrases just to make the narration longer.'
+  ].join('\n'),
+
+  'Storytelling': [
+    'Use engaging storytelling with a natural narrative flow.',
+    'Build curiosity while staying faithful to the visible evidence.',
+    'Use smooth transitions between events.',
+    'Do not invent events or exaggerate the plot.'
+  ].join('\n'),
+
+  'Cinematic': [
+    'Use cinematic narration with carefully paced descriptions.',
+    'Emphasize visual atmosphere only when supported by the frames.',
+    'Use polished and immersive language.',
+    'Do not invent details or actions.'
+  ].join('\n'),
+
+  'Suspense': [
+    'Create suspense through sentence pacing and careful wording.',
+    'Build curiosity using only confirmed visual information.',
+    'Do not reveal or invent events that are not visible.'
+  ].join('\n'),
+
+  'Emotional': [
+    'Use emotionally expressive but natural Myanmar narration.',
+    'Only describe emotions clearly supported by visible actions.',
+    'Avoid exaggerated or invented feelings.'
+  ].join('\n'),
+
+  'Action': [
+    'Use energetic, concise narration for visible action.',
+    'Describe the sequence clearly and naturally.',
+    'Do not invent movements or events.'
+  ].join('\n'),
+
+  'Comedy': [
+    'Use light, natural humor when supported by the scene.',
+    'Keep the narration entertaining without changing the actual plot.',
+    'Do not invent jokes, dialogue, or funny events.'
+  ].join('\n'),
+
+  'Professional Recap': [
+    'Use polished, informative movie recap narration.',
+    'Prioritize plot clarity, accuracy, and smooth transitions.',
+    'Avoid unnecessary descriptions and repetitive wording.'
+  ].join('\n'),
+
+  'TikTok Viral Style': [
+    'Use engaging, concise narration with a lively pace.',
+    'Keep the audience interested while preserving story accuracy.',
+    'Do not use misleading hooks or invented events.'
+  ].join('\n')
+};
 
 // Health check
 app.get('/api/health', (_req: Request, res: Response) => {
@@ -301,9 +371,15 @@ app.post(
 
     const body = req.body || {};
     const scenes = body.scenes;
-    const scriptStyle = String(
+
+    const requestedStyle = String(
       body.scriptStyle || 'Direct Narration'
     );
+
+    const scriptStyle = styleInstructions[requestedStyle]
+      ? requestedStyle
+      : 'Direct Narration';
+
     const voiceTone = String(body.voiceTone || 'Natural');
 
     if (!Array.isArray(scenes) || scenes.length === 0) {
@@ -352,36 +428,68 @@ app.post(
       process.env.GEMINI_MODEL ||
       'gemini-3.5-flash-lite';
 
+    const selectedStyleInstructions =
+      styleInstructions[scriptStyle];
+
     const parts: Array<Record<string, unknown>> = [];
 
     parts.push({
       text: [
         'You are a professional Myanmar movie recap script writer.',
-        'Analyze the supplied movie frames carefully.',
-        'Write narration only from visible evidence in the frames.',
-        'Never invent character names, relationships, dialogue, motives,',
-        'events, or actions that cannot be confirmed from the images.',
-        'If the images do not provide enough evidence, write a short',
-        'conservative visual description instead of guessing.',
+        'Your task is to write accurate Myanmar Burmese narration for the supplied movie scenes.',
         '',
-        'Write natural spoken Myanmar Burmese for voice narration.',
-        'Use Myanmar script only. Do not use English letters or ASCII digits.',
-        'Do not add speaker labels, headings, quotation marks, or emojis.',
-        'Avoid stiff formal Burmese and repetitive sentence patterns.',
+        'IMPORTANT: ACCURACY RULES',
+        '1. Carefully inspect every supplied frame.',
+        '2. Narrate only actions and details supported by the supplied frames.',
+        '3. Never invent character names, relationships, dialogue, motives, or events.',
+        '4. Never guess what happened between scenes.',
+        '5. If evidence is insufficient, describe only what can actually be seen.',
+        '6. Do not repeat the same information unnecessarily.',
+        '7. Do not create a continuation that is not supported by the frames.',
+        '8. Do not pretend that an unclear object or person has a confirmed identity.',
         '',
-        `Script style: ${scriptStyle}`,
-        `Voice tone: ${voiceTone}`,
+        'IMPORTANT: MYANMAR LANGUAGE RULES',
+        '1. Write natural spoken Myanmar Burmese.',
+        '2. Use Myanmar Unicode script only.',
+        '3. Do not use English letters or ASCII digits.',
+        '4. Do not produce broken, corrupted, or mixed-script Burmese.',
+        '5. Use natural Myanmar sentence structure.',
+        '6. Avoid stiff formal writing and unnatural translated expressions.',
+        '7. Avoid repetitive sentence openings and endings.',
+        '8. Do not add speaker labels, headings, explanations, or emojis.',
+        '9. Do not use quotation marks around narration.',
+        '10. Write narration that sounds natural when read aloud.',
+        '11. Do not add filler words just to increase narration length.',
         '',
-        'Each scene is identified by its scene ID and timestamps.',
-        'The frames for each scene are provided immediately after its label.',
-        'Return valid JSON only. Do not use Markdown code fences.',
-        'Use this exact structure:',
-        '{"scripts":[{"sceneId":"EXACT_SCENE_ID","text":"Myanmar narration"}]}',
-        'Copy every scene ID exactly as supplied.',
-        'Include exactly one result for every supplied scene ID.',
-        'Do not omit a scene.',
-        'Do not combine different scenes.',
-        'The text field must contain the actual narration, not an explanation.'
+        'SCRIPT STYLE:',
+        scriptStyle,
+        selectedStyleInstructions,
+        '',
+        'VOICE TONE:',
+        voiceTone,
+        'Voice tone controls vocal emotion only.',
+        'Voice tone must not change the selected script style.',
+        '',
+        'SCENE RULES:',
+        '1. Each scene is identified by its scene ID and timestamps.',
+        '2. The frames for each scene are provided immediately after its label.',
+        '3. Keep every scene separate.',
+        '4. Do not merge two scenes into one narration.',
+        '5. Do not change the scene order.',
+        '6. Produce one narration for each supplied scene.',
+        '',
+        'OUTPUT RULES:',
+        '1. Return valid JSON only.',
+        '2. Do not use Markdown code fences.',
+        '3. Include exactly one script for every supplied scene.',
+        '4. Copy every scene ID exactly as supplied.',
+        '5. Do not omit a scene.',
+        '6. Do not add extra scenes.',
+        '7. The text field must contain narration only.',
+        '8. Do not return explanations or extra fields.',
+        '',
+        'Use this exact JSON structure:',
+        '{"scripts":[{"sceneId":"EXACT_SCENE_ID","text":"Myanmar narration"}]}'
       ].join('\n')
     });
 
@@ -427,7 +535,7 @@ app.post(
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
         console.log(
-          `Gemini request attempt ${attempt + 1}/5, model: ${model}`
+          `Gemini request attempt ${attempt + 1}/5, model: ${model}, style: ${scriptStyle}`
         );
 
         response = await fetch(
@@ -551,12 +659,14 @@ app.post(
       );
 
       console.log(
-        `Gemini generated ${scripts.length}/${scenes.length} scripts successfully`
+        `Gemini generated ${scripts.length}/${scenes.length} scripts successfully using ${scriptStyle}`
       );
 
       res.json({
         success: true,
         model,
+        scriptStyle,
+        voiceTone,
         scripts
       });
     } catch (error) {
@@ -846,4 +956,5 @@ app.use((
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`RecapForge API running on port ${PORT}`);
 });
+
 
