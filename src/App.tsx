@@ -698,7 +698,12 @@ function App() {
           )}
 
           {activePage === 'Script Studio' && (
-            <ScriptStudio project={activeVideoProject} />
+            <ScriptStudio
+              project={activeVideoProject}
+              video={importedVideo}
+              scriptStyle={selectedStyle}
+              voiceTone={selectedTone}
+            />
           )}
 
           {activePage !== 'Dashboard' &&
