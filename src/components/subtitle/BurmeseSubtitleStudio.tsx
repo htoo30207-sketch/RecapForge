@@ -1,5 +1,5 @@
 
-import { useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 interface SubtitleCue {
   id: string;
@@ -12,6 +12,14 @@ type SubtitlePosition = 'top' | 'center' | 'bottom';
 
 interface BurmeseSubtitleStudioProps {
   onSubtitlesChange?: (subtitles: SubtitleCue[]) => void;
+  onAppearanceChange?: (appearance: {
+    fontSize: number;
+    fontColor: string;
+    background: boolean;
+    position: SubtitlePosition;
+    outline: boolean;
+  }) => void;
+  initialSubtitles?: SubtitleCue[];
 }
 
 const createCue = (number: number): SubtitleCue => ({
@@ -33,10 +41,12 @@ const formatSrtTime = (seconds: number) => {
 
 export default function BurmeseSubtitleStudio({
   onSubtitlesChange,
+  onAppearanceChange,
+  initialSubtitles = [],
 }: BurmeseSubtitleStudioProps) {
-  const [subtitles, setSubtitles] = useState<SubtitleCue[]>([
-    createCue(0),
-  ]);
+  const [subtitles, setSubtitles] = useState<SubtitleCue[]>(
+    initialSubtitles.length ? initialSubtitles : [createCue(0)]
+  );
   const [selectedId, setSelectedId] = useState(subtitles[0].id);
   const [fontSize, setFontSize] = useState(32);
   const [fontColor, setFontColor] = useState('#ffffff');
@@ -44,8 +54,62 @@ export default function BurmeseSubtitleStudio({
   const [position, setPosition] = useState<SubtitlePosition>('bottom');
   const [outline, setOutline] = useState(true);
   const [previewText, setPreviewText] = useState(true);
+  const [fittedFontSize, setFittedFontSize] = useState(fontSize);
+  const previewBoxRef = useRef<HTMLDivElement | null>(null);
+  const previewTextRef = useRef<HTMLSpanElement | null>(null);
 
   const selected = subtitles.find((item) => item.id === selectedId);
+
+  useEffect(() => {
+    onAppearanceChange?.({ fontSize, fontColor, background, position, outline });
+  }, [onAppearanceChange, fontSize, fontColor, background, position, outline]);
+
+  useEffect(() => {
+    if (!initialSubtitles.length) return;
+    const existingIds = new Set(subtitles.map((cue) => cue.id));
+    const additions = initialSubtitles.filter((cue) => !existingIds.has(cue.id));
+    if (!additions.length) return;
+    const merged = [...subtitles, ...additions].sort((a, b) => a.start - b.start);
+    setSubtitles(merged);
+    setSelectedId((currentId) => {
+      const currentCue = subtitles.find((cue) => cue.id === currentId);
+      return currentCue?.text.trim() ? currentId : additions[0].id;
+    });
+    onSubtitlesChange?.(merged);
+  }, [initialSubtitles, onSubtitlesChange, subtitles]);
+
+  useLayoutEffect(() => {
+    const box = previewBoxRef.current;
+    const text = previewTextRef.current;
+    if (!box || !text) return;
+
+    const fitText = () => {
+      const availableHeight = Math.max(24, box.clientHeight - 24);
+      const availableWidth = Math.max(24, box.clientWidth - 24);
+      let nextSize = fontSize;
+
+      text.style.fontSize = String(nextSize) + 'px';
+      while (
+        nextSize > 10 &&
+        (text.scrollHeight > availableHeight ||
+          text.scrollWidth > availableWidth)
+      ) {
+        nextSize -= 1;
+        text.style.fontSize = String(nextSize) + 'px';
+      }
+
+      setFittedFontSize((current) =>
+        current === nextSize ? current : nextSize
+      );
+    };
+
+    fitText();
+    const observer = new ResizeObserver(fitText);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [fontSize, selected?.text, position, previewText]);
+
+
 
   const updateSubtitles = (updated: SubtitleCue[]) => {
     setSubtitles(updated);
@@ -112,7 +176,7 @@ export default function BurmeseSubtitleStudio({
   };
 
   const subtitleStyle = {
-    fontSize: `${fontSize}px`,
+    fontSize: `${fittedFontSize}px`,
     color: fontColor,
     backgroundColor: background ? 'rgba(0,0,0,0.72)' : 'transparent',
     textShadow: outline
@@ -135,20 +199,24 @@ export default function BurmeseSubtitleStudio({
         </span>
       </div>
 
-      <div className="relative flex min-h-48 items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-gray-800 to-black p-5">
+      <div
+        ref={previewBoxRef}
+        className="relative flex min-h-48 aspect-video w-full items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-gray-800 to-black p-3"
+      >
         {previewText && (
           <div
-            className={`absolute left-3 right-3 text-center ${
+            className={`absolute inset-x-3 top-3 bottom-3 flex justify-center overflow-hidden text-center ${
               position === 'top'
-                ? 'top-4'
+                ? 'items-start'
                 : position === 'center'
-                  ? 'top-1/2 -translate-y-1/2'
-                  : 'bottom-4'
+                  ? 'items-center'
+                  : 'items-end'
             }`}
           >
             <span
-              style={subtitleStyle}
-              className="inline-block max-w-full rounded px-3 py-2 leading-relaxed"
+              ref={previewTextRef}
+              style={{ ...subtitleStyle, fontSize: `${fittedFontSize}px`, maxWidth: '100%', maxHeight: '100%', overflow: 'hidden', overflowWrap: 'anywhere', boxSizing: 'border-box' }}
+              className="block w-full rounded px-3 py-2 leading-snug"
             >
               {selected?.text || 'မြန်မာစာတန်းထိုး Preview'}
             </span>
@@ -372,9 +440,9 @@ export default function BurmeseSubtitleStudio({
       </div>
 
       <p className="text-xs leading-5 text-gray-500">
-        မှတ်ချက်။ လက်ရှိမှာ Subtitle ပြင်ဆင်ခြင်း၊ Preview နှင့် SRT/TXT
-        ဖိုင်ထုတ်ခြင်းကို လုပ်နိုင်ပါတယ်။ Video ပေါ်မှာ စာတန်းကို
-        အမှန်တကယ် Burn-in လုပ်ရန် FFmpeg Backend လိုအပ်ပါတယ်။
+        မှတ်ချက်။ Subtitle ပြင်ဆင်ခြင်း၊ Preview နှင့် SRT/TXT ဖိုင်ထုတ်ခြင်းအပြင်
+        Export Studio တွင် Include Subtitles ဖွင့်ထားပါက FFmpeg ဖြင့် Video ပေါ် Burn-in လုပ်နိုင်ပါတယ်။
+        Backend တွင် libass နှင့် Noto Sans Myanmar Font ရှိရန် လိုအပ်ပါတယ်။
       </p>
     </section>
   );
