@@ -260,9 +260,8 @@ function getUploadMimeType(file: File): string {
 async function uploadVideoForExtraction(
   file: File
 ): Promise<string> {
-  if (!API_URL) {
-    throw new Error('Vercel မှာ VITE_API_URL မရှိပါ။');
-  }
+  // Cloudflare Pages serves the backend through its same-origin /api proxy.
+  // An empty API_URL is intentional; fetch('/api/...') is valid on Pages.
 
   const mimeType = getUploadMimeType(file);
   if (!mimeType) {
