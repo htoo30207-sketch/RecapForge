@@ -26,6 +26,10 @@ export async function onRequest({ request, env }) {
   const upstreamUrl = new URL(incoming.pathname + incoming.search, backend.origin);
   const headers = new Headers(request.headers);
   headers.delete("host");
+  // The Pages Function calls the backend server-to-server; do not forward
+  // the browser Origin header into backend CORS validation.
+  headers.delete("origin");
+  headers.delete("referer");
 
   try {
     const upstreamRequest = new Request(upstreamUrl.toString(), {

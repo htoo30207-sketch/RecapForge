@@ -9,11 +9,13 @@ export interface ExportSettings {
   includeSubtitles: boolean;
   includeVoice: boolean;
   includeMusic: boolean;
+  musicVolume: number;
   quality: 'standard' | 'high';
 }
 
 interface ExportStudioPanelProps {
   onExport: (settings: ExportSettings) => void;
+  onMusicFileChange?: (file: File | null) => void;
   isExporting?: boolean;
 }
 
@@ -25,11 +27,13 @@ const DEFAULT_SETTINGS: ExportSettings = {
   includeSubtitles: true,
   includeVoice: true,
   includeMusic: false,
+  musicVolume: 15,
   quality: 'high',
 };
 
 export default function ExportStudioPanel({
   onExport,
+  onMusicFileChange,
   isExporting = false,
 }: ExportStudioPanelProps) {
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
@@ -179,6 +183,34 @@ export default function ExportStudioPanel({
             />
           </label>
         ))}
+        {settings.includeMusic && (
+          <div className="mt-4 space-y-3">
+            <label className="mb-2 block text-sm text-gray-400">Background Music File</label>
+            <input
+              type="file"
+              accept="audio/*"
+              onChange={(event) => onMusicFileChange?.(event.target.files?.[0] || null)}
+              className="w-full rounded-lg border border-white/10 bg-black/20 p-3 text-sm text-gray-300 file:mr-3 file:rounded-md file:border-0 file:bg-violet-600 file:px-3 file:py-2 file:text-white"
+            />
+            <div>
+              <div className="mb-2 flex justify-between text-sm">
+                <label className="text-gray-400">Background Music Volume</label>
+                <span className="text-violet-400">{settings.musicVolume}%</span>
+              </div>
+              <input
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                value={settings.musicVolume}
+                onChange={(event) => update({ musicVolume: Number(event.target.value) })}
+                className="w-full accent-violet-500"
+                aria-label="Background Music Volume"
+              />
+              <p className="mt-1 text-xs text-gray-500">Narration ရှိနေချိန်မှာ BGM ကို အလိုအလျောက် လျှော့ပေးပါမယ်။</p>
+            </div>
+          </div>
+        )}
       </div>
 
       <button
@@ -191,8 +223,9 @@ export default function ExportStudioPanel({
       </button>
 
       <p className="mt-4 text-xs leading-5 text-gray-500">
-        Export အမှန်တကယ်ပြုလုပ်ရန် FFmpeg Video Processing Backend
-        လိုအပ်ပါတယ်။ လက်ရှိ Panel က Export Settings ကို စုစည်းပေးတာဖြစ်ပါတယ်။
+        FFmpeg Backend က မူရင်း Video ကို ရွေးထားသော ကြာချိန်၊ Resolution နှင့် Ratio အတိုင်း Render လုပ်ပေးပါမယ်။
+        Subtitle Burn-in ကို ချိတ်ဆက်ထားပြီး Backend FFmpeg တွင် libass နှင့် Noto Sans Myanmar Font ရှိရန် လိုအပ်ပါတယ်။
+        TTS နှင့် ရွေးထားသော Background Music ကို Export ထဲ ပေါင်းစပ်နိုင်ပါတယ်။
       </p>
     </section>
   );

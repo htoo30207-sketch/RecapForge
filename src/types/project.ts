@@ -49,15 +49,17 @@ export type OriginalSourceType =
   | 'mixed';
 
 export type ScriptStyle =
-  | 'Direct Narration'
-  | 'Storytelling'
-  | 'Cinematic'
-  | 'Suspense'
-  | 'Emotional'
-  | 'Action'
-  | 'Comedy'
-  | 'Professional Recap'
-  | 'TikTok Viral Style';
+  | 'Storytelling Style'
+  | 'Direct Narration Style'
+  | 'Action Style'
+  | 'Emotional Style'
+  | 'Mystery & Suspense Style'
+  | 'Comedy Style'
+  | 'Epic Fantasy Style'
+  | 'Revenge & Dark Style'
+  | 'Fast-Paced TikTok Style'
+  | 'Movie Recap Style'
+  | 'Story Recap Style';
 
 export type VoiceTone =
   | 'Natural'

@@ -1,5 +1,6 @@
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import type { FormEvent } from 'react';
 import {
   Film,
   LayoutDashboard,
@@ -37,6 +38,10 @@ import {
 import ProjectManager from './components/projects/ProjectManager';
 import SceneDetector from './components/SceneDetector';
 import ScriptStudio from './components/ScriptStudio';
+import BurmeseSubtitleStudio from './components/subtitle/BurmeseSubtitleStudio';
+import TTSVoicePanel from './components/voice/TTSVoicePanel';
+import VideoEffectsPanel, { type VideoEffectsSettings } from './components/editor/VideoEffectsPanel';
+import ExportStudioPanel, { type ExportSettings } from './components/export/ExportStudioPanel';
 import { projectService } from './services/projectService';
 import type { ImportedVideo } from './services/videoService';
 import type { RecapProject } from './types/project';
@@ -69,7 +74,7 @@ const tools: ToolItem[] = [
   },
   {
     title: 'Script Studio',
-    description: 'Create scripts in 9 different narration styles.',
+    description: 'Create scripts in 11 different narration styles.',
     icon: FileText,
     color: 'pink',
     category: 'AI',
@@ -118,22 +123,24 @@ const tools: ToolItem[] = [
 ];
 
 const styles = [
-  'Direct Narration',
-  'Storytelling',
-  'Cinematic',
-  'Suspense',
-  'Emotional',
-  'Action',
-  'Comedy',
-  'Professional Recap',
-  'TikTok Viral Style',
+  'Storytelling Style',
+  'Direct Narration Style',
+  'Action Style',
+  'Emotional Style',
+  'Mystery & Suspense Style',
+  'Comedy Style',
+  'Epic Fantasy Style',
+  'Revenge & Dark Style',
+  'Fast-Paced TikTok Style',
+  'Movie Recap Style',
+  'Story Recap Style',
 ];
 
-function App() {
+function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string }) {
   const [activePage, setActivePage] = useState('Dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const [selectedStyle, setSelectedStyle] = useState('Direct Narration');
+  const [selectedStyle, setSelectedStyle] = useState('Direct Narration Style');
   const [selectedTone, setSelectedTone] = useState('Deep');
   const [showStyles, setShowStyles] = useState(false);
   const [projects, setProjects] = useState<RecapProject[]>([]);
@@ -143,6 +150,45 @@ function App() {
 
   const [activeVideoProject, setActiveVideoProject] =
     useState<RecapProject | null>(null);
+  const [subtitleCues, setSubtitleCues] = useState<
+    Array<{ id: string; start: number; end: number; text: string }>
+  >([]);
+  const [subtitleAppearance, setSubtitleAppearance] = useState({
+    fontSize: 32,
+    fontColor: '#ffffff',
+    background: true,
+    position: 'bottom' as 'top' | 'center' | 'bottom',
+    outline: true
+  });
+  const [importedBurmeseScenes, setImportedBurmeseScenes] = useState<
+    Array<{ id: string; start: number; end: number; text: string }>
+  >([]);
+  const [voiceNotice, setVoiceNotice] = useState('');
+  const [voiceGenerating, setVoiceGenerating] = useState(false);
+  const [voiceAudioUrl, setVoiceAudioUrl] = useState('');
+  const [voiceAudioBlob, setVoiceAudioBlob] = useState<Blob | null>(null);
+  const [voiceAudioName, setVoiceAudioName] = useState('recapforge-voice.mp3');
+  const [exportMusicFile, setExportMusicFile] = useState<File | null>(null);
+  const [exportLogoFile, setExportLogoFile] = useState<File | null>(null);
+  const importedSubtitleCues = useMemo(
+    () => importedBurmeseScenes.map((scene) => ({ ...scene })),
+    [importedBurmeseScenes]
+  );
+  const importedVoiceText = useMemo(
+    () => [...importedBurmeseScenes]
+      .sort((a, b) => a.start - b.start)
+      .map((scene) => scene.text)
+      .join('\n'),
+    [importedBurmeseScenes]
+  );
+  const [videoEffects, setVideoEffects] =
+    useState<VideoEffectsSettings | null>(null);
+  const [exportSettings, setExportSettings] =
+    useState<ExportSettings | null>(null);
+  const [exportNotice, setExportNotice] = useState('');
+  const [exporting, setExporting] = useState(false);
+  const [exportDownloadUrl, setExportDownloadUrl] = useState('');
+  const [exportDownloadName, setExportDownloadName] = useState('recapforge-export.mp4');
 
   useEffect(() => {
     return () => {
@@ -151,6 +197,212 @@ function App() {
       }
     };
   }, [importedVideo]);
+
+  async function generateVideoExport(settings: ExportSettings) {
+    if (!activeVideoProject?.id || !importedVideo?.file) {
+      setExportNotice('Export မလုပ်မီ My Projects မှ Project တစ်ခုဖွင့်ပြီး Video ကို Import လုပ်ပါ။');
+      return;
+    }
+    setExporting(true);
+    setExportNotice('FFmpeg က Video ကို Render လုပ်နေပါတယ်။ Video အရှည်နှင့် Server စွမ်းဆောင်ရည်ပေါ်မူတည်ပြီး အချိန်ယူနိုင်ပါတယ်။');
+    try {
+      let logoToken = '';
+      if (videoEffects?.logoEnabled) {
+        if (!exportLogoFile) throw new Error('Image Logo ဖွင့်ထားပါတယ်။ Video Editor မှာ PNG, JPG သို့မဟုတ် WebP Logo ပုံကို ရွေးပါ။');
+        const logoResponse = await fetch(`${apiUrl}/api/projects/${encodeURIComponent(activeVideoProject.id)}/export-logo`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': exportLogoFile.type || 'image/png' },
+          body: exportLogoFile
+        });
+        if (!logoResponse.ok) {
+          const data = await logoResponse.json().catch(() => ({}));
+          throw new Error(data.error || `Image Logo ပြင်ဆင်မရပါ။ HTTP ${logoResponse.status}`);
+        }
+        const logoData = await logoResponse.json();
+        logoToken = String(logoData.logoToken || '');
+        if (!logoToken) throw new Error('Image Logo Export Token မရရှိပါ။');
+      }
+
+      let musicToken = '';
+      if (settings.includeMusic) {
+        if (!exportMusicFile) {
+          throw new Error('Background Music ဖွင့်ထားပါတယ်။ Export Studio မှာ Audio ဖိုင်တစ်ခု ရွေးပါ။');
+        }
+        const musicResponse = await fetch(`${apiUrl}/api/projects/${encodeURIComponent(activeVideoProject.id)}/export-music`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': exportMusicFile.type || 'audio/mpeg' },
+          body: exportMusicFile
+        });
+        if (!musicResponse.ok) {
+          const data = await musicResponse.json().catch(() => ({}));
+          throw new Error(data.error || `Background Music ပြင်ဆင်မရပါ။ HTTP ${musicResponse.status}`);
+        }
+        const musicData = await musicResponse.json();
+        musicToken = String(musicData.musicToken || '');
+        if (!musicToken) throw new Error('Music Export Token မရရှိပါ။');
+      }
+
+      let voiceToken = '';
+      if (settings.includeVoice) {
+        if (!voiceAudioBlob?.size) {
+          throw new Error('Include Voice ဖွင့်ထားပါတယ်။ Voice Studio မှာ Thiha သို့မဟုတ် Nilar အသံကို အရင် Generate လုပ်ပါ။');
+        }
+        const voiceResponse = await fetch(`${apiUrl}/api/projects/${encodeURIComponent(activeVideoProject.id)}/export-voice`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'audio/mpeg' },
+          body: voiceAudioBlob
+        });
+        if (!voiceResponse.ok) {
+          const data = await voiceResponse.json().catch(() => ({}));
+          throw new Error(data.error || `TTS အသံကို Export အတွက် ပြင်ဆင်မရပါ။ HTTP ${voiceResponse.status}`);
+        }
+        const voiceData = await voiceResponse.json();
+        voiceToken = String(voiceData.voiceToken || '');
+        if (!voiceToken) throw new Error('TTS Export Token မရရှိပါ။');
+      }
+
+      let subtitleToken = '';
+      if (settings.includeSubtitles) {
+        if (!subtitleCues.some((cue) => cue.text.trim() && cue.end > cue.start)) {
+          throw new Error('Subtitle Burn-in ဖွင့်ထားပါတယ်။ Subtitle Editor မှာ စာသားနဲ့ Timing ပါတဲ့ Subtitle အရင်ထည့်ပါ။');
+        }
+        const subtitleResponse = await fetch(`${apiUrl}/api/projects/${encodeURIComponent(activeVideoProject.id)}/export-subtitles`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ cues: subtitleCues, appearance: subtitleAppearance })
+        });
+        if (!subtitleResponse.ok) {
+          const data = await subtitleResponse.json().catch(() => ({}));
+          throw new Error(data.error || `Subtitle ပြင်ဆင်မရပါ။ HTTP ${subtitleResponse.status}`);
+        }
+        const subtitleData = await subtitleResponse.json();
+        subtitleToken = String(subtitleData.subtitleToken || '');
+        if (!subtitleToken) throw new Error('Subtitle Export Token မရရှိပါ။');
+      }
+
+      const response = await fetch(`${apiUrl}/api/projects/${encodeURIComponent(activeVideoProject.id)}/export`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': importedVideo.file.type || 'video/mp4',
+          'X-File-Name': encodeURIComponent(importedVideo.file.name),
+          'X-Export-Duration': String(settings.duration),
+          'X-Export-Resolution': settings.resolution,
+          'X-Export-Format': settings.format,
+          'X-Export-Quality': settings.quality,
+          'X-Music-Volume': String(settings.musicVolume ?? 15),
+          'X-Logo-Opacity': String(videoEffects?.logoOpacity ?? 85),
+          'X-Logo-Position': String(videoEffects?.logoPosition ?? 'bottom-right'),
+          'X-Export-Platform': settings.platform,
+          'X-Effect-Brightness': String(videoEffects?.brightness ?? 100),
+          'X-Effect-Contrast': String(videoEffects?.contrast ?? 100),
+          'X-Effect-Saturation': String(videoEffects?.saturation ?? 100),
+          'X-Effect-Blur': String(videoEffects?.blur ?? 0),
+          'X-Effect-Rotation': String(videoEffects?.rotation ?? 0),
+          'X-Effect-Flip-Horizontal': String(videoEffects?.flipHorizontal ?? false),
+          'X-Effect-Flip-Vertical': String(videoEffects?.flipVertical ?? false),
+          'X-Effect-Zoom': String(videoEffects?.zoom ?? 100),
+          'X-Effect-Position-X': String(videoEffects?.positionX ?? 0),
+          'X-Effect-Position-Y': String(videoEffects?.positionY ?? 0),
+          'X-Effect-Watermark-Enabled': String(videoEffects?.watermarkEnabled ?? false),
+          'X-Effect-Watermark-Text': encodeURIComponent(videoEffects?.watermarkText ?? ''),
+          'X-Effect-Watermark-Position': String(videoEffects?.watermarkPosition ?? 'bottom-right'),
+          'X-Effect-Watermark-Opacity': String(videoEffects?.watermarkOpacity ?? 70),
+          ...(subtitleToken ? { 'X-Subtitle-Token': subtitleToken } : {}),
+          ...(voiceToken ? { 'X-Voice-Token': voiceToken } : {}),
+          ...(musicToken ? { 'X-Music-Token': musicToken } : {}),
+          ...(logoToken ? { 'X-Logo-Token': logoToken } : {})
+        },
+        body: importedVideo.file,
+        signal: AbortSignal.timeout(45 * 60 * 1000)
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || `Video Export မအောင်မြင်ပါ။ HTTP ${response.status}`);
+      }
+      const expectedType = settings.format === 'mp4' ? 'video/mp4' : 'video/webm';
+      if (!(response.headers.get('content-type') || '').includes(expectedType)) {
+        throw new Error('Backend မှ မှန်ကန်သော Video ဖိုင် မရရှိပါ။');
+      }
+      const blob = await response.blob();
+      if (!blob.size) throw new Error('ထုတ်ပေးလာသော Video ဖိုင်မှာ ဗလာဖြစ်နေပါတယ်။');
+      const nextUrl = URL.createObjectURL(blob);
+      setExportDownloadUrl((previous) => {
+        if (previous) URL.revokeObjectURL(previous);
+        return nextUrl;
+      });
+      setExportDownloadName(`recapforge-${settings.duration}min.${settings.format}`);
+      setExportNotice(`Video ${settings.duration} မိနစ် Export ပြီးပါပြီ။ ${settings.includeSubtitles ? 'Subtitle များကို Burn-in လုပ်ထားပါတယ်။ ' : ''}${settings.includeVoice ? 'TTS အသံကို မူရင်းအသံနဲ့ ပေါင်းစပ်ထားပါတယ်။ ' : 'မူရင်း Video အသံကို ထိန်းထားပါတယ်။ '}${settings.includeMusic ? 'ရွေးထားသော Background Music ကိုလည်း ထည့်ထားပါတယ်။' : ''}`);
+    } catch (error) {
+      setExportNotice(error instanceof Error ? error.message : 'Video Export မအောင်မြင်ပါ။');
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      if (exportDownloadUrl) URL.revokeObjectURL(exportDownloadUrl);
+    };
+  }, [exportDownloadUrl]);
+
+  async function generateVoice(settings: {
+    voice: string;
+    rate: number;
+    pitch: number;
+    volume: number;
+    text: string;
+  }) {
+    setVoiceGenerating(true);
+    setVoiceAudioBlob(null);
+    setVoiceNotice('မြန်မာအသံ MP3 ထုတ်နေပါတယ်။ စာသားအရှည်ပေါ်မူတည်ပြီး အချိန်ယူနိုင်ပါတယ်။');
+    setVoiceAudioUrl((previous) => {
+      if (previous) URL.revokeObjectURL(previous);
+      return '';
+    });
+    try {
+      const response = await fetch(`${apiUrl}/api/voice/generate`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(settings)
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || 'အသံဖိုင် ထုတ်မရပါ။');
+      }
+      const contentType = response.headers.get('content-type') || '';
+      if (!contentType.includes('audio/mpeg')) {
+        throw new Error('Backend မှ MP3 အသံဖိုင် မရရှိပါ။');
+      }
+      const audioBlob = await response.blob();
+      if (!audioBlob.size) throw new Error('ထုတ်ပေးလာသော MP3 ဖိုင်မှာ ဗလာဖြစ်နေပါတယ်။');
+      setVoiceAudioBlob(audioBlob);
+      const nextUrl = URL.createObjectURL(audioBlob);
+      setVoiceAudioUrl((previous) => {
+        if (previous) URL.revokeObjectURL(previous);
+        return nextUrl;
+      });
+      const disposition = response.headers.get('content-disposition') || '';
+      const fileName = disposition.match(/filename="?([^";]+)"?/i)?.[1];
+      setVoiceAudioName(fileName || 'recapforge-voice.mp3');
+      setVoiceNotice('မြန်မာအသံ MP3 ဖိုင် အောင်မြင်စွာ ရရှိပါပြီ။ အောက်မှာ နားထောင်နိုင်ပြီး Download လုပ်နိုင်ပါတယ်။');
+    } catch (error) {
+      setVoiceNotice(error instanceof Error ? error.message : 'TTS အသံထုတ်မရပါ။');
+    } finally {
+      setVoiceGenerating(false);
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      if (voiceAudioUrl) URL.revokeObjectURL(voiceAudioUrl);
+    };
+  }, [voiceAudioUrl]);
 
   async function refreshProjects() {
     try {
@@ -391,6 +643,7 @@ function App() {
               <Bell size={19} />
               <i />
             </button>
+            <button className="icon-button" type="button" onClick={onLogout} title="Logout" aria-label="Logout">Logout</button>
             <div className="top-avatar">U</div>
           </div>
         </header>
@@ -703,13 +956,95 @@ function App() {
               video={importedVideo}
               scriptStyle={selectedStyle}
               voiceTone={selectedTone}
+              onImportedTranslationsChange={setImportedBurmeseScenes}
             />
+          )}
+
+          {activePage === 'Voice Studio' && (
+            <div className="space-y-3">
+              <TTSVoicePanel
+                initialText={importedVoiceText}
+                isGenerating={voiceGenerating}
+                onGenerate={generateVoice}
+              />
+              {voiceNotice && <p className="setting-note" role="status">{voiceNotice}</p>}
+              {voiceAudioUrl && (
+                <div className="panel space-y-3">
+                  <audio controls preload="metadata" src={voiceAudioUrl} className="w-full">
+                    သင့် Browser က MP3 အသံဖွင့်ခြင်းကို မထောက်ပံ့ပါ။
+                  </audio>
+                  <a className="primary-button inline-flex" href={voiceAudioUrl} download={voiceAudioName}>
+                    <Download size={17} /> MP3 Download
+                  </a>
+                </div>
+              )}
+              <p className="setting-note">
+                {importedBurmeseScenes.length
+                  ? `Original ID နှင့် Timestamp ပါသော ဘာသာပြန်စာသား ${importedBurmeseScenes.length} ခုကို Voice Studio ထဲ ထည့်ထားပါတယ်။`
+                  : 'Script Studio မှ ChatGPT Burmese JSON ကို Import လုပ်ပြီးမှ ဒီနေရာမှာ စာသားပေါ်လာပါမယ်။'}
+                အသံထုတ်လုပ်မှုမှာ Microsoft Edge Read Aloud ကို အသုံးပြုပါတယ်။ ဝန်ဆောင်မှုရရှိနိုင်မှုနှင့် အခမဲ့အသုံးပြုခွင့်ကို အာမမခံနိုင်ပါ။
+              </p>
+            </div>
+          )}
+
+          {activePage === 'Subtitle Editor' && (
+            <div className="space-y-3">
+              <BurmeseSubtitleStudio
+                onSubtitlesChange={setSubtitleCues}
+                onAppearanceChange={setSubtitleAppearance}
+                initialSubtitles={importedSubtitleCues}
+              />
+              <p className="setting-note">
+                လက်ရှိ Session တွင် Subtitle {subtitleCues.length} ခု ပြင်ဆင်ထားပါတယ်။ Export Studio မှ Include Subtitles ဖွင့်ပြီး MP4/WebM ထဲ Burn-in လုပ်နိုင်ပါတယ်။
+              </p>
+            </div>
+          )}
+
+          {activePage === 'Video Editor' && (
+            <div className="space-y-3">
+              <VideoEffectsPanel onSettingsChange={setVideoEffects} onLogoFileChange={setExportLogoFile} />
+              <p className="setting-note">
+                {videoEffects
+                  ? 'Brightness၊ Contrast၊ Saturation၊ Blur၊ Rotation၊ Flip၊ Zoom၊ Position X/Y၊ Text Watermark နှင့် Image Logo Overlay ကို Export တွင် အသုံးပြုပါမယ်။ Final aspect ratio ကို Export Studio ရှိ Platform Preset က သတ်မှတ်ပါတယ်။'
+                  : 'Video Effect များကို ရွေးချယ်ပြီး Export လုပ်နိုင်ပါတယ်။ Final aspect ratio ကို Export Studio ရှိ Platform Preset က သတ်မှတ်ပါတယ်။'}
+              </p>
+            </div>
+          )}
+
+          {activePage === 'Export Studio' && (
+            <div className="space-y-3">
+              <ExportStudioPanel
+                isExporting={exporting}
+                onMusicFileChange={setExportMusicFile}
+                onExport={(settings) => {
+                  setExportSettings(settings);
+                  void generateVideoExport(settings);
+                }}
+              />
+              {exportNotice && <p className="setting-note" role="status">{exportNotice}</p>}
+              {exportDownloadUrl && (
+                <div className="panel">
+                  <a className="primary-button inline-flex" href={exportDownloadUrl} download={exportDownloadName}>
+                    <Download size={17} /> Rendered Video Download
+                  </a>
+                </div>
+              )}
+              {exportSettings && (
+                <p className="setting-note">
+                  ရွေးထားသော Export ကြာချိန် - {exportSettings.duration} မိနစ်။
+                </p>
+              )}
+            </div>
           )}
 
           {activePage !== 'Dashboard' &&
             activePage !== 'My Projects' &&
             activePage !== 'Scene Detector' &&
-            activePage !== 'Script Studio' && (
+            activePage !== 'Script Studio' &&
+            activePage !== 'Voice Studio' &&
+            activePage !== 'Subtitle Editor' &&
+            activePage !== 'Video Editor' &&
+            activePage !== 'Export Studio' && (
               <section className="page-placeholder panel">
                 <div className="placeholder-icon">
                   <WandSparkles size={30} />
@@ -741,5 +1076,106 @@ function App() {
   );
 }
 
-export default App;
 
+
+
+function App() {
+  const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+  const [checking, setChecking] = useState(true);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [configured, setConfigured] = useState(false);
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch(API_URL + '/api/auth/session', {
+      credentials: 'include',
+      headers: { Accept: 'application/json' }
+    })
+      .then((response) => response.json())
+      .then((data) => {
+        if (!active) return;
+        setConfigured(Boolean(data.configured));
+        setAuthenticated(Boolean(data.authenticated));
+      })
+      .catch(() => {
+        if (active) setError('Backend API ကို ဆက်သွယ်မရပါ။ VITE_API_URL ကို စစ်ပါ။');
+      })
+      .finally(() => {
+        if (active) setChecking(false);
+      });
+    return () => { active = false; };
+  }, [API_URL]);
+
+  async function login(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const response = await fetch(API_URL + '/api/auth/login', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Login မအောင်မြင်ပါ။');
+      setAuthenticated(true);
+      setPassword('');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Login မအောင်မြင်ပါ။');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function logout() {
+    setError('');
+    try {
+      const response = await fetch(API_URL + '/api/auth/logout', {
+        method: 'POST',
+        credentials: 'include'
+      });
+      if (!response.ok) throw new Error('Logout မအောင်မြင်ပါ။');
+      setAuthenticated(false);
+    } catch {
+      setError('Logout မအောင်မြင်ပါ။ Backend ကို ပြန်စစ်ပါ။');
+    }
+  }
+
+  if (checking) {
+    return <div className="auth-screen"><div className="auth-card">RecapForge ကို ဖွင့်နေပါတယ်...</div></div>;
+  }
+
+  if (!configured) {
+    return <div className="auth-screen"><div className="auth-card">
+      <h1>RecapForge Setup</h1>
+      <p>Backend Environment Variables မှာ ADMIN_PASSWORD နဲ့ SESSION_SECRET ကို သတ်မှတ်ပြီး Server ကို Restart လုပ်ပါ။</p>
+      {error && <p className="auth-error">{error}</p>}
+    </div></div>;
+  }
+
+  if (!authenticated) {
+    return <div className="auth-screen">
+      <form className="auth-card" onSubmit={login}>
+        <div className="auth-logo"><Film size={26} /></div>
+        <h1>RecapForge</h1>
+        <p>ကိုယ်ပိုင် AI Production Studio</p>
+        <label htmlFor="recapforge-password">Password</label>
+        <input id="recapforge-password" type="password" autoComplete="current-password"
+          value={password} onChange={(event) => setPassword(event.target.value)}
+          placeholder="သင့် Password ထည့်ပါ" required />
+        {error && <p className="auth-error">{error}</p>}
+        <button type="submit" disabled={busy || !password}>
+          {busy ? 'ဝင်နေပါတယ်...' : 'ဝင်မည်'}
+        </button>
+      </form>
+    </div>;
+  }
+
+  return <StudioApp onLogout={logout} apiUrl={API_URL} />;
+}
+
+export default App;

@@ -15,6 +15,7 @@ import {
 
 import type { ImportedVideo } from '../services/videoService';
 import type { RecapProject } from '../types/project';
+import { getProjectStorageItem, setProjectStorageItem } from '../utils/projectStorage';
 
 interface SceneDetectorProps {
   video: ImportedVideo | null;
@@ -389,7 +390,7 @@ export default function SceneDetector({
     }
 
     try {
-      const saved = sessionStorage.getItem(
+      const saved = getProjectStorageItem(
         `recapforge-scenes-${project.id}`
       );
 
@@ -540,7 +541,7 @@ export default function SceneDetector({
     };
 
     try {
-      sessionStorage.setItem(
+      setProjectStorageItem(
         `recapforge-scenes-${project.id}`,
         JSON.stringify(payload)
       );

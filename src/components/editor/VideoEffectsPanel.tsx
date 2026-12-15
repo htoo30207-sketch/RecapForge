@@ -17,10 +17,14 @@ export interface VideoEffectsSettings {
   watermarkText: string;
   watermarkPosition: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
   watermarkOpacity: number;
+  logoEnabled: boolean;
+  logoOpacity: number;
+  logoPosition: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 }
 
 interface VideoEffectsPanelProps {
   onSettingsChange?: (settings: VideoEffectsSettings) => void;
+  onLogoFileChange?: (file: File | null) => void;
 }
 
 const defaultSettings: VideoEffectsSettings = {
@@ -39,10 +43,14 @@ const defaultSettings: VideoEffectsSettings = {
   watermarkText: 'RecapForge',
   watermarkPosition: 'bottom-right',
   watermarkOpacity: 70,
+  logoEnabled: false,
+  logoOpacity: 85,
+  logoPosition: 'bottom-right',
 };
 
 export default function VideoEffectsPanel({
   onSettingsChange,
+  onLogoFileChange,
 }: VideoEffectsPanelProps) {
   const [settings, setSettings] =
     useState<VideoEffectsSettings>(defaultSettings);
@@ -369,10 +377,48 @@ export default function VideoEffectsPanel({
         )}
       </div>
 
+      <div className="space-y-4 rounded-xl bg-white/5 p-4">
+        <h3 className="font-semibold">Image Logo Overlay</h3>
+        <label className="flex items-center justify-between text-sm">
+          Enable Image Logo
+          <input type="checkbox" checked={settings.logoEnabled}
+            onChange={(event) => update('logoEnabled', event.target.checked)}
+            className="accent-purple-500" />
+        </label>
+        <div className="space-y-3">
+          <label className="block text-sm text-gray-300">Logo Image (PNG / JPG / WebP)</label>
+          <input type="file" accept="image/png,image/jpeg,image/webp"
+            onChange={(event) => onLogoFileChange?.(event.target.files?.[0] || null)}
+            className="w-full rounded-lg border border-white/10 bg-black/30 p-3 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-purple-600 file:px-3 file:py-2 file:text-white" />
+          <p className="text-xs text-gray-500">အများဆုံး 20MB။ Transparent PNG Logo ကို အသုံးပြုရန် အကြံပြုပါတယ်။</p>
+        </div>
+        <div>
+          <div className="mb-2 flex justify-between text-sm">
+            <label>Logo Opacity</label>
+            <span className="text-purple-300">{settings.logoOpacity}%</span>
+          </div>
+          <input type="range" min="0" max="100" value={settings.logoOpacity}
+            onChange={(event) => update('logoOpacity', Number(event.target.value))}
+            className="w-full accent-purple-500" />
+        </div>
+        <div>
+          <label className="mb-2 block text-xs text-gray-400">Logo Position</label>
+          <select value={settings.logoPosition}
+            onChange={(event) => update('logoPosition', event.target.value as VideoEffectsSettings['logoPosition'])}
+            className="w-full rounded-lg border border-white/10 bg-[#191925] p-3 text-sm">
+            <option value="top-left">Top Left</option>
+            <option value="top-right">Top Right</option>
+            <option value="bottom-left">Bottom Left</option>
+            <option value="bottom-right">Bottom Right</option>
+          </select>
+        </div>
+      </div>
+
       <p className="rounded-xl border border-yellow-500/20 bg-yellow-500/5 p-3 text-xs leading-6 text-yellow-200">
-        သတိပြုရန်။ ဒီ Panel သည် Editing Settings နှင့် Preview Simulation
-        ကိုသာ ပေးထားပါတယ်။ တကယ့် Video Crop၊ Blur၊ Mask၊ Logo Overlay
-        နှင့် MP4 Rendering အတွက် FFmpeg Backend ချိတ်ဆက်ရန် လိုအပ်ပါတယ်။
+        Export လုပ်ရာတွင် Brightness၊ Contrast၊ Saturation၊ Blur၊ Rotation၊
+        Flip၊ Zoom၊ Position X/Y၊ Text Watermark နှင့် ရွေးချယ်ထားသော Image Logo Overlay တို့ကို FFmpeg က အသုံးပြုပါမယ်။
+        Subtitle၊ TTS နှင့် BGM ကိုလည်း Export ထဲ ချိတ်ထားပါတယ်။ Logo ပုံအတွက် PNG, JPG သို့မဟုတ် WebP ကို ရွေးပါ။
+        Myanmar Watermark အတွက် Backend မှာ Noto Sans Myanmar Font လိုအပ်ပါတယ်။
       </p>
     </section>
   );

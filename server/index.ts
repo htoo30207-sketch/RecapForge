@@ -1,25 +1,46 @@
 
 import express, { Request, Response } from 'express';
+import { EdgeTTS } from 'node-edge-tts';
 import cors from 'cors';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   createWriteStream,
-  createReadStream
+  createReadStream,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync
 } from 'node:fs';
-import { unlink } from 'node:fs/promises';
+import { unlink, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { spawn } from 'node:child_process';
+import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 4000;
+app.set('trust proxy', 1);
 
 const MAX_VIDEO_SIZE = 2 * 1024 * 1024 * 1024;
 const GEMINI_BASE =
   'https://generativelanguage.googleapis.com/v1beta';
 
+const allowedFrontendOrigins = (process.env.FRONTEND_URL || '')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
 app.use(cors({
-  origin: process.env.FRONTEND_URL || true
+  origin: (origin, callback) => {
+    const allowed = !origin ||
+      allowedFrontendOrigins.includes(origin) ||
+      origin === 'http://localhost:5173' ||
+      origin === 'http://127.0.0.1:5173';
+    callback(allowed ? null : new Error('Origin not allowed'), allowed);
+  },
+  credentials: true
 }));
 
 app.use(express.json({ limit: '10mb' }));
@@ -116,11 +137,43 @@ interface GeminiGenerateResponse {
 }
 
 // ======================================================
-// TEMPORARY STORAGE
+// PERSISTENT PROJECT AND HISTORY STORAGE
+// Configure DATA_DIR to a mounted persistent disk in production.
 // ======================================================
 
-const projects: Project[] = [];
-const history: ProjectHistoryItem[] = [];
+interface PersistentState {
+  projects: Project[];
+  history: ProjectHistoryItem[];
+}
+
+const dataDirectory = process.env.DATA_DIR || join(process.cwd(), 'data');
+const stateFile = join(dataDirectory, 'recapforge-state.json');
+
+function loadPersistentState(): PersistentState {
+  try {
+    if (!existsSync(stateFile)) return { projects: [], history: [] };
+    const parsed = JSON.parse(readFileSync(stateFile, 'utf8')) as Partial<PersistentState>;
+    return {
+      projects: Array.isArray(parsed.projects) ? parsed.projects : [],
+      history: Array.isArray(parsed.history) ? parsed.history.slice(0, 200) : []
+    };
+  } catch (error) {
+    console.error('Persistent project data could not be loaded:', error);
+    throw new Error('Project database ဖတ်မရပါ။ Data file ကို စစ်ဆေးပါ။');
+  }
+}
+
+function savePersistentState(): void {
+  mkdirSync(dataDirectory, { recursive: true });
+  const temporaryFile = stateFile + '.tmp';
+  const payload = JSON.stringify({ projects, history }, null, 2);
+  writeFileSync(temporaryFile, payload, { encoding: 'utf8', mode: 0o600 });
+  renameSync(temporaryFile, stateFile);
+}
+
+const restoredState = loadPersistentState();
+const projects: Project[] = restoredState.projects;
+const history: ProjectHistoryItem[] = restoredState.history;
 const extractionJobs = new Map<string, ExtractionJob>();
 
 // ======================================================
@@ -143,6 +196,9 @@ function addHistory(
   if (history.length > 200) {
     history.length = 200;
   }
+
+  // Every project mutation records history, so persist both together.
+  savePersistentState();
 }
 
 function findProject(id: string): Project | undefined {
@@ -428,7 +484,7 @@ async function uploadVideoToGemini(
     body: fileStream,
     duplex: 'half',
     signal: AbortSignal.timeout(30 * 60 * 1000)
-  } as RequestInit & { duplex: 'half' });
+  } as unknown as RequestInit & { duplex: 'half' });
 
   if (!uploadResponse.ok) {
     const message = await uploadResponse.text();
@@ -908,6 +964,233 @@ app.get('/api/ai/status', (_req: Request, res: Response) => {
 });
 
 // ======================================================
+// SINGLE-OWNER PASSWORD AUTHENTICATION
+const SESSION_COOKIE = 'recapforge_session';
+const SESSION_MAX_AGE_SECONDS = 12 * 60 * 60;
+
+function readSessionCookie(req: Request): string | undefined {
+  const item = (req.headers.cookie || '').split(';').map((v) => v.trim())
+    .find((v) => v.startsWith(SESSION_COOKIE + '='));
+  if (!item) return undefined;
+  try {
+    return decodeURIComponent(item.slice(SESSION_COOKIE.length + 1));
+  } catch {
+    return undefined;
+  }
+}
+
+function makeSessionToken(): string {
+  const payload = String(Date.now() + SESSION_MAX_AGE_SECONDS * 1000) + '.' + randomUUID();
+  const signature = createHmac('sha256', process.env.SESSION_SECRET as string)
+    .update(payload).digest('base64url');
+  return payload + '.' + signature;
+}
+
+const loginAttempts = new Map<string, {
+  count: number;
+  windowStartedAt: number;
+  lockedUntil: number;
+}>();
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_ATTEMPTS = 8;
+const LOGIN_LOCK_MS = 15 * 60 * 1000;
+
+function loginClientKey(req: Request): string {
+  return req.ip || req.socket.remoteAddress || 'unknown';
+}
+
+function getLoginAttemptState(key: string) {
+  const now = Date.now();
+  let state = loginAttempts.get(key);
+  if (!state || now - state.windowStartedAt >= LOGIN_WINDOW_MS) {
+    state = { count: 0, windowStartedAt: now, lockedUntil: 0 };
+    loginAttempts.set(key, state);
+  }
+  return state;
+}
+
+function sessionIsValid(req: Request): boolean {
+  const secret = process.env.SESSION_SECRET;
+  const token = readSessionCookie(req);
+  if (!secret || !token) return false;
+  const split = token.lastIndexOf('.');
+  if (split < 0) return false;
+  const payload = token.slice(0, split);
+  const actual = Buffer.from(token.slice(split + 1));
+  const expected = Buffer.from(createHmac('sha256', secret).update(payload).digest('base64url'));
+  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return false;
+  return Number(payload.split('.')[0]) > Date.now();
+}
+
+app.post('/api/auth/login', (req: Request, res: Response) => {
+  const password = process.env.ADMIN_PASSWORD;
+  const secret = process.env.SESSION_SECRET;
+  if (!password || !secret || secret.length < 32) {
+    res.status(503).json({ success: false, error: 'Backend မှာ ADMIN_PASSWORD နဲ့ အနည်းဆုံး 32 လုံးရှိတဲ့ SESSION_SECRET ကို သတ်မှတ်ပါ။' });
+    return;
+  }
+  const clientKey = loginClientKey(req);
+  const attemptState = getLoginAttemptState(clientKey);
+  if (attemptState.lockedUntil > Date.now()) {
+    const retrySeconds = Math.ceil((attemptState.lockedUntil - Date.now()) / 1000);
+    res.setHeader('Retry-After', String(retrySeconds));
+    res.status(429).json({ success: false, error: 'Password အကြိမ်များစွာ မှားနေပါတယ်။ ၁၅ မိနစ်အကြာ ပြန်စမ်းပါ။' });
+    return;
+  }
+
+  const submitted = Buffer.from(String(req.body?.password || ''));
+  const expected = Buffer.from(password);
+  if (!submitted.length || submitted.length !== expected.length || !timingSafeEqual(submitted, expected)) {
+    attemptState.count += 1;
+    if (attemptState.count >= LOGIN_MAX_ATTEMPTS) {
+      attemptState.lockedUntil = Date.now() + LOGIN_LOCK_MS;
+      attemptState.count = 0;
+    }
+    res.status(401).json({ success: false, error: 'Password မှားနေပါတယ်။' });
+    return;
+  }
+  loginAttempts.delete(clientKey);
+  const token = makeSessionToken();
+  res.setHeader('Set-Cookie', SESSION_COOKIE + '=' + encodeURIComponent(token) + '; HttpOnly; Secure; SameSite=None; Path=/');
+  res.json({ success: true, authenticated: true });
+});
+
+app.get('/api/auth/session', (req: Request, res: Response) => {
+  const configured = Boolean(process.env.ADMIN_PASSWORD && process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 32);
+  res.json({ success: true, configured, authenticated: configured && sessionIsValid(req) });
+});
+
+app.post('/api/auth/logout', (_req: Request, res: Response) => {
+  res.setHeader('Set-Cookie', SESSION_COOKIE + '=; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=0');
+  res.json({ success: true });
+});
+
+// All subsequent API endpoints require the signed owner session.
+app.use('/api', (req: Request, res: Response, next) => {
+  if (!sessionIsValid(req)) {
+    res.status(401).json({ success: false, error: 'အရင်ဆုံး Password ဖြင့် ဝင်ပါ။', code: 'AUTH_REQUIRED' });
+    return;
+  }
+  next();
+});
+
+// ======================================================
+// BURMESE EDGE READ ALOUD TTS
+// This endpoint uses Microsoft's Edge Read Aloud service.
+// It is not the paid Azure Speech API and has no guaranteed free-tier SLA.
+// ======================================================
+
+const ALLOWED_MYANMAR_VOICES = new Set([
+  'my-MM-ThihaNeural',
+  'my-MM-NilarNeural'
+]);
+
+function splitTtsText(text: string, maxChunkLength = 2000): string[] {
+  const sentences = text.match(/[^။!?]+[။!?]?/gu) || [text];
+  const chunks: string[] = [];
+  let current = '';
+
+  for (const sentence of sentences) {
+    const trimmed = sentence.trim();
+    if (!trimmed) continue;
+
+    if (Array.from(trimmed).length > maxChunkLength) {
+      if (current) {
+        chunks.push(current);
+        current = '';
+      }
+      const chars = Array.from(trimmed);
+      for (let offset = 0; offset < chars.length; offset += maxChunkLength) {
+        chunks.push(chars.slice(offset, offset + maxChunkLength).join(''));
+      }
+      continue;
+    }
+
+    if (Array.from(current + (current ? ' ' : '') + trimmed).length > maxChunkLength) {
+      if (current) chunks.push(current);
+      current = trimmed;
+    } else {
+      current += (current ? ' ' : '') + trimmed;
+    }
+  }
+
+  if (current) chunks.push(current);
+  return chunks;
+}
+
+app.post('/api/voice/generate', async (req: Request, res: Response) => {
+  const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+  const voice = typeof req.body?.voice === 'string' ? req.body.voice : '';
+  const rate = Number(req.body?.rate ?? 1);
+  const pitch = Number(req.body?.pitch ?? 0);
+  const volume = Number(req.body?.volume ?? 100);
+
+  if (!text) {
+    res.status(400).json({ success: false, error: 'အသံထုတ်ရန် မြန်မာစာသား ထည့်ပါ။' });
+    return;
+  }
+  if (Array.from(text).length > 12000) {
+    res.status(413).json({ success: false, error: 'စာသားအရှည် ၁၂,၀၀၀ လုံးထက် မကျော်ရပါ။ အပိုင်းခွဲပြီး ထုတ်ပါ။' });
+    return;
+  }
+  if (!ALLOWED_MYANMAR_VOICES.has(voice)) {
+    res.status(400).json({ success: false, error: 'ရွေးချယ်ထားသော မြန်မာအသံကို မထောက်ပံ့ပါ။' });
+    return;
+  }
+  if (!Number.isFinite(rate) || rate < 0.75 || rate > 1.5 ||
+      !Number.isFinite(pitch) || pitch < -20 || pitch > 20 ||
+      !Number.isFinite(volume) || volume < 0 || volume > 100) {
+    res.status(400).json({ success: false, error: 'Voice Rate, Pitch သို့မဟုတ် Volume တန်ဖိုး မမှန်ပါ။' });
+    return;
+  }
+
+  try {
+    const chunks = splitTtsText(text);
+    const prosody = {
+      rate: `${Math.round((rate - 1) * 100) >= 0 ? '+' : ''}${Math.round((rate - 1) * 100)}%`,
+      pitch: `${pitch >= 0 ? '+' : ''}${pitch}Hz`,
+      volume: String(volume)
+    };
+
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Content-Disposition', `inline; filename="recapforge-${voice === 'my-MM-ThihaNeural' ? 'thiha' : 'nilar'}.mp3"`);
+    res.setHeader('Cache-Control', 'no-store');
+
+    for (const chunk of chunks) {
+      const tts = new EdgeTTS({
+        voice,
+        lang: 'my-MM',
+        outputFormat: 'audio-24khz-48kbitrate-mono-mp3',
+        rate: prosody.rate,
+        pitch: prosody.pitch,
+        volume: prosody.volume,
+        timeout: 120000
+      });
+
+      for await (const part of tts.streamAudio(chunk)) {
+        if (Buffer.isBuffer(part)) {
+          if (!res.write(part)) {
+            await new Promise<void>((resolve) => res.once('drain', resolve));
+          }
+        }
+      }
+    }
+
+    res.end();
+  } catch (error) {
+    console.error('Myanmar TTS generation failed:', error);
+    if (!res.headersSent) {
+      res.status(502).json({
+        success: false,
+        error: 'Microsoft Edge Read Aloud မှ အသံမရရှိပါ။ ခဏစောင့်ပြီး ပြန်စမ်းပါ။ Service က အချိန်ပိုင်း ပိတ်ထားခြင်း သို့မဟုတ် ကန့်သတ်ထားခြင်း ဖြစ်နိုင်ပါတယ်။'
+      });
+    } else {
+      res.destroy(error instanceof Error ? error : undefined);
+    }
+  }
+});
+
+
 // ORIGINAL VIDEO TEXT EXTRACTION
 // ======================================================
 
@@ -936,14 +1219,16 @@ app.post(
       return;
     }
 
-    const fileSize = Number(
-      req.headers['content-length']
-    );
+    const contentLengthHeader = req.headers['content-length'];
+    const declaredFileSize = contentLengthHeader === undefined
+      ? undefined
+      : Number(contentLengthHeader);
 
     if (
-      !Number.isFinite(fileSize) ||
-      fileSize <= 0 ||
-      fileSize > MAX_VIDEO_SIZE
+      declaredFileSize !== undefined &&
+      (!Number.isSafeInteger(declaredFileSize) ||
+        declaredFileSize <= 0 ||
+        declaredFileSize > MAX_VIDEO_SIZE)
     ) {
       res.status(400).json({
         success: false,
@@ -967,11 +1252,32 @@ app.post(
     );
 
     try {
+      let receivedBytes = 0;
+      const sizeGuard = new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          receivedBytes += chunk.length;
+          if (receivedBytes > MAX_VIDEO_SIZE) {
+            callback(new Error('Video ဖိုင်အရွယ်အစား 2GB ထက် ကျော်နေပါတယ်။'));
+            return;
+          }
+          callback(null, chunk);
+        }
+      });
+
       await pipeline(
         req,
+        sizeGuard,
         createWriteStream(filePath)
       );
 
+      if (
+        receivedBytes <= 0 ||
+        (declaredFileSize !== undefined && receivedBytes !== declaredFileSize)
+      ) {
+        throw new Error('Video Upload အရွယ်အစား မကိုက်ညီပါ။ ပြန်တင်ပါ။');
+      }
+
+      const fileSize = receivedBytes;
       const job: ExtractionJob = {
         id: jobId,
         status: 'uploading',
@@ -1028,7 +1334,7 @@ app.get(
   '/api/ai/extract-original-script/:jobId',
   (req: Request, res: Response) => {
     const job = extractionJobs.get(
-      req.params.jobId
+      String(req.params.jobId)
     );
 
     if (!job) {
@@ -1068,6 +1374,597 @@ app.post(
 );
 
 // ======================================================
+// PREPARE SUBTITLE FILE FOR VIDEO EXPORT
+// ======================================================
+
+const pendingExportSubtitles = new Map<string, {
+  projectId: string;
+  filePath: string;
+  createdAt: number;
+  appearance: { fontSize: number; fontColor: string; background: boolean; position: 'top' | 'center' | 'bottom'; outline: boolean };
+}>();
+
+function formatSubtitleTimestamp(seconds: number): string {
+  const totalMs = Math.max(0, Math.round(seconds * 1000));
+  const hours = Math.floor(totalMs / 3600000);
+  const minutes = Math.floor((totalMs % 3600000) / 60000);
+  const secs = Math.floor((totalMs % 60000) / 1000);
+  const millis = totalMs % 1000;
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')},${String(millis).padStart(3, '0')}`;
+}
+
+app.post('/api/projects/:id/export-subtitles', async (req: Request, res: Response) => {
+  const project = findProject(String(req.params.id));
+  if (!project) {
+    res.status(404).json({ success: false, error: 'Project ကို မတွေ့ပါ။' });
+    return;
+  }
+
+  const rawCues = req.body?.cues;
+  if (!Array.isArray(rawCues) || rawCues.length === 0 || rawCues.length > 2000) {
+    res.status(400).json({ success: false, error: 'Export လုပ်ရန် Subtitle စာသား မရှိပါ။ Subtitle အများဆုံး 2000 ခုအထိသာ ခွင့်ပြုပါတယ်။' });
+    return;
+  }
+
+  const cues = rawCues
+    .filter((cue: any) =>
+      cue && typeof cue.text === 'string' && cue.text.trim() &&
+      Number.isFinite(Number(cue.start)) && Number.isFinite(Number(cue.end)) &&
+      Number(cue.start) >= 0 && Number(cue.end) > Number(cue.start) &&
+      cue.text.length <= 4000
+    )
+    .sort((a: any, b: any) => Number(a.start) - Number(b.start));
+
+  if (!cues.length) {
+    res.status(400).json({ success: false, error: 'မှန်ကန်သော Subtitle စာသားနှင့် Timing မတွေ့ပါ။' });
+    return;
+  }
+
+  const rawAppearance = req.body?.appearance || {};
+  const requestedFontSize = Number(rawAppearance.fontSize ?? 32);
+  const appearance = {
+    fontSize: Number.isFinite(requestedFontSize) ? Math.min(64, Math.max(16, requestedFontSize)) : 32,
+    fontColor: typeof rawAppearance.fontColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(rawAppearance.fontColor) ? rawAppearance.fontColor : '#ffffff',
+    background: rawAppearance.background === true,
+    position: (['top', 'center', 'bottom'].includes(rawAppearance.position) ? rawAppearance.position : 'bottom') as 'top' | 'center' | 'bottom',
+    outline: rawAppearance.outline !== false
+  };
+
+  const srt = cues.map((cue: any, index: number) => {
+    const text = String(cue.text).replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+    return `${index + 1}\n${formatSubtitleTimestamp(Number(cue.start))} --> ${formatSubtitleTimestamp(Number(cue.end))}\n${text}`;
+  }).join('\n\n');
+
+  const token = randomUUID();
+  const filePath = join(tmpdir(), `recapforge-subtitles-${token}.srt`);
+  try {
+    await writeFile(filePath, srt, 'utf8');
+    const now = Date.now();
+    for (const [oldToken, entry] of pendingExportSubtitles) {
+      if (now - entry.createdAt > 30 * 60 * 1000) {
+        pendingExportSubtitles.delete(oldToken);
+        void unlink(entry.filePath).catch(() => undefined);
+      }
+    }
+    pendingExportSubtitles.set(token, { projectId: project.id, filePath, createdAt: now, appearance });
+    res.status(201).json({ success: true, subtitleToken: token, cueCount: cues.length });
+  } catch (error) {
+    await unlink(filePath).catch(() => undefined);
+    console.error('Subtitle export preparation failed:', error);
+    res.status(500).json({ success: false, error: 'Subtitle ဖိုင် ပြင်ဆင်မရပါ။' });
+  }
+});
+
+// ======================================================
+// PREPARE GENERATED TTS AUDIO FOR VIDEO EXPORT
+// ======================================================
+
+const pendingExportVoices = new Map<string, { projectId: string; filePath: string; createdAt: number }>();
+const pendingExportMusic = new Map<string, { projectId: string; filePath: string; createdAt: number }>();
+const pendingExportLogos = new Map<string, { projectId: string; filePath: string; createdAt: number; contentType: string }>();
+const MAX_EXPORT_VOICE_SIZE = 100 * 1024 * 1024;
+
+app.post('/api/projects/:id/export-voice', async (req: Request, res: Response) => {
+  const project = findProject(String(req.params.id));
+  if (!project) {
+    res.status(404).json({ success: false, error: 'Project ကို မတွေ့ပါ။' });
+    return;
+  }
+
+  const contentType = String(req.headers['content-type'] || '').toLowerCase();
+  if (!contentType.includes('audio/') && !contentType.includes('application/octet-stream')) {
+    res.status(415).json({ success: false, error: 'TTS အသံဖိုင် Format မမှန်ပါ။ MP3 Audio လိုအပ်ပါတယ်။' });
+    return;
+  }
+
+  const token = randomUUID();
+  const filePath = join(tmpdir(), `recapforge-voice-${token}.mp3`);
+  let receivedBytes = 0;
+  try {
+    const sizeGuard = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        receivedBytes += chunk.length;
+        if (receivedBytes > MAX_EXPORT_VOICE_SIZE) {
+          callback(new Error('TTS အသံဖိုင်အရွယ်အစား 100MB ထက် ကျော်နေပါတယ်။'));
+          return;
+        }
+        callback(null, chunk);
+      }
+    });
+    await pipeline(req, sizeGuard, createWriteStream(filePath));
+    if (!receivedBytes) throw new Error('Export အတွက် TTS MP3 မရရှိပါ။');
+
+    const now = Date.now();
+    for (const [oldToken, entry] of pendingExportVoices) {
+      if (now - entry.createdAt > 30 * 60 * 1000) {
+        pendingExportVoices.delete(oldToken);
+        void unlink(entry.filePath).catch(() => undefined);
+      }
+    }
+    pendingExportVoices.set(token, { projectId: project.id, filePath, createdAt: now });
+    res.status(201).json({ success: true, voiceToken: token, bytes: receivedBytes });
+  } catch (error) {
+    await unlink(filePath).catch(() => undefined);
+    const message = error instanceof Error ? error.message : 'TTS ဖိုင် ပြင်ဆင်မရပါ။';
+    res.status(message.includes('100MB') ? 413 : 400).json({ success: false, error: message });
+  }
+});
+
+// ======================================================
+// FFMPEG VIDEO EXPORT
+// Requires the FFmpeg executable to be installed on the backend host.
+// Accepts the source video as a streamed request body and returns a rendered file.
+// ======================================================
+
+const EXPORT_FORMATS = new Set(['mp4', 'webm']);
+const EXPORT_PRESETS = new Set(['youtube', 'tiktok', 'shorts', 'custom']);
+
+function hasAudioStream(filePath: string): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('ffprobe', [
+      '-v', 'error',
+      '-select_streams', 'a:0',
+      '-show_entries', 'stream=index',
+      '-of', 'csv=p=0',
+      filePath
+    ], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let output = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => { output += chunk; });
+    child.stderr.on('data', (chunk: string) => { stderr = (stderr + chunk).slice(-2000); });
+    child.once('error', reject);
+    child.once('close', (code) => {
+      if (code === 0) resolve(Boolean(output.trim()));
+      else reject(new Error(`FFprobe Audio စစ်ဆေးမရပါ: ${stderr}`));
+    });
+  });
+}
+
+function checkFfprobeAvailable(): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('ffprobe', ['-hide_banner', '-version'], {
+      stdio: ['ignore', 'ignore', 'pipe']
+    });
+    let stderr = '';
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk: string) => {
+      stderr = (stderr + chunk).slice(-1200);
+    });
+    child.once('error', (error) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        reject(new Error('FFprobe ကို Backend Server မှာ မတွေ့ပါ။'));
+      } else reject(error);
+    });
+    child.once('close', (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`FFprobe စတင်မရပါ: ${stderr}`));
+    });
+  });
+}
+
+function runFfmpeg(args: string[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = '';
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk: string) => {
+      stderr = (stderr + chunk).slice(-6000);
+    });
+    child.once('error', (error) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        reject(new Error('FFmpeg ကို Backend Server မှာ မတွေ့ပါ။ Server Host တွင် FFmpeg install လုပ်ရန် လိုအပ်ပါတယ်။'));
+      } else reject(error);
+    });
+    child.once('close', (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`FFmpeg Export မအောင်မြင်ပါ: ${stderr.slice(-1800)}`));
+    });
+  });
+}
+
+app.post('/api/projects/:id/export-music', async (req: Request, res: Response) => {
+  const project = findProject(String(req.params.id));
+  if (!project) {
+    res.status(404).json({ success: false, error: 'Project ကို မတွေ့ပါ။' });
+    return;
+  }
+  const contentType = String(req.headers['content-type'] || '').toLowerCase();
+  if (!contentType.includes('audio/')) {
+    res.status(415).json({ success: false, error: 'Background Music အတွက် Audio ဖိုင်သာ အသုံးပြုနိုင်ပါတယ်။' });
+    return;
+  }
+
+  const token = randomUUID();
+  const filePath = join(tmpdir(), `recapforge-music-${token}`);
+  let receivedBytes = 0;
+  try {
+    const sizeGuard = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        receivedBytes += chunk.length;
+        if (receivedBytes > 100 * 1024 * 1024) {
+          callback(new Error('Background Music ဖိုင်အရွယ်အစား 100MB ထက် ကျော်နေပါတယ်။'));
+          return;
+        }
+        callback(null, chunk);
+      }
+    });
+    await pipeline(req, sizeGuard, createWriteStream(filePath));
+    if (!receivedBytes) throw new Error('Background Music ဖိုင် မရရှိပါ။');
+    const now = Date.now();
+    for (const [oldToken, entry] of pendingExportMusic) {
+      if (now - entry.createdAt > 30 * 60 * 1000) {
+        pendingExportMusic.delete(oldToken);
+        void unlink(entry.filePath).catch(() => undefined);
+      }
+    }
+    pendingExportMusic.set(token, { projectId: project.id, filePath, createdAt: now });
+    res.status(201).json({ success: true, musicToken: token, bytes: receivedBytes });
+  } catch (error) {
+    await unlink(filePath).catch(() => undefined);
+    const message = error instanceof Error ? error.message : 'Background Music ပြင်ဆင်မရပါ။';
+    res.status(message.includes('100MB') ? 413 : 400).json({ success: false, error: message });
+  }
+});
+
+app.post('/api/projects/:id/export-logo', async (req: Request, res: Response) => {
+  const project = findProject(String(req.params.id));
+  if (!project) {
+    res.status(404).json({ success: false, error: 'Project ကို မတွေ့ပါ။' });
+    return;
+  }
+  const contentType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  const extensions: Record<string, string> = {
+    'image/png': 'png',
+    'image/jpeg': 'jpg',
+    'image/webp': 'webp'
+  };
+  const extension = extensions[contentType];
+  if (!extension) {
+    res.status(415).json({ success: false, error: 'Logo အတွက် PNG, JPG သို့မဟုတ် WebP ပုံဖိုင်ကိုသာ အသုံးပြုပါ။' });
+    return;
+  }
+  const token = randomUUID();
+  const filePath = join(tmpdir(), `recapforge-logo-${token}.${extension}`);
+  let receivedBytes = 0;
+  try {
+    const sizeGuard = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        receivedBytes += chunk.length;
+        if (receivedBytes > 20 * 1024 * 1024) {
+          callback(new Error('Logo ဖိုင်အရွယ်အစား 20MB ထက် ကျော်နေပါတယ်။'));
+          return;
+        }
+        callback(null, chunk);
+      }
+    });
+    await pipeline(req, sizeGuard, createWriteStream(filePath));
+    if (!receivedBytes) throw new Error('Logo ပုံဖိုင် မရရှိပါ။');
+    const now = Date.now();
+    for (const [oldToken, entry] of pendingExportLogos) {
+      if (now - entry.createdAt > 30 * 60 * 1000) {
+        pendingExportLogos.delete(oldToken);
+        void unlink(entry.filePath).catch(() => undefined);
+      }
+    }
+    pendingExportLogos.set(token, { projectId: project.id, filePath, createdAt: now, contentType });
+    res.status(201).json({ success: true, logoToken: token, bytes: receivedBytes });
+  } catch (error) {
+    await unlink(filePath).catch(() => undefined);
+    const message = error instanceof Error ? error.message : 'Logo ပုံဖိုင် ပြင်ဆင်မရပါ။';
+    res.status(message.includes('20MB') ? 413 : 400).json({ success: false, error: message });
+  }
+});
+
+app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
+  const project = findProject(String(req.params.id));
+  if (!project) {
+    res.status(404).json({ success: false, error: 'Project ကို မတွေ့ပါ။' });
+    return;
+  }
+
+  const musicToken = String(req.headers['x-music-token'] || '');
+  const musicEntry = musicToken ? pendingExportMusic.get(musicToken) : undefined;
+  if (musicToken && (!musicEntry || musicEntry.projectId !== project.id)) {
+    res.status(400).json({ success: false, error: 'Music Export Session သက်တမ်းကုန်သွားပါပြီ။ ပြန်ရွေးပါ။' });
+    return;
+  }
+
+  const voiceToken = String(req.headers['x-voice-token'] || '');
+  const voiceEntry = voiceToken ? pendingExportVoices.get(voiceToken) : undefined;
+  if (voiceToken && (!voiceEntry || voiceEntry.projectId !== project.id)) {
+    res.status(400).json({ success: false, error: 'TTS Export Session သက်တမ်းကုန်သွားပါပြီ။ Voice ကို ပြန်ထုတ်ပြီး Export လုပ်ပါ။' });
+    return;
+  }
+
+  const logoToken = String(req.headers['x-logo-token'] || '');
+  const logoEntry = logoToken ? pendingExportLogos.get(logoToken) : undefined;
+  if (logoToken && (!logoEntry || logoEntry.projectId !== project.id)) {
+    res.status(400).json({ success: false, error: 'Logo Export Session သက်တမ်းကုန်သွားပါပြီ။ Logo ကို ပြန်ရွေးပါ။' });
+    return;
+  }
+
+  const subtitleToken = String(req.headers['x-subtitle-token'] || '');
+  const subtitleEntry = subtitleToken ? pendingExportSubtitles.get(subtitleToken) : undefined;
+  if (subtitleToken && (!subtitleEntry || subtitleEntry.projectId !== project.id)) {
+    res.status(400).json({ success: false, error: 'Subtitle Export Session သက်တမ်းကုန်သွားပါပြီ။ ပြန်လည် Export လုပ်ပါ။' });
+    return;
+  }
+
+  const durationMinutes = Number(req.headers['x-export-duration'] || 5);
+  const resolution = String(req.headers['x-export-resolution'] || '1080p');
+  const format = String(req.headers['x-export-format'] || 'mp4');
+  const quality = String(req.headers['x-export-quality'] || 'high');
+  const platform = String(req.headers['x-export-platform'] || 'youtube');
+  const encodedFileName = String(req.headers['x-file-name'] || 'uploaded-video');
+  let fileNameHeader = encodedFileName;
+  try { fileNameHeader = decodeURIComponent(encodedFileName); } catch { /* Use the encoded name safely. */ }
+  const sourceExtension = fileNameHeader.split('.').pop()?.toLowerCase() || '';
+  const mimeByExtension: Record<string, string> = {
+    mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime',
+    mkv: 'video/x-matroska', mpeg: 'video/mpeg', mpg: 'video/mpeg',
+    avi: 'video/x-msvideo', flv: 'video/x-flv', wmv: 'video/x-ms-wmv',
+    '3gp': 'video/3gpp'
+  };
+  const mimeType = getVideoMimeType(String(req.headers['content-type'] || '')) ||
+    mimeByExtension[sourceExtension] || null;
+  const extension = format === 'webm' ? 'webm' : 'mp4';
+
+  if (!mimeType || !Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 10 ||
+      !['720p', '1080p'].includes(resolution) || !EXPORT_FORMATS.has(format) ||
+      !['standard', 'high'].includes(quality) || !EXPORT_PRESETS.has(platform)) {
+    res.status(400).json({ success: false, error: 'Export Settings သို့မဟုတ် Video Format မမှန်ပါ။' });
+    return;
+  }
+
+  // Check the FFmpeg executable before accepting a potentially very large upload.
+  // This avoids making the user upload up to 2GB only to fail because FFmpeg is absent.
+  try {
+    await runFfmpeg(['-hide_banner', '-version']);
+    await checkFfprobeAvailable();
+  } catch (error) {
+    console.error('FFmpeg preflight failed:', error);
+    if (subtitleEntry) {
+      pendingExportSubtitles.delete(subtitleToken);
+      await unlink(subtitleEntry.filePath).catch(() => undefined);
+    }
+    if (voiceEntry) {
+      pendingExportVoices.delete(voiceToken);
+      await unlink(voiceEntry.filePath).catch(() => undefined);
+    }
+    if (musicEntry) {
+      pendingExportMusic.delete(musicToken);
+      await unlink(musicEntry.filePath).catch(() => undefined);
+    }
+    if (logoEntry) {
+      pendingExportLogos.delete(logoToken);
+      await unlink(logoEntry.filePath).catch(() => undefined);
+    }
+    res.status(503).json({
+      success: false,
+      error: 'ဒီ Server မှာ FFmpeg သို့မဟုတ် FFprobe မတပ်ဆင်ရသေးပါ။ Video ကို Upload မလုပ်မီ Hosting Server နှစ်ခုလုံးကို install လုပ်ပေးရန် လိုအပ်ပါတယ်။'
+    });
+    return;
+  }
+
+  const jobId = randomUUID();
+  const inputPath = join(tmpdir(), `recapforge-export-${jobId}-input`);
+  const outputPath = join(tmpdir(), `recapforge-export-${jobId}.${extension}`);
+  let watermarkTextPath = '';
+  let receivedBytes = 0;
+
+  try {
+    const sizeGuard = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        receivedBytes += chunk.length;
+        if (receivedBytes > MAX_VIDEO_SIZE) {
+          callback(new Error('Video ဖိုင်အရွယ်အစား 2GB ထက် ကျော်နေပါတယ်။'));
+          return;
+        }
+        callback(null, chunk);
+      }
+    });
+    await pipeline(req, sizeGuard, createWriteStream(inputPath));
+    if (receivedBytes <= 0) throw new Error('Export လုပ်ရန် Video ဖိုင် မရရှိပါ။');
+
+    const height = resolution === '720p' ? 720 : 1080;
+    const width = height * (platform === 'tiktok' || platform === 'shorts' ? 9 / 16 : 16 / 9);
+    const targetWidth = Math.round(width / 2) * 2;
+    const targetHeight = height;
+    const readNumber = (name: string, fallback: number, min: number, max: number) => {
+      const raw = Number(req.headers[name] ?? fallback);
+      return Number.isFinite(raw) ? Math.min(max, Math.max(min, raw)) : fallback;
+    };
+    const brightness = readNumber('x-effect-brightness', 100, 0, 200);
+    const contrast = readNumber('x-effect-contrast', 100, 0, 200);
+    const saturation = readNumber('x-effect-saturation', 100, 0, 200);
+    const musicVolume = readNumber('x-music-volume', 15, 0, 100) / 100;
+    const blur = readNumber('x-effect-blur', 0, 0, 20);
+    const rotation = readNumber('x-effect-rotation', 0, 0, 270);
+    const flipHorizontal = String(req.headers['x-effect-flip-horizontal'] || 'false') === 'true';
+    const flipVertical = String(req.headers['x-effect-flip-vertical'] || 'false') === 'true';
+    const zoom = readNumber('x-effect-zoom', 100, 50, 300) / 100;
+    const positionX = readNumber('x-effect-position-x', 0, -200, 200) * (targetWidth / 1920);
+    const positionY = readNumber('x-effect-position-y', 0, -200, 200) * (targetHeight / 1080);
+    const watermarkEnabled = String(req.headers['x-effect-watermark-enabled'] || 'false') === 'true';
+    const encodedWatermarkText = String(req.headers['x-effect-watermark-text'] || '');
+    let decodedWatermarkText = encodedWatermarkText;
+    try { decodedWatermarkText = decodeURIComponent(encodedWatermarkText); } catch { /* Keep safe encoded input. */ }
+    const watermarkText = decodedWatermarkText.replace(/[\\r\\n\\u0000-\\u001f]/g, ' ').trim().slice(0, 120);
+    const watermarkPosition = String(req.headers['x-effect-watermark-position'] || 'bottom-right');
+    const watermarkOpacity = readNumber('x-effect-watermark-opacity', 70, 0, 100) / 100;
+
+    const videoFilters: string[] = [];
+    if (rotation === 90) videoFilters.push('transpose=1');
+    else if (rotation === 180) videoFilters.push('hflip', 'vflip');
+    else if (rotation === 270) videoFilters.push('transpose=2');
+    if (flipHorizontal) videoFilters.push('hflip');
+    if (flipVertical) videoFilters.push('vflip');
+    videoFilters.push(`eq=brightness=${(brightness - 100) / 100}:contrast=${contrast / 100}:saturation=${saturation / 100}`);
+    if (blur > 0) videoFilters.push(`boxblur=${Math.max(1, Math.round(blur / 2))}:1`);
+    videoFilters.push(`scale=${targetWidth}:${targetHeight}:force_original_aspect_ratio=increase`);
+    if (zoom === 1) {
+      videoFilters.push(`crop=${targetWidth}:${targetHeight}:x=max(0\\,min(iw-ow\\,(iw-ow)/2-${positionX.toFixed(2)})):y=max(0\\,min(ih-oh\\,(ih-oh)/2-${positionY.toFixed(2)}))`);
+    }
+    if (zoom !== 1) {
+      videoFilters.push(
+        `scale=trunc(${targetWidth}*${zoom}/2)*2:trunc(${targetHeight}*${zoom}/2)*2`,
+        `pad=max(iw,${targetWidth}):max(ih,${targetHeight}):(ow-iw)/2:(oh-ih)/2`,
+        `crop=${targetWidth}:${targetHeight}:x=max(0\\,min(iw-ow\\,(iw-ow)/2-${positionX.toFixed(2)})):y=max(0\\,min(ih-oh\\,(ih-oh)/2-${positionY.toFixed(2)}))`
+      );
+    }
+    if (subtitleEntry) {
+      const subtitlePath = subtitleEntry.filePath.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
+      const style = subtitleEntry.appearance;
+      const rgb = style.fontColor.slice(1);
+      const assColor = `&H00${rgb.slice(4, 6)}${rgb.slice(2, 4)}${rgb.slice(0, 2)}`.toUpperCase();
+      const alignment = style.position === 'top' ? 8 : style.position === 'center' ? 5 : 2;
+      const borderStyle = style.background ? 3 : 1;
+      const outline = style.background ? 0 : style.outline ? 2 : 0;
+      const shadow = !style.background && style.outline ? 1 : 0;
+      const fontSize = Math.max(12, Math.round(style.fontSize * 0.85));
+      videoFilters.push(`subtitles='${subtitlePath}':force_style='Fontname=Noto Sans Myanmar,FontSize=${fontSize},PrimaryColour=${assColor},OutlineColour=&H00000000,BackColour=&H80000000,BorderStyle=${borderStyle},Outline=${outline},Shadow=${shadow},Alignment=${alignment},MarginV=18'`);
+    }
+    if (watermarkEnabled && watermarkText) {
+      watermarkTextPath = join(tmpdir(), `recapforge-watermark-${jobId}.txt`);
+      await writeFile(watermarkTextPath, watermarkText, 'utf8');
+      const escapedTextPath = watermarkTextPath.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
+      const position = ({
+        'top-left': 'x=32:y=32',
+        'top-right': 'x=w-tw-32:y=32',
+        'bottom-left': 'x=32:y=h-th-32',
+        'bottom-right': 'x=w-tw-32:y=h-th-32'
+      } as Record<string, string>)[watermarkPosition] || 'x=w-tw-32:y=h-th-32';
+      videoFilters.push(`drawtext=textfile='${escapedTextPath}':font='Noto Sans Myanmar':fontcolor=white@${watermarkOpacity.toFixed(2)}:fontsize=h*0.035:${position}:shadowcolor=black@0.65:shadowx=2:shadowy=2`);
+    }
+    videoFilters.push('setsar=1', 'fps=30');
+    const filter = videoFilters.join(',');
+    const logoOpacity = readNumber('x-logo-opacity', 85, 0, 100) / 100;
+    const logoPosition = String(req.headers['x-logo-position'] || 'bottom-right');
+    const videoCodec = format === 'mp4' ? 'libx264' : 'libvpx-vp9';
+    const audioCodec = format === 'mp4' ? 'aac' : 'libopus';
+    const crf = format === 'mp4'
+      ? (quality === 'high' ? '20' : '25')
+      : (quality === 'high' ? '30' : '36');
+    const sourceHasAudio = (voiceEntry || musicEntry) ? await hasAudioStream(inputPath) : false;
+    const audioInputs: string[] = [];
+    const audioFilters: string[] = [];
+    let nextAudioInput = 1;
+    if (voiceEntry) {
+      audioInputs.push('-i', voiceEntry.filePath);
+      audioFilters.push(`[${nextAudioInput}:a:0]volume=1.0[voice]`);
+      nextAudioInput += 1;
+    }
+    if (musicEntry) {
+      audioInputs.push('-stream_loop', '-1', '-i', musicEntry.filePath);
+      audioFilters.push(`[${nextAudioInput}:a:0]volume=${musicVolume.toFixed(2)}[music]`);
+      if (voiceEntry) {
+        // Narration is used by both the sidechain detector and final mix.
+        // Split it explicitly so the filtergraph has no multiply-consumed output.
+        audioFilters.push('[voice]asplit=2[voice_sc][voice_mix]');
+        audioFilters.push('[music][voice_sc]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=500[ducked]');
+      }
+    }
+    const mixLabels: string[] = [];
+    if (sourceHasAudio) {
+      audioFilters.unshift('[0:a:0]volume=0.25[original]');
+      mixLabels.push('[original]');
+    }
+    if (voiceEntry) mixLabels.push(musicEntry ? '[voice_mix]' : '[voice]');
+    if (musicEntry) mixLabels.push(voiceEntry ? '[ducked]' : '[music]');
+    if (mixLabels.length > 1) {
+      audioFilters.push(`${mixLabels.join('')}amix=inputs=${mixLabels.length}:duration=longest:dropout_transition=2[aout]`);
+    }
+    const audioMixFilter = audioFilters.join(';');
+    const hasAdditionalAudio = Boolean(voiceEntry || musicEntry);
+    const logoInputIndex = 1 + (voiceEntry ? 1 : 0) + (musicEntry ? 1 : 0);
+    const hasLogo = Boolean(logoEntry);
+    const logoX = logoPosition.endsWith('left') ? '24' : 'W-w-24';
+    const logoY = logoPosition.startsWith('top') ? '24' : 'H-h-24';
+    const logoFilter = hasLogo
+      ? `[0:v]${filter}[base];[${logoInputIndex}:v:0]scale=w='min(iw, min(${targetWidth}*0.22, ${targetHeight}*0.22*dar))':h='min(ih, min(${targetHeight}*0.22, ${targetWidth}*0.22/dar))':force_original_aspect_ratio=decrease,format=rgba,colorchannelmixer=aa=${logoOpacity.toFixed(2)}[logo];[base][logo]overlay=${logoX}:${logoY}:format=auto[vout]`
+      : '';
+    const complexFilters = [logoFilter, audioMixFilter].filter(Boolean).join(';');
+    const args = [
+      '-y', '-i', inputPath,
+      ...audioInputs,
+      ...(hasLogo ? ['-i', logoEntry!.filePath] : []),
+      '-t', String(durationMinutes * 60),
+      ...(hasLogo ? ['-filter_complex', complexFilters, '-map', '[vout]'] : ['-vf', filter, '-map', '0:v:0']),
+      ...(hasAdditionalAudio ? [
+        ...(!hasLogo ? ['-filter_complex', audioMixFilter] : []),
+        '-map', mixLabels.length === 1 ? mixLabels[0] : '[aout]'
+      ] : ['-map', '0:a?']),
+      '-c:v', videoCodec,
+      '-crf', crf,
+      ...(format === 'mp4' ? ['-preset', 'veryfast'] : ['-deadline', 'good', '-cpu-used', '2']),
+      '-c:a', audioCodec,
+      '-b:a', '128k',
+      ...(format === 'mp4' ? ['-movflags', '+faststart'] : []),
+      outputPath
+    ];
+
+    await runFfmpeg(args);
+    const outputStats = await stat(outputPath);
+    if (!outputStats.size) throw new Error('FFmpeg က ဗလာဖိုင် ထုတ်ပေးထားပါတယ်။');
+
+    res.setHeader('Content-Type', format === 'mp4' ? 'video/mp4' : 'video/webm');
+    res.setHeader('Content-Length', String(outputStats.size));
+    res.setHeader('Content-Disposition', `attachment; filename="recapforge-${safeFileName(project.name)}.${extension}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    await pipeline(createReadStream(outputPath), res);
+  } catch (error) {
+    console.error('FFmpeg export failed:', error);
+    if (!res.headersSent) {
+      const message = error instanceof Error ? error.message : 'Video Export မအောင်မြင်ပါ။';
+      res.status(message.includes('FFmpeg ကို Backend') ? 503 : 400)
+        .json({ success: false, error: message });
+    } else {
+      res.destroy(error instanceof Error ? error : undefined);
+    }
+  } finally {
+    await Promise.all([inputPath, outputPath, watermarkTextPath].filter(Boolean).map((path) => unlink(path).catch(() => undefined)));
+    if (subtitleEntry) {
+      pendingExportSubtitles.delete(subtitleToken);
+      await unlink(subtitleEntry.filePath).catch(() => undefined);
+    }
+    if (voiceEntry) {
+      pendingExportVoices.delete(voiceToken);
+      await unlink(voiceEntry.filePath).catch(() => undefined);
+    }
+    if (musicEntry) {
+      pendingExportMusic.delete(musicToken);
+      await unlink(musicEntry.filePath).catch(() => undefined);
+    }
+    if (logoEntry) {
+      pendingExportLogos.delete(logoToken);
+      await unlink(logoEntry.filePath).catch(() => undefined);
+    }
+  }
+});
+
+// ======================================================
 // API INFORMATION
 // ======================================================
 
@@ -1079,6 +1976,8 @@ app.get('/api', (_req: Request, res: Response) => {
     endpoints: [
       'GET /api/health',
       'GET /api/ai/status',
+      'POST /api/voice/generate (authenticated MP3)',
+      'POST /api/projects/:id/export (FFmpeg video render)',
       'POST /api/ai/extract-original-script',
       'GET /api/ai/extract-original-script/:jobId',
       'POST /api/ai/generate-script (disabled)',
@@ -1110,7 +2009,7 @@ app.get('/api/projects', (_req: Request, res: Response) => {
 // ======================================================
 
 app.get('/api/projects/:id', (req: Request, res: Response) => {
-  const project = findProject(req.params.id);
+  const project = findProject(String(req.params.id));
 
   if (!project) {
     res.status(404).json({
@@ -1177,7 +2076,7 @@ app.post('/api/projects', (req: Request, res: Response) => {
 // ======================================================
 
 app.put('/api/projects/:id', (req: Request, res: Response) => {
-  const project = findProject(req.params.id);
+  const project = findProject(String(req.params.id));
 
   if (!project) {
     res.status(404).json({
@@ -1246,7 +2145,7 @@ app.put('/api/projects/:id', (req: Request, res: Response) => {
 app.post(
   '/api/projects/:id/video',
   (req: Request, res: Response) => {
-    const project = findProject(req.params.id);
+    const project = findProject(String(req.params.id));
 
     if (!project) {
       res.status(404).json({
@@ -1310,7 +2209,7 @@ app.delete(
   '/api/projects/:id',
   (req: Request, res: Response) => {
     const index = projects.findIndex(
-      (project) => project.id === req.params.id
+      (project) => project.id === String(req.params.id)
     );
 
     if (index === -1) {
@@ -1353,6 +2252,7 @@ app.get('/api/history', (_req: Request, res: Response) => {
 
 app.delete('/api/history', (_req: Request, res: Response) => {
   history.length = 0;
+  savePersistentState();
 
   res.json({
     success: true,
@@ -1397,8 +2297,12 @@ app.use((
 // START SERVER
 // ======================================================
 
-app.listen(PORT, '0.0.0.0', () => {
+const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(
     `RecapForge API running on port ${PORT}`
   );
 });
+
+// Large movie uploads can take longer than Node's default request timeout.
+server.requestTimeout = 30 * 60 * 1000;
+server.timeout = 30 * 60 * 1000;
