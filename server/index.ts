@@ -964,6 +964,57 @@ app.get('/api/ai/status', (_req: Request, res: Response) => {
 });
 
 // ======================================================
+// MEDIA RUNTIME CAPABILITY CHECK
+// Public diagnostic only; reports availability, never exposes environment values.
+// ======================================================
+
+function inspectCommand(command: string, args: string[]): Promise<{ available: boolean; output: string }> {
+  return new Promise((resolve) => {
+    let output = '';
+    let settled = false;
+    const finish = (available: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve({ available, output: output.slice(0, 12000) });
+    };
+    let child;
+    try {
+      child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch {
+      finish(false);
+      return;
+    }
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => { output += chunk; });
+    child.stderr.on('data', (chunk: string) => { output += chunk; });
+    child.once('error', () => finish(false));
+    child.once('close', (code) => finish(code === 0));
+  });
+}
+
+app.get('/api/health/media', async (_req: Request, res: Response) => {
+  const [ffmpeg, ffprobe, filters, myanmarFont] = await Promise.all([
+    inspectCommand('ffmpeg', ['-version']),
+    inspectCommand('ffprobe', ['-version']),
+    inspectCommand('ffmpeg', ['-hide_banner', '-filters']),
+    inspectCommand('fc-match', ['-f', '%{family}\\n', 'Noto Sans Myanmar'])
+  ]);
+  const filterText = filters.output;
+  const fontFamily = myanmarFont.output.trim().split('\\n')[0] || '';
+  res.json({
+    success: true,
+    ffmpeg: ffmpeg.available,
+    ffprobe: ffprobe.available,
+    subtitlesFilter: filters.available && /\\bsubtitles\\b/.test(filterText),
+    drawtextFilter: filters.available && /\\bdrawtext\\b/.test(filterText),
+    sidechaincompressFilter: filters.available && /\\bsidechaincompress\\b/.test(filterText),
+    myanmarFont: myanmarFont.available && /Noto Sans Myanmar/i.test(fontFamily),
+    fontFamily: fontFamily || null
+  });
+});
+
+// ======================================================
 // SINGLE-OWNER PASSWORD AUTHENTICATION
 const SESSION_COOKIE = 'recapforge_session';
 const SESSION_MAX_AGE_SECONDS = 12 * 60 * 60;
