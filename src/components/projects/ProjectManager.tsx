@@ -4,7 +4,6 @@ import {
   FolderPlus,
   Film,
   Upload,
-  Plus,
   Search,
   Pencil,
   Trash2,
@@ -541,61 +540,22 @@ export default function ProjectManager({
           </div>
 
           {videoImporting && (
-            <div
-              className="pm-video-import-progress"
-              role="status"
-              aria-live="polite"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '16px',
-                margin: '16px 0',
-                padding: '16px',
-                borderRadius: '14px',
-                background: 'rgba(124, 92, 255, 0.10)',
-                border: '1px solid rgba(124, 92, 255, 0.28)',
-              }}
-            >
+            <div className="pm-video-import-progress" role="status" aria-live="polite">
+              <div className="pm-video-import-progress-heading">
+                <strong>Video ထည့်သွင်းနေပါတယ်</strong>
+                <span>{videoImportProgress}%</span>
+              </div>
               <div
+                className="pm-video-import-progress-track"
                 role="progressbar"
                 aria-label="Video import progress"
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={videoImportProgress}
-                style={{
-                  width: '66px',
-                  height: '66px',
-                  flex: '0 0 66px',
-                  borderRadius: '50%',
-                  display: 'grid',
-                  placeItems: 'center',
-                  background: `conic-gradient(#8b6cff ${videoImportProgress * 3.6}deg, rgba(139,108,255,.18) 0deg)`,
-                  transition: 'background 250ms ease',
-                }}
               >
-                <div style={{
-                  width: '52px',
-                  height: '52px',
-                  borderRadius: '50%',
-                  display: 'grid',
-                  placeItems: 'center',
-                  background: '#15151f',
-                  color: '#fff',
-                  fontSize: '14px',
-                  fontWeight: 700,
-                  fontVariantNumeric: 'tabular-nums',
-                }}>
-                  {videoImportProgress}%
-                </div>
+                <span style={{ width: `${videoImportProgress}%` }} />
               </div>
-              <div style={{ minWidth: 0 }}>
-                <strong style={{ display: 'block', color: '#fff', marginBottom: '5px' }}>
-                  Video ထည့်သွင်းနေပါတယ်
-                </strong>
-                <span style={{ color: '#b9b5ca', fontSize: '13px' }}>
-                  {videoImportStage}
-                </span>
-              </div>
+              <p>{videoImportStage}</p>
             </div>
           )}
 
@@ -634,40 +594,73 @@ export default function ProjectManager({
               </div>
             </div>
           ) : activeProject.videoName ? (
-            <div className="pm-upload-box">
-              <FileVideo size={40} />
+            <div
+              className="pm-upload-box pm-upload-dropzone"
+              role="button"
+              tabIndex={loading ? -1 : 0}
+              aria-label="Select the saved video again"
+              aria-disabled={loading}
+              onClick={openFilePicker}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  openFilePicker();
+                }
+              }}
+            >
+              <FileVideo size={36} />
               <h3>{activeProject.videoName}</h3>
-
-              <p>
-                Previously imported video information is saved.
-                Select the video again to preview it.
-              </p>
-
-              <button
-                className="pm-primary-button"
-                onClick={openFilePicker}
-                disabled={loading}
-              >
-                <Upload size={17} />
-                Select Video Again
-              </button>
+              <p>သိမ်းထားသော Video ကို Preview ကြည့်ရန် ထပ်ရွေးပါ</p>
+              <span className="pm-upload-select-label">
+                {loading ? 'Please Wait...' : 'Select Video Again'}
+              </span>
             </div>
           ) : (
-            <div className="pm-upload-box">
+            <div
+              className="pm-upload-box pm-upload-dropzone"
+              role="button"
+              tabIndex={loading ? -1 : 0}
+              aria-label="Select or drop a movie video"
+              aria-disabled={loading}
+              onClick={openFilePicker}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  openFilePicker();
+                }
+              }}
+              onDragOver={(event) => {
+                event.preventDefault();
+                event.currentTarget.classList.add('is-dragging');
+              }}
+              onDragLeave={(event) => {
+                event.currentTarget.classList.remove('is-dragging');
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                event.currentTarget.classList.remove('is-dragging');
+                const file = event.dataTransfer.files?.[0];
+                if (!file || loading || !activeProject) return;
+                const transfer = new DataTransfer();
+                transfer.items.add(file);
+                if (fileInputRef.current) {
+                  fileInputRef.current.files = transfer.files;
+                  void handleVideoSelect({
+                    target: fileInputRef.current,
+                    currentTarget: fileInputRef.current
+                  } as React.ChangeEvent<HTMLInputElement>);
+                }
+              }}
+            >
               <span className="pm-upload-plus" aria-hidden="true">
-                <Plus size={25} strokeWidth={2.5} />
+                <Upload size={25} strokeWidth={2.2} />
               </span>
               <h3>Choose Movie Video</h3>
-
-              <p>MP4 · MOV · MKV · WebM</p>
-
-              <button
-                className="pm-primary-button pm-upload-select-button"
-                onClick={openFilePicker}
-                disabled={loading}
-              >
+              <p>ဒီဘောင်ကိုနှိပ်ပါ၊ သို့မဟုတ် Video ဖိုင်ကို ဒီနေရာသို့ ဆွဲထည့်ပါ</p>
+              <span className="pm-upload-formats">MP4 · MOV · MKV · WebM</span>
+              <span className="pm-upload-select-label">
                 {loading ? 'Please Wait...' : 'Select Video'}
-              </button>
+              </span>
             </div>
           )}
         </section>
