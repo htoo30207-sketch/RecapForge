@@ -1552,6 +1552,29 @@ app.post('/api/projects/:id/export-subtitles', async (req: Request, res: Respons
 const pendingExportVoices = new Map<string, { projectId: string; filePath: string; createdAt: number }>();
 const pendingExportMusic = new Map<string, { projectId: string; filePath: string; createdAt: number }>();
 const pendingExportLogos = new Map<string, { projectId: string; filePath: string; createdAt: number; contentType: string }>();
+type PendingExportDownload = {
+  projectId: string;
+  filePath: string;
+  fileName: string;
+  contentType: string;
+  size: number;
+  createdAt: number;
+};
+const pendingExportDownloads = new Map<string, PendingExportDownload>();
+const EXPORT_DOWNLOAD_TTL_MS = 2 * 60 * 60 * 1000;
+
+function cleanupExpiredExportDownloads(now = Date.now()): void {
+  for (const [token, entry] of pendingExportDownloads) {
+    if (now - entry.createdAt > EXPORT_DOWNLOAD_TTL_MS) {
+      pendingExportDownloads.delete(token);
+      void unlink(entry.filePath).catch(() => undefined);
+    }
+  }
+}
+
+const exportDownloadCleanupTimer = setInterval(cleanupExpiredExportDownloads, 15 * 60 * 1000);
+exportDownloadCleanupTimer.unref();
+
 const MAX_EXPORT_VOICE_SIZE = 100 * 1024 * 1024;
 
 app.post('/api/projects/:id/export-voice', async (req: Request, res: Response) => {
@@ -1863,6 +1886,7 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
   const outputPath = join(tmpdir(), `recapforge-export-${jobId}.${extension}`);
   let watermarkTextPath = '';
   let receivedBytes = 0;
+  let keepOutputFile = false;
 
   try {
     const sizeGuard = new Transform({
@@ -2043,11 +2067,29 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     }
     console.log(`Video export verified: job=${jobId}, bytes=${outputStats.size}, duration=${durationSeconds.toFixed(2)}s, container=${formatNames.join(',')}`);
 
-    res.setHeader('Content-Type', format === 'mp4' ? 'video/mp4' : 'video/webm');
-    res.setHeader('Content-Length', String(outputStats.size));
-    res.setHeader('Content-Disposition', `attachment; filename="recapforge-${safeFileName(project.name)}.${extension}"`);
-    res.setHeader('Cache-Control', 'no-store');
-    await pipeline(createReadStream(outputPath), res);
+    cleanupExpiredExportDownloads();
+    const downloadToken = randomUUID();
+    const downloadFileName = `recapforge-${safeFileName(project.name)}.${extension}`;
+    const contentType = format === 'mp4' ? 'video/mp4' : 'video/webm';
+    pendingExportDownloads.set(downloadToken, {
+      projectId: project.id,
+      filePath: outputPath,
+      fileName: downloadFileName,
+      contentType,
+      size: outputStats.size,
+      createdAt: Date.now()
+    });
+    keepOutputFile = true;
+    console.log(`Video export ready for download: job=${jobId}, token=${downloadToken}, bytes=${outputStats.size}`);
+    res.status(201).json({
+      success: true,
+      downloadToken,
+      downloadUrl: `/api/projects/${encodeURIComponent(project.id)}/export-download/${downloadToken}`,
+      fileName: downloadFileName,
+      contentType,
+      bytes: outputStats.size,
+      durationSeconds
+    });
   } catch (error) {
     console.error(`FFmpeg export failed: job=${jobId}`, error);
     if (!res.headersSent) {
@@ -2058,7 +2100,8 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
       res.destroy(error instanceof Error ? error : undefined);
     }
   } finally {
-    await Promise.all([inputPath, outputPath, watermarkTextPath].filter(Boolean).map((path) => unlink(path).catch(() => undefined)));
+    await Promise.all([inputPath, watermarkTextPath].filter(Boolean).map((path) => unlink(path).catch(() => undefined)));
+    if (!keepOutputFile) await unlink(outputPath).catch(() => undefined);
     if (subtitleEntry) {
       pendingExportSubtitles.delete(subtitleToken);
       await unlink(subtitleEntry.filePath).catch(() => undefined);
@@ -2074,6 +2117,98 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     if (logoEntry) {
       pendingExportLogos.delete(logoToken);
       await unlink(logoEntry.filePath).catch(() => undefined);
+    }
+  }
+});
+
+// ======================================================
+// STREAM VERIFIED EXPORT FILES TO THE BROWSER
+// Supports normal downloads, HEAD checks, and resumable byte-range requests.
+// ======================================================
+
+app.get('/api/projects/:id/export-download/:token', async (req: Request, res: Response) => {
+  cleanupExpiredExportDownloads();
+  const projectId = String(req.params.id);
+  const token = String(req.params.token);
+  const entry = pendingExportDownloads.get(token);
+
+  if (!entry || entry.projectId !== projectId) {
+    res.status(404).json({ success: false, error: 'Download ဖိုင် သက်တမ်းကုန်သွားပါပြီ။ Video ကို ပြန် Export လုပ်ပါ။' });
+    return;
+  }
+
+  try {
+    const currentStats = await stat(entry.filePath);
+    if (!currentStats.isFile() || currentStats.size !== entry.size || currentStats.size <= 0) {
+      throw new Error('Export file is missing or incomplete.');
+    }
+  } catch {
+    pendingExportDownloads.delete(token);
+    await unlink(entry.filePath).catch(() => undefined);
+    res.status(410).json({ success: false, error: 'Download ဖိုင်ကို Server မှာ မတွေ့တော့ပါ။ Video ကို ပြန် Export လုပ်ပါ။' });
+    return;
+  }
+
+  let start = 0;
+  let end = entry.size - 1;
+  let statusCode = 200;
+  const rangeHeader = req.headers.range;
+
+  if (rangeHeader) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+    if (!match || (!match[1] && !match[2])) {
+      res.setHeader('Content-Range', `bytes */${entry.size}`);
+      res.status(416).end();
+      return;
+    }
+
+    if (!match[1]) {
+      const suffixLength = Number(match[2]);
+      if (!Number.isSafeInteger(suffixLength) || suffixLength <= 0) {
+        res.setHeader('Content-Range', `bytes */${entry.size}`);
+        res.status(416).end();
+        return;
+      }
+      start = Math.max(0, entry.size - suffixLength);
+    } else {
+      start = Number(match[1]);
+      if (match[2]) end = Math.min(entry.size - 1, Number(match[2]));
+    }
+
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
+        start < 0 || start >= entry.size || end < start) {
+      res.setHeader('Content-Range', `bytes */${entry.size}`);
+      res.status(416).end();
+      return;
+    }
+    statusCode = 206;
+  }
+
+  res.setHeader('Content-Type', entry.contentType);
+  res.setHeader('Content-Length', String(end - start + 1));
+  res.setHeader('Content-Disposition', `attachment; filename="${entry.fileName}"`);
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (statusCode === 206) {
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${entry.size}`);
+  }
+  res.status(statusCode);
+
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+
+  try {
+    await pipeline(createReadStream(entry.filePath, { start, end }), res);
+    console.log(`Export download completed: token=${token}, bytes=${end - start + 1}, range=${statusCode === 206}`);
+  } catch (error) {
+    console.error(`Export download stream failed: token=${token}`, error);
+    if (!res.headersSent) {
+      res.status(500).json({ success: false, error: 'MP4 Download ပို့မရပါ။ ပြန်ကြိုးစားပါ။' });
+    } else {
+      res.destroy(error instanceof Error ? error : undefined);
     }
   }
 });
