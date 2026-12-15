@@ -623,27 +623,71 @@ export default function ScriptStudio({
     }
   }
 
-  function applyMatchingTranslationsToScenes() {
+  function applyTimestampMatchedTranslationsToScenes() {
     if (!project || !validScenes.length || !Object.keys(importedTranslations).length) {
       setMessage('Scene များနှင့် Import လုပ်ထားသော ဘာသာပြန်စာသားများ လိုအပ်ပါတယ်။');
       return;
     }
-    const sceneIds = new Set(validScenes.map((scene) => scene.id));
-    const matchingIds = Object.keys(importedTranslations).filter((id) => sceneIds.has(id));
-    const safeIds = matchingIds.filter((id) => !(scripts[id] || '').trim());
-    if (!safeIds.length) {
-      setMessage(matchingIds.length
-        ? 'ID ကိုက်ညီပေမယ့် ရှိပြီးသား Scene Script များကို မပြောင်းလဲထားပါ။'
-        : 'Original Script ID နဲ့ Scene ID တူညီတာ မရှိပါ။ အစဉ်လိုက် အလိုအလျောက် မချိတ်ဆက်ပါ။');
+
+    const grouped = new Map<string, Array<{ start: number; text: string }>>();
+    let skipped = 0;
+
+    for (const original of originalItems) {
+      const translated = importedTranslations[original.id];
+      if (!translated || typeof original.start !== 'number' ||
+          typeof original.end !== 'number' || original.end <= original.start) {
+        if (translated) skipped += 1;
+        continue;
+      }
+
+      // Only map a source line when its complete time range belongs to
+      // exactly one detected scene. Never guess by list order or partial overlap.
+      const matches = validScenes.filter(
+        (scene) => original.start! >= scene.start && original.end! <= scene.end
+      );
+      if (matches.length !== 1) {
+        skipped += 1;
+        continue;
+      }
+
+      const sceneId = matches[0].id;
+      const items = grouped.get(sceneId) || [];
+      items.push({ start: original.start, text: translated });
+      grouped.set(sceneId, items);
+    }
+
+    const nextScripts = { ...scripts };
+    let applied = 0;
+    let protectedExisting = 0;
+
+    for (const [sceneId, items] of grouped) {
+      if ((scripts[sceneId] || '').trim()) {
+        protectedExisting += items.length;
+        continue;
+      }
+      nextScripts[sceneId] = items
+        .sort((a, b) => a.start - b.start)
+        .map((item) => item.text)
+        .join('\\n');
+      applied += items.length;
+    }
+
+    if (!applied) {
+      setMessage(
+        protectedExisting
+          ? `မူရင်း Scene Script ရှိပြီးသားဖြစ်လို့ ${protectedExisting} ခုကို မအစားထိုးပါ။ Timestamp အပြည့်အဝကိုက်ညီတဲ့ အသစ်ထည့်စရာ မရှိပါ။`
+          : `Timestamp အပြည့်အဝ ကိုက်ညီတဲ့ Scene မတွေ့ပါ။ ${skipped} ခုကို မချိတ်ဆက်ဘဲ ထားခဲ့ပါတယ်။`
+      );
       return;
     }
-    const nextScripts = { ...scripts };
-    safeIds.forEach((id) => { nextScripts[id] = importedTranslations[id]; });
+
     try {
       persistScripts(nextScripts);
-      setMessage(`${safeIds.length} ခုကို တူညီတဲ့ ID အလိုက် Scene Script ထဲ ထည့်ပြီးပါပြီ။ ရှိပြီးသား Script များကို မပြောင်းလဲပါ။`);
+      setMessage(
+        `Timestamp အပြည့်အဝကိုက်ညီတဲ့ ဘာသာပြန် ${applied} ခုကို Scene Script ထဲ ထည့်ပြီးပါပြီ။ မကိုက်ညီတဲ့ ${skipped} ခုကို ကျော်ထားပြီး ရှိပြီးသား Script ${protectedExisting} ခုကို မပြောင်းလဲပါ။`
+      );
     } catch {
-      setMessage('ကိုက်ညီတဲ့ Scene Script များ သိမ်းဆည်းရာမှာ အမှားဖြစ်နေပါတယ်။');
+      setMessage('Scene Script သိမ်းဆည်းရာမှာ အမှားဖြစ်နေပါတယ်။');
     }
   }
 
@@ -1024,14 +1068,14 @@ export default function ScriptStudio({
           <button
             className="primary-button"
             type="button"
-            onClick={applyMatchingTranslationsToScenes}
+            onClick={applyTimestampMatchedTranslationsToScenes}
             disabled={!Object.keys(importedTranslations).length || !validScenes.length || extracting}
             style={{ width: '100%', marginTop: '10px' }}
           >
-            Apply exact matching IDs to Scene Scripts
+            Apply timestamp-matched translations to Scene Scripts
           </button>
           <p className="setting-note">
-            ID တိတိကျကျ တူညီတဲ့ Scene များကိုသာ ချိတ်ဆက်ပါမယ်။ ID မတူရင် အစဉ်လိုက် မခန့်မှန်းပါ။ ရှိပြီးသား Burmese Script ကိုလည်း အစားမထိုးပါ။
+            Original Script စာသားတစ်ကြောင်းလုံး၏ Timestamp ကို Scene တစ်ခုတည်းအတွင်း အပြည့်အဝပါဝင်မှသာ ချိတ်ဆက်ပါမယ်။ အစဉ်လိုက်မခန့်မှန်းဘဲ ရှိပြီးသား Script ကိုလည်း မအစားထိုးပါ။
           </p>
           <p className="setting-note">
             {Object.keys(importedTranslations).length} / {originalItems.length} ဘာသာပြန်စာသား သိမ်းထားသည်။
