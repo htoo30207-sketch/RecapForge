@@ -1377,7 +1377,12 @@ app.post(
 // PREPARE SUBTITLE FILE FOR VIDEO EXPORT
 // ======================================================
 
-const pendingExportSubtitles = new Map<string, { projectId: string; filePath: string; createdAt: number }>();
+const pendingExportSubtitles = new Map<string, {
+  projectId: string;
+  filePath: string;
+  createdAt: number;
+  appearance: { fontSize: number; fontColor: string; background: boolean; position: 'top' | 'center' | 'bottom'; outline: boolean };
+}>();
 
 function formatSubtitleTimestamp(seconds: number): string {
   const totalMs = Math.max(0, Math.round(seconds * 1000));
@@ -1415,6 +1420,16 @@ app.post('/api/projects/:id/export-subtitles', async (req: Request, res: Respons
     return;
   }
 
+  const rawAppearance = req.body?.appearance || {};
+  const requestedFontSize = Number(rawAppearance.fontSize ?? 32);
+  const appearance = {
+    fontSize: Number.isFinite(requestedFontSize) ? Math.min(64, Math.max(16, requestedFontSize)) : 32,
+    fontColor: typeof rawAppearance.fontColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(rawAppearance.fontColor) ? rawAppearance.fontColor : '#ffffff',
+    background: rawAppearance.background === true,
+    position: (['top', 'center', 'bottom'].includes(rawAppearance.position) ? rawAppearance.position : 'bottom') as 'top' | 'center' | 'bottom',
+    outline: rawAppearance.outline !== false
+  };
+
   const srt = cues.map((cue: any, index: number) => {
     const text = String(cue.text).replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
     return `${index + 1}\n${formatSubtitleTimestamp(Number(cue.start))} --> ${formatSubtitleTimestamp(Number(cue.end))}\n${text}`;
@@ -1431,7 +1446,7 @@ app.post('/api/projects/:id/export-subtitles', async (req: Request, res: Respons
         void unlink(entry.filePath).catch(() => undefined);
       }
     }
-    pendingExportSubtitles.set(token, { projectId: project.id, filePath, createdAt: now });
+    pendingExportSubtitles.set(token, { projectId: project.id, filePath, createdAt: now, appearance });
     res.status(201).json({ success: true, subtitleToken: token, cueCount: cues.length });
   } catch (error) {
     await unlink(filePath).catch(() => undefined);
@@ -1580,7 +1595,15 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     }
     if (subtitleEntry) {
       const subtitlePath = subtitleEntry.filePath.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
-      videoFilters.push(`subtitles='${subtitlePath}':force_style='Fontname=Noto Sans Myanmar,FontSize=22,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,Alignment=2,MarginV=42'`);
+      const style = subtitleEntry.appearance;
+      const rgb = style.fontColor.slice(1);
+      const assColor = `&H00${rgb.slice(4, 6)}${rgb.slice(2, 4)}${rgb.slice(0, 2)}`.toUpperCase();
+      const alignment = style.position === 'top' ? 8 : style.position === 'center' ? 5 : 2;
+      const borderStyle = style.background ? 3 : 1;
+      const outline = style.background ? 0 : style.outline ? 2 : 0;
+      const shadow = !style.background && style.outline ? 1 : 0;
+      const fontSize = Math.max(12, Math.round(style.fontSize * 0.85));
+      videoFilters.push(`subtitles='${subtitlePath}':force_style='Fontname=Noto Sans Myanmar,FontSize=${fontSize},PrimaryColour=${assColor},OutlineColour=&H00000000,BackColour=&H80000000,BorderStyle=${borderStyle},Outline=${outline},Shadow=${shadow},Alignment=${alignment},MarginV=18'`);
     }
     videoFilters.push('setsar=1', 'fps=30');
     const filter = videoFilters.join(',');
