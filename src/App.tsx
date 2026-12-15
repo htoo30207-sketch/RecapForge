@@ -324,19 +324,31 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
         const data = await response.json().catch(() => ({}));
         throw new Error(data.error || `Video Export မအောင်မြင်ပါ။ HTTP ${response.status}`);
       }
+
+      // The export endpoint returns a short-lived download ticket, not the MP4 bytes.
+      // Keep the browser download as a direct streamed request so large videos do not
+      // have to be buffered into a Blob (which can exhaust mobile browser memory).
+      const exportResult = await response.json().catch(() => null) as
+        | { success?: boolean; downloadUrl?: string; fileName?: string; contentType?: string; bytes?: number }
+        | null;
       const expectedType = settings.format === 'mp4' ? 'video/mp4' : 'video/webm';
-      if (!(response.headers.get('content-type') || '').includes(expectedType)) {
-        throw new Error('Backend မှ မှန်ကန်သော Video ဖိုင် မရရှိပါ။');
+      if (!exportResult?.success || !exportResult.downloadUrl || !exportResult.fileName ||
+          exportResult.contentType !== expectedType ||
+          !Number.isSafeInteger(exportResult.bytes) || Number(exportResult.bytes) <= 0) {
+        throw new Error('Backend မှ Download အချက်အလက် မပြည့်စုံပါ။ Export ကို ပြန်လုပ်ပါ။');
       }
-      const blob = await response.blob();
-      if (!blob.size) throw new Error('ထုတ်ပေးလာသော Video ဖိုင်မှာ ဗလာဖြစ်နေပါတယ်။');
-      const nextUrl = URL.createObjectURL(blob);
-      setExportDownloadUrl((previous) => {
-        if (previous) URL.revokeObjectURL(previous);
-        return nextUrl;
-      });
-      setExportDownloadName(`recapforge-${settings.duration}min.${settings.format}`);
-      setExportNotice(`Video ${settings.duration} မိနစ် Export ပြီးပါပြီ။ ${settings.includeSubtitles ? 'Subtitle များကို Burn-in လုပ်ထားပါတယ်။ ' : ''}${settings.includeVoice ? 'TTS အသံကို မူရင်းအသံနဲ့ ပေါင်းစပ်ထားပါတယ်။ ' : 'မူရင်း Video အသံကို ထိန်းထားပါတယ်။ '}${settings.includeMusic ? 'ရွေးထားသော Background Music ကိုလည်း ထည့်ထားပါတယ်။' : ''}`);
+
+      const downloadUrl = new URL(exportResult.downloadUrl, `${apiUrl.replace(/\\/$/, '')}/`);
+      const expectedDownloadPath = `/api/projects/${encodeURIComponent(activeVideoProject.id)}/export-download/`;
+      if (downloadUrl.origin !== new URL(apiUrl).origin ||
+          !downloadUrl.pathname.startsWith(expectedDownloadPath) ||
+          downloadUrl.pathname.length <= expectedDownloadPath.length) {
+        throw new Error('Backend မှ မမှန်ကန်သော Download Link ရရှိပါတယ်။');
+      }
+
+      setExportDownloadUrl(downloadUrl.toString());
+      setExportDownloadName(exportResult.fileName);
+      setExportNotice(`Video ${settings.duration} မိနစ် Export ပြီးပါပြီ။ ${settings.includeSubtitles ? 'Subtitle များကို Burn-in လုပ်ထားပါတယ်။ ' : ''}${settings.includeVoice ? 'TTS အသံကို မူရင်းအသံနဲ့ ပေါင်းစပ်ထားပါတယ်။ ' : 'မူရင်း Video အသံကို ထိန်းထားပါတယ်။ '}${settings.includeMusic ? 'ရွေးထားသော Background Music ကိုလည်း ထည့်ထားပါတယ်။ ' : ''}Download ခလုတ်ကိုနှိပ်ပြီး MP4 ဖိုင်ကို သိမ်းနိုင်ပါပြီ။`);
     } catch (error) {
       setExportNotice(error instanceof Error ? error.message : 'Video Export မအောင်မြင်ပါ။');
     } finally {
@@ -344,11 +356,8 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
     }
   }
 
-  useEffect(() => {
-    return () => {
-      if (exportDownloadUrl) URL.revokeObjectURL(exportDownloadUrl);
-    };
-  }, [exportDownloadUrl]);
+  // Export download URLs are server endpoints (not object URLs), so the
+  // browser owns the streaming download and no client-side revocation is needed.
 
   async function generateVoice(settings: {
     voice: string;
