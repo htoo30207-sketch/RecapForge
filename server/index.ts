@@ -1461,6 +1461,7 @@ app.post('/api/projects/:id/export-subtitles', async (req: Request, res: Respons
 
 const pendingExportVoices = new Map<string, { projectId: string; filePath: string; createdAt: number }>();
 const pendingExportMusic = new Map<string, { projectId: string; filePath: string; createdAt: number }>();
+const pendingExportLogos = new Map<string, { projectId: string; filePath: string; createdAt: number; contentType: string }>();
 const MAX_EXPORT_VOICE_SIZE = 100 * 1024 * 1024;
 
 app.post('/api/projects/:id/export-voice', async (req: Request, res: Response) => {
@@ -1627,6 +1628,55 @@ app.post('/api/projects/:id/export-music', async (req: Request, res: Response) =
   }
 });
 
+app.post('/api/projects/:id/export-logo', async (req: Request, res: Response) => {
+  const project = findProject(String(req.params.id));
+  if (!project) {
+    res.status(404).json({ success: false, error: 'Project ကို မတွေ့ပါ။' });
+    return;
+  }
+  const contentType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  const extensions: Record<string, string> = {
+    'image/png': 'png',
+    'image/jpeg': 'jpg',
+    'image/webp': 'webp'
+  };
+  const extension = extensions[contentType];
+  if (!extension) {
+    res.status(415).json({ success: false, error: 'Logo အတွက် PNG, JPG သို့မဟုတ် WebP ပုံဖိုင်ကိုသာ အသုံးပြုပါ။' });
+    return;
+  }
+  const token = randomUUID();
+  const filePath = join(tmpdir(), `recapforge-logo-${token}.${extension}`);
+  let receivedBytes = 0;
+  try {
+    const sizeGuard = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        receivedBytes += chunk.length;
+        if (receivedBytes > 20 * 1024 * 1024) {
+          callback(new Error('Logo ဖိုင်အရွယ်အစား 20MB ထက် ကျော်နေပါတယ်။'));
+          return;
+        }
+        callback(null, chunk);
+      }
+    });
+    await pipeline(req, sizeGuard, createWriteStream(filePath));
+    if (!receivedBytes) throw new Error('Logo ပုံဖိုင် မရရှိပါ။');
+    const now = Date.now();
+    for (const [oldToken, entry] of pendingExportLogos) {
+      if (now - entry.createdAt > 30 * 60 * 1000) {
+        pendingExportLogos.delete(oldToken);
+        void unlink(entry.filePath).catch(() => undefined);
+      }
+    }
+    pendingExportLogos.set(token, { projectId: project.id, filePath, createdAt: now, contentType });
+    res.status(201).json({ success: true, logoToken: token, bytes: receivedBytes });
+  } catch (error) {
+    await unlink(filePath).catch(() => undefined);
+    const message = error instanceof Error ? error.message : 'Logo ပုံဖိုင် ပြင်ဆင်မရပါ။';
+    res.status(message.includes('20MB') ? 413 : 400).json({ success: false, error: message });
+  }
+});
+
 app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
   const project = findProject(String(req.params.id));
   if (!project) {
@@ -1645,6 +1695,13 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
   const voiceEntry = voiceToken ? pendingExportVoices.get(voiceToken) : undefined;
   if (voiceToken && (!voiceEntry || voiceEntry.projectId !== project.id)) {
     res.status(400).json({ success: false, error: 'TTS Export Session သက်တမ်းကုန်သွားပါပြီ။ Voice ကို ပြန်ထုတ်ပြီး Export လုပ်ပါ။' });
+    return;
+  }
+
+  const logoToken = String(req.headers['x-logo-token'] || '');
+  const logoEntry = logoToken ? pendingExportLogos.get(logoToken) : undefined;
+  if (logoToken && (!logoEntry || logoEntry.projectId !== project.id)) {
+    res.status(400).json({ success: false, error: 'Logo Export Session သက်တမ်းကုန်သွားပါပြီ။ Logo ကို ပြန်ရွေးပါ။' });
     return;
   }
 
@@ -1699,6 +1756,10 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     if (musicEntry) {
       pendingExportMusic.delete(musicToken);
       await unlink(musicEntry.filePath).catch(() => undefined);
+    }
+    if (logoEntry) {
+      pendingExportLogos.delete(logoToken);
+      await unlink(logoEntry.filePath).catch(() => undefined);
     }
     res.status(503).json({
       success: false,
@@ -1799,6 +1860,8 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     }
     videoFilters.push('setsar=1', 'fps=30');
     const filter = videoFilters.join(',');
+    const logoOpacity = readNumber('x-logo-opacity', 85, 0, 100) / 100;
+    const logoPosition = String(req.headers['x-logo-position'] || 'bottom-right');
     const videoCodec = format === 'mp4' ? 'libx264' : 'libvpx-vp9';
     const audioCodec = format === 'mp4' ? 'aac' : 'libopus';
     const crf = format === 'mp4'
@@ -1835,16 +1898,24 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     }
     const audioMixFilter = audioFilters.join(';');
     const hasAdditionalAudio = Boolean(voiceEntry || musicEntry);
+    const logoInputIndex = 1 + (voiceEntry ? 1 : 0) + (musicEntry ? 1 : 0);
+    const hasLogo = Boolean(logoEntry);
+    const logoX = logoPosition.endsWith('left') ? '24' : 'W-w-24';
+    const logoY = logoPosition.startsWith('top') ? '24' : 'H-h-24';
+    const logoFilter = hasLogo
+      ? `[0:v]${filter}[base];[${logoInputIndex}:v:0]scale=w='min(iw, min(${targetWidth}*0.22, ${targetHeight}*0.22*dar))':h='min(ih, min(${targetHeight}*0.22, ${targetWidth}*0.22/dar))':force_original_aspect_ratio=decrease,format=rgba,colorchannelmixer=aa=${logoOpacity.toFixed(2)}[logo];[base][logo]overlay=${logoX}:${logoY}:format=auto[vout]`
+      : '';
+    const complexFilters = [logoFilter, audioMixFilter].filter(Boolean).join(';');
     const args = [
       '-y', '-i', inputPath,
       ...audioInputs,
+      ...(hasLogo ? ['-i', logoEntry!.filePath] : []),
       '-t', String(durationMinutes * 60),
-      '-vf', filter,
+      ...(hasLogo ? ['-filter_complex', complexFilters, '-map', '[vout]'] : ['-vf', filter, '-map', '0:v:0']),
       ...(hasAdditionalAudio ? [
-        '-filter_complex', audioMixFilter,
-        '-map', '0:v:0',
+        ...(!hasLogo ? ['-filter_complex', audioMixFilter] : []),
         '-map', mixLabels.length === 1 ? mixLabels[0] : '[aout]'
-      ] : ['-map', '0:v:0', '-map', '0:a?']),
+      ] : ['-map', '0:a?']),
       '-c:v', videoCodec,
       '-crf', crf,
       ...(format === 'mp4' ? ['-preset', 'veryfast'] : ['-deadline', 'good', '-cpu-used', '2']),
@@ -1885,6 +1956,10 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     if (musicEntry) {
       pendingExportMusic.delete(musicToken);
       await unlink(musicEntry.filePath).catch(() => undefined);
+    }
+    if (logoEntry) {
+      pendingExportLogos.delete(logoToken);
+      await unlink(logoEntry.filePath).catch(() => undefined);
     }
   }
 });
