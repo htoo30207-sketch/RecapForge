@@ -1,6 +1,6 @@
 
 import express, { Request, Response } from 'express';
-import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
+import { EdgeTTS } from 'node-edge-tts';
 import cors from 'cors';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
@@ -16,7 +16,7 @@ import { unlink, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
-import { Readable, Transform } from 'node:stream';
+import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 const app = express();
@@ -1085,15 +1085,6 @@ const ALLOWED_MYANMAR_VOICES = new Set([
   'my-MM-NilarNeural'
 ]);
 
-function escapeSsmlText(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
-}
-
 function splitTtsText(text: string, maxChunkLength = 2000): string[] {
   const sentences = text.match(/[^။!?]+[။!?]?/gu) || [text];
   const chunks: string[] = [];
@@ -1153,38 +1144,39 @@ app.post('/api/voice/generate', async (req: Request, res: Response) => {
     return;
   }
 
-  const tts = new MsEdgeTTS({
-    connectionTimeoutMs: 15000,
-    synthesisTimeoutMs: 120000
-  });
-
   try {
-    await tts.setMetadata(
-      voice,
-      OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3
-    );
-
     const chunks = splitTtsText(text);
     const prosody = {
       rate: `${Math.round((rate - 1) * 100) >= 0 ? '+' : ''}${Math.round((rate - 1) * 100)}%`,
       pitch: `${pitch >= 0 ? '+' : ''}${pitch}Hz`,
-      volume
+      volume: String(volume)
     };
 
-    const audio = Readable.from((async function* () {
-      for (const chunk of chunks) {
-        const { audioStream } = await tts.toStream(escapeSsmlText(chunk), prosody);
-        for await (const part of audioStream) {
-          yield Buffer.isBuffer(part) ? part : Buffer.from(part);
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Content-Disposition', `inline; filename="recapforge-${voice === 'my-MM-ThihaNeural' ? 'thiha' : 'nilar'}.mp3"`);
+    res.setHeader('Cache-Control', 'no-store');
+
+    for (const chunk of chunks) {
+      const tts = new EdgeTTS({
+        voice,
+        lang: 'my-MM',
+        outputFormat: 'audio-24khz-48kbitrate-mono-mp3',
+        rate: prosody.rate,
+        pitch: prosody.pitch,
+        volume: prosody.volume,
+        timeout: 120000
+      });
+
+      for await (const part of tts.streamAudio(chunk)) {
+        if (Buffer.isBuffer(part)) {
+          if (!res.write(part)) {
+            await new Promise<void>((resolve) => res.once('drain', resolve));
+          }
         }
       }
-    })());
+    }
 
-    const safeVoice = voice === 'my-MM-ThihaNeural' ? 'thiha' : 'nilar';
-    res.setHeader('Content-Type', 'audio/mpeg');
-    res.setHeader('Content-Disposition', `inline; filename="recapforge-${safeVoice}.mp3"`);
-    res.setHeader('Cache-Control', 'no-store');
-    await pipeline(audio, res);
+    res.end();
   } catch (error) {
     console.error('Myanmar TTS generation failed:', error);
     if (!res.headersSent) {
@@ -1195,10 +1187,8 @@ app.post('/api/voice/generate', async (req: Request, res: Response) => {
     } else {
       res.destroy(error instanceof Error ? error : undefined);
     }
-  } finally {
-    tts.close();
   }
-});
+
 
 // ORIGINAL VIDEO TEXT EXTRACTION
 // ======================================================
