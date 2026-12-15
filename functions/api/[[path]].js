@@ -1,7 +1,9 @@
 // Cloudflare Pages same-origin API proxy.
 // Set BACKEND_ORIGIN to the HTTPS origin of the existing RecapForge backend.
 export async function onRequest({ request, env }) {
-  const configuredOrigin = env.BACKEND_ORIGIN;
+  // Keep production proxy usable even when a Pages environment variable was not set.
+  // An explicit BACKEND_ORIGIN still takes precedence.
+  const configuredOrigin = env.BACKEND_ORIGIN || 'https://recapforge-api.onrender.com';
   if (!configuredOrigin) {
     return new Response(
       JSON.stringify({ success: false, error: "Backend proxy is not configured. Set BACKEND_ORIGIN in Cloudflare Pages settings." }),
