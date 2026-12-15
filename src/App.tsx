@@ -313,9 +313,6 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
         return nextUrl;
       });
       setExportDownloadName(`recapforge-${settings.duration}min.${settings.format}`);
-      const extraOptions = [
-        settings.includeMusic ? 'Background Music' : ''
-      ].filter(Boolean);
       setExportNotice(`Video ${settings.duration} မိနစ် Export ပြီးပါပြီ။ ${settings.includeSubtitles ? 'Subtitle များကို Burn-in လုပ်ထားပါတယ်။ ' : ''}${settings.includeVoice ? 'TTS အသံကို မူရင်းအသံနဲ့ ပေါင်းစပ်ထားပါတယ်။ ' : 'မူရင်း Video အသံကို ထိန်းထားပါတယ်။ '}${settings.includeMusic ? 'ရွေးထားသော Background Music ကိုလည်း ထည့်ထားပါတယ်။' : ''}`);
     } catch (error) {
       setExportNotice(error instanceof Error ? error.message : 'Video Export မအောင်မြင်ပါ။');
