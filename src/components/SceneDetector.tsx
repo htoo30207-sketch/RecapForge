@@ -1,17 +1,18 @@
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Clapperboard,
   Film,
   Play,
-  Pause,
   Plus,
   Trash2,
   Save,
   Clock,
   Video,
   AlertCircle,
+  RefreshCw,
 } from 'lucide-react';
+
 import type { ImportedVideo } from '../services/videoService';
 import type { RecapProject } from '../types/project';
 
@@ -37,27 +38,284 @@ function formatTime(seconds: number): string {
   ).padStart(2, '0')}.${String(milliseconds).padStart(3, '0')}`;
 }
 
+function createId(): string {
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function waitForMetadata(video: HTMLVideoElement): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (video.readyState >= 1) {
+      resolve();
+      return;
+    }
+
+    const timeout = window.setTimeout(() => {
+      cleanup();
+      reject(new Error('Video metadata ဖတ်မရပါ။'));
+    }, 20000);
+
+    const cleanup = () => {
+      window.clearTimeout(timeout);
+      video.removeEventListener('loadedmetadata', onLoaded);
+      video.removeEventListener('error', onError);
+    };
+
+    const onLoaded = () => {
+      cleanup();
+      resolve();
+    };
+
+    const onError = () => {
+      cleanup();
+      reject(new Error('Video ကို ဖွင့်မရပါ။'));
+    };
+
+    video.addEventListener('loadedmetadata', onLoaded);
+    video.addEventListener('error', onError);
+  });
+}
+
+function seekVideo(
+  video: HTMLVideoElement,
+  time: number
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const target = Math.max(
+      0,
+      Math.min(time, video.duration || time)
+    );
+
+    if (Math.abs(video.currentTime - target) < 0.01) {
+      resolve();
+      return;
+    }
+
+    const timeout = window.setTimeout(() => {
+      cleanup();
+      reject(new Error('Video Frame ဖတ်ချိန် ကျော်လွန်သွားပါတယ်။'));
+    }, 10000);
+
+    const cleanup = () => {
+      window.clearTimeout(timeout);
+      video.removeEventListener('seeked', onSeeked);
+      video.removeEventListener('error', onError);
+    };
+
+    const onSeeked = () => {
+      cleanup();
+      resolve();
+    };
+
+    const onError = () => {
+      cleanup();
+      reject(new Error('Video Frame ဖတ်မရပါ။'));
+    };
+
+    video.addEventListener('seeked', onSeeked);
+    video.addEventListener('error', onError);
+
+    video.currentTime = target;
+  });
+}
+
+function compareFrames(
+  previous: Uint8ClampedArray,
+  current: Uint8ClampedArray
+): number {
+  let difference = 0;
+  let count = 0;
+
+  for (let i = 0; i < previous.length; i += 4) {
+    const red = Math.abs(previous[i] - current[i]);
+    const green = Math.abs(previous[i + 1] - current[i + 1]);
+    const blue = Math.abs(previous[i + 2] - current[i + 2]);
+
+    difference += (red + green + blue) / 3;
+    count++;
+  }
+
+  return count > 0 ? difference / (count * 255) : 0;
+}
+
+async function detectScenesAutomatically(
+  file: File,
+  duration: number,
+  threshold: number,
+  onProgress: (value: number) => void
+): Promise<SceneItem[]> {
+  const detectorVideo = document.createElement('video');
+
+  detectorVideo.muted = true;
+  detectorVideo.playsInline = true;
+  detectorVideo.preload = 'auto';
+
+  const objectUrl = URL.createObjectURL(file);
+  detectorVideo.src = objectUrl;
+
+  try {
+    await waitForMetadata(detectorVideo);
+
+    if (
+      !Number.isFinite(detectorVideo.duration) ||
+      detectorVideo.duration <= 0
+    ) {
+      throw new Error('Video Duration မမှန်ကန်ပါ။');
+    }
+
+    const actualDuration = Math.min(
+      duration,
+      detectorVideo.duration
+    );
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 36;
+
+    const context = canvas.getContext('2d', {
+      willReadFrequently: true,
+    });
+
+    if (!context) {
+      throw new Error('Canvas အသုံးပြုမရပါ။');
+    }
+
+    // Limit frame samples to protect mobile browsers.
+    const interval = Math.max(1, actualDuration / 1800);
+
+    const boundaries: number[] = [0];
+
+    let previousFrame: Uint8ClampedArray | null = null;
+    let lastBoundary = 0;
+
+    const totalSamples = Math.max(
+      1,
+      Math.ceil(actualDuration / interval)
+    );
+
+    for (let index = 0; index < totalSamples; index++) {
+      const time = Math.min(
+        index * interval,
+        Math.max(0, actualDuration - 0.05)
+      );
+
+      await seekVideo(detectorVideo, time);
+
+      context.drawImage(
+        detectorVideo,
+        0,
+        0,
+        canvas.width,
+        canvas.height
+      );
+
+      const imageData = context.getImageData(
+        0,
+        0,
+        canvas.width,
+        canvas.height
+      );
+
+      const currentFrame = imageData.data;
+
+      if (previousFrame) {
+        const difference = compareFrames(
+          previousFrame,
+          currentFrame
+        );
+
+        // Ignore very short changes to reduce false scene cuts.
+        if (
+          difference >= threshold &&
+          time - lastBoundary >= 2.5
+        ) {
+          boundaries.push(time);
+          lastBoundary = time;
+        }
+      }
+
+      previousFrame = new Uint8ClampedArray(currentFrame);
+
+      if (index % 5 === 0 || index === totalSamples - 1) {
+        onProgress(
+          Math.round(((index + 1) / totalSamples) * 100)
+        );
+      }
+    }
+
+    const scenes: SceneItem[] = boundaries
+      .map((start, index) => {
+        const end =
+          boundaries[index + 1] ?? actualDuration;
+
+        return {
+          id: createId(),
+          start,
+          end,
+        };
+      })
+      .filter((scene) => scene.end > scene.start);
+
+    return scenes;
+  } finally {
+    detectorVideo.pause();
+    detectorVideo.removeAttribute('src');
+    detectorVideo.load();
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 export default function SceneDetector({
   video,
   project,
 }: SceneDetectorProps) {
   const [scenes, setScenes] = useState<SceneItem[]>([]);
   const [currentTime, setCurrentTime] = useState(0);
-  const [playing, setPlaying] = useState(false);
   const [message, setMessage] = useState('');
+  const [detecting, setDetecting] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [threshold, setThreshold] = useState(0.22);
 
   const totalDuration = video?.duration || 0;
 
   const validScenes = useMemo(
-    () =>
-      [...scenes].sort((a, b) => a.start - b.start),
+    () => [...scenes].sort((a, b) => a.start - b.start),
     [scenes]
   );
+
+  // Load saved scenes when the selected project changes.
+  useEffect(() => {
+    if (!project) {
+      setScenes([]);
+      return;
+    }
+
+    try {
+      const saved = sessionStorage.getItem(
+        `recapforge-scenes-${project.id}`
+      );
+
+      if (saved) {
+        const payload = JSON.parse(saved);
+
+        if (Array.isArray(payload.scenes)) {
+          setScenes(payload.scenes);
+          setMessage('သိမ်းထားတဲ့ Scene များကို ပြန်ဖွင့်ပြီးပါပြီ။');
+          return;
+        }
+      }
+    } catch (error) {
+      console.error('Scene loading failed:', error);
+    }
+
+    setScenes([]);
+    setMessage('');
+  }, [project?.id]);
 
   function addScene() {
     if (!video) return;
 
     const start = Math.min(currentTime, totalDuration);
+
     const existing = validScenes.some(
       (scene) => Math.abs(scene.start - start) < 0.5
     );
@@ -68,7 +326,7 @@ export default function SceneDetector({
     }
 
     const nextScene: SceneItem = {
-      id: `${Date.now()}-${Math.random()}`,
+      id: createId(),
       start,
       end: Math.min(start + 5, totalDuration),
     };
@@ -82,18 +340,18 @@ export default function SceneDetector({
     field: 'start' | 'end',
     value: number
   ) {
+    if (!Number.isFinite(value)) return;
+
     setScenes((previous) =>
       previous.map((scene) => {
         if (scene.id !== id) return scene;
 
-        const safeValue = Math.max(
-          0,
-          Math.min(value, totalDuration)
-        );
-
         return {
           ...scene,
-          [field]: safeValue,
+          [field]: Math.max(
+            0,
+            Math.min(value, totalDuration)
+          ),
         };
       })
     );
@@ -103,7 +361,41 @@ export default function SceneDetector({
     setScenes((previous) =>
       previous.filter((scene) => scene.id !== id)
     );
+
     setMessage('Scene ကို ဖယ်ရှားပြီးပါပြီ။');
+  }
+
+  async function runAutomaticDetection() {
+    if (!video || detecting) return;
+
+    setDetecting(true);
+    setProgress(0);
+    setMessage('Video Frame များကို စစ်ဆေးနေပါတယ်။');
+
+    try {
+      const detected = await detectScenesAutomatically(
+        video.file,
+        totalDuration,
+        threshold,
+        setProgress
+      );
+
+      setScenes(detected);
+
+      setMessage(
+        `အလိုအလျောက် Scene ${detected.length} ခု ရှာတွေ့ပါတယ်။ ပြန်စစ်ပြီး Save လုပ်ပါ။`
+      );
+    } catch (error) {
+      console.error('Automatic scene detection failed:', error);
+
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : 'Automatic Scene Detection မအောင်မြင်ပါ။'
+      );
+    } finally {
+      setDetecting(false);
+    }
   }
 
   function saveScenes() {
@@ -126,7 +418,7 @@ export default function SceneDetector({
       );
 
       setMessage(
-        `${validScenes.length} Scenes ကို ဒီ Browser Session မှာ သိမ်းပြီးပါပြီ။`
+        `${validScenes.length} Scenes ကို Browser Session မှာ သိမ်းပြီးပါပြီ။`
       );
     } catch (error) {
       console.error('Scene save failed:', error);
@@ -136,6 +428,7 @@ export default function SceneDetector({
 
   function seekTo(time: number) {
     setCurrentTime(time);
+
     const player = document.getElementById(
       'scene-detector-video'
     ) as HTMLVideoElement | null;
@@ -168,13 +461,17 @@ export default function SceneDetector({
         <div className="section-heading">
           <div>
             <h1>Scene Detector</h1>
-            <p>Movie scenes ကို ကြည့်ရှုပြီး အချိန်သတ်မှတ်ပါ။</p>
+            <p>
+              Video ကို အလိုအလျောက် Scene ခွဲခြားနိုင်ပါတယ်။
+            </p>
           </div>
+
           <Clapperboard size={26} />
         </div>
 
         <div className="scene-video-info">
           <Film size={18} />
+
           <div>
             <strong>{project.name}</strong>
             <span>{video.name}</span>
@@ -190,8 +487,6 @@ export default function SceneDetector({
           onTimeUpdate={(event) => {
             setCurrentTime(event.currentTarget.currentTime);
           }}
-          onPlay={() => setPlaying(true)}
-          onPause={() => setPlaying(false)}
           style={{
             display: 'block',
             width: '100%',
@@ -212,10 +507,87 @@ export default function SceneDetector({
           <button
             className="primary-button"
             onClick={addScene}
+            disabled={detecting}
           >
             <Plus size={17} />
             Add Scene Here
           </button>
+        </div>
+
+        <div
+          style={{
+            marginTop: '20px',
+            padding: '16px',
+            border: '1px solid var(--border-color, #333)',
+            borderRadius: '12px',
+          }}
+        >
+          <h3 style={{ marginTop: 0 }}>
+            <RefreshCw size={17} />
+            {' '}Automatic Scene Detection
+          </h3>
+
+          <p>
+            Video Frame များကို စစ်ဆေးပြီး Scene ပြောင်းလဲနိုင်တဲ့
+            နေရာများကို အလိုအလျောက် ရှာပေးပါမယ်။
+          </p>
+
+          <label
+            style={{
+              display: 'block',
+              marginBottom: '12px',
+            }}
+          >
+            Detection Sensitivity: {threshold.toFixed(2)}
+
+            <input
+              type="range"
+              min="0.10"
+              max="0.45"
+              step="0.01"
+              value={threshold}
+              disabled={detecting}
+              onChange={(event) =>
+                setThreshold(Number(event.target.value))
+              }
+              style={{
+                display: 'block',
+                width: '100%',
+                marginTop: '8px',
+              }}
+            />
+
+            <span className="setting-note">
+              Sensitivity နိမ့်လေ အသေးစားပြောင်းလဲမှုတွေကိုပါ
+              ပိုမိုဖမ်းယူနိုင်လေ ဖြစ်ပါတယ်။
+            </span>
+          </label>
+
+          <button
+            className="primary-button"
+            onClick={runAutomaticDetection}
+            disabled={detecting}
+            style={{ width: '100%' }}
+          >
+            <RefreshCw size={17} />
+            {detecting
+              ? `Detecting... ${progress}%`
+              : 'Auto Detect Scenes'}
+          </button>
+
+          {detecting && (
+            <div style={{ marginTop: '12px' }}>
+              <progress
+                value={progress}
+                max="100"
+                style={{ width: '100%' }}
+              />
+              <p className="setting-note">
+                Video Frame များကို စစ်ဆေးနေပါတယ်။
+                ဒီအချိန်မှာ Browser ကို မပိတ်ပါနဲ့။
+              </p>
+            </div>
+          )}
         </div>
       </div>
 
@@ -223,12 +595,13 @@ export default function SceneDetector({
         <div className="section-heading">
           <div>
             <h2>Scene List</h2>
-            <p>{validScenes.length} scenes added</p>
+            <p>{validScenes.length} scenes found</p>
           </div>
 
           <button
             className="primary-button"
             onClick={saveScenes}
+            disabled={detecting}
           >
             <Save size={17} />
             Save Scenes
@@ -239,7 +612,7 @@ export default function SceneDetector({
           <div className="empty-message">
             <Video size={28} />
             <p>Scene များ မထည့်ရသေးပါ။</p>
-            <p>Video ကိုဖွင့်ပြီး Add Scene Here ကိုနှိပ်ပါ။</p>
+            <p>Auto Detect Scenes ကို စမ်းသုံးနိုင်ပါတယ်။</p>
           </div>
         ) : (
           <div className="scene-list">
@@ -260,12 +633,14 @@ export default function SceneDetector({
                 <div className="scene-time-fields">
                   <label>
                     <span>Start</span>
+
                     <input
                       type="number"
                       min="0"
                       max={totalDuration}
                       step="0.1"
                       value={scene.start.toFixed(1)}
+                      disabled={detecting}
                       onChange={(event) =>
                         updateScene(
                           scene.id,
@@ -278,12 +653,14 @@ export default function SceneDetector({
 
                   <label>
                     <span>End</span>
+
                     <input
                       type="number"
                       min="0"
                       max={totalDuration}
                       step="0.1"
                       value={scene.end.toFixed(1)}
+                      disabled={detecting}
                       onChange={(event) =>
                         updateScene(
                           scene.id,
@@ -296,12 +673,15 @@ export default function SceneDetector({
                 </div>
 
                 <div className="scene-duration">
-                  {formatTime(Math.max(0, scene.end - scene.start))}
+                  {formatTime(
+                    Math.max(0, scene.end - scene.start)
+                  )}
                 </div>
 
                 <button
                   className="icon-button"
                   onClick={() => removeScene(scene.id)}
+                  disabled={detecting}
                   aria-label="Delete scene"
                 >
                   <Trash2 size={17} />
@@ -319,9 +699,11 @@ export default function SceneDetector({
 
         <p className="setting-note">
           <AlertCircle size={15} />
-          လက်ရှိ Scene များကို Browser Session ထဲမှာသာ သိမ်းထားပါတယ်။
+          {' '}Scene များကို Browser Session ထဲမှာသာ သိမ်းထားပါတယ်။
+          Auto Detection ရလဒ်ကို ပြန်စစ်ပြီးမှ Save လုပ်ပါ။
         </p>
       </div>
     </section>
   );
 }
+
