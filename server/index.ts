@@ -98,18 +98,18 @@ interface GeminiFile {
   };
 }
 
-interface GeminiInteraction {
-  id?: string;
-  status?: string;
-  output_text?: string;
-  outputs?: Array<{
-    type?: string;
-    text?: string;
-    content?: Array<{
-      type?: string;
-      text?: string;
-    }>;
+interface GeminiGenerateResponse {
+  candidates?: Array<{
+    content?: {
+      parts?: Array<{
+        text?: string;
+      }>;
+    };
+    finishReason?: string;
   }>;
+  promptFeedback?: {
+    blockReason?: string;
+  };
   error?: {
     message?: string;
   };
@@ -195,13 +195,13 @@ function getVideoMimeType(value: string): string | null {
 async function readJsonResponse<T>(
   response: globalThis.Response
 ): Promise<T> {
-  const text = await response.text();
+  const responseText = await response.text();
 
   try {
-    return JSON.parse(text) as T;
+    return JSON.parse(responseText) as T;
   } catch {
     throw new Error(
-      `Google API returned invalid JSON: ${text.slice(0, 300)}`
+      `Google API returned invalid JSON: ${responseText.slice(0, 300)}`
     );
   }
 }
@@ -225,38 +225,40 @@ function extractJson(text: string): unknown {
       );
     }
 
+    const arrayStart = cleaned.indexOf('[');
+    const arrayEnd = cleaned.lastIndexOf(']');
+
+    if (
+      arrayStart >= 0 &&
+      arrayEnd > arrayStart
+    ) {
+      return JSON.parse(
+        cleaned.slice(arrayStart, arrayEnd + 1)
+      );
+    }
+
     throw new Error(
       'Gemini did not return valid JSON.'
     );
   }
 }
 
-function getInteractionText(
-  interaction: GeminiInteraction
-): string {
-  if (
-    typeof interaction.output_text === 'string' &&
-    interaction.output_text.trim()
-  ) {
-    return interaction.output_text.trim();
-  }
+// ======================================================
+// GEMINI RESPONSE TEXT
+// ======================================================
 
+function getGeminiResponseText(
+  result: GeminiGenerateResponse
+): string {
   const collected: string[] = [];
 
-  for (const output of interaction.outputs || []) {
-    if (
-      typeof output.text === 'string' &&
-      output.text.trim()
-    ) {
-      collected.push(output.text);
-    }
-
-    for (const content of output.content || []) {
+  for (const candidate of result.candidates || []) {
+    for (const part of candidate.content?.parts || []) {
       if (
-        typeof content.text === 'string' &&
-        content.text.trim()
+        typeof part.text === 'string' &&
+        part.text.trim()
       ) {
-        collected.push(content.text);
+        collected.push(part.text);
       }
     }
   }
@@ -315,18 +317,28 @@ function validateOriginalScript(
 
     const start = Number(item.startSeconds);
     const end = Number(item.endSeconds);
-    const confidence = Number(item.confidence);
+
+    // Missing or invalid confidence is not trusted.
+    const confidence =
+      typeof item.confidence === 'number'
+        ? item.confidence
+        : typeof item.confidence === 'string' &&
+          item.confidence.trim() !== ''
+          ? Number(item.confidence)
+          : Number.NaN;
 
     const sourceType = item.sourceType;
 
-    // Uncertain content is excluded completely.
+    // Exclude uncertain or incomplete content entirely.
     if (
       !text.trim() ||
       !Number.isFinite(start) ||
       !Number.isFinite(end) ||
+      !Number.isFinite(confidence) ||
       start < 0 ||
       end <= start ||
-      confidence < 0.95
+      confidence < 0.95 ||
+      confidence > 1
     ) {
       continue;
     }
@@ -368,7 +380,7 @@ async function uploadVideoToGemini(
   apiKey: string
 ): Promise<GeminiFile> {
   const startResponse = await fetch(
-    `https://generativelanguage.googleapis.com/upload/v1beta/files`,
+    'https://generativelanguage.googleapis.com/upload/v1beta/files',
     {
       method: 'POST',
       headers: {
@@ -502,10 +514,16 @@ async function startGeminiExtraction(
   file: GeminiFile,
   mimeType: string,
   apiKey: string
-): Promise<GeminiInteraction> {
+): Promise<string> {
   const model =
     process.env.GEMINI_VIDEO_MODEL ||
-    'gemini-4-hydrogen';
+    'gemini-3.8-flash';
+
+  if (!file.uri) {
+    throw new Error(
+      'Gemini video URI မရရှိပါ။'
+    );
+  }
 
   const prompt = [
     'TASK: Extract only exact, clearly verified original text from this source video.',
@@ -519,7 +537,7 @@ async function startGeminiExtraction(
     '3. Clearly readable on-screen text that is part of the source.',
     '',
     'STRICT ACCURACY RULES:',
-    '1. Preserve the original language and original wording.',
+    '1. Preserve the original language and original wording exactly.',
     '2. Do not translate any text.',
     '3. Do not rewrite, paraphrase, summarize, correct, normalize, or improve grammar.',
     '4. Do not invent missing words.',
@@ -533,11 +551,13 @@ async function startGeminiExtraction(
     '12. Do not create duplicate lines that are not separately present in the source.',
     '13. Preserve original punctuation and writing as closely as possible.',
     '14. Do not add explanations or commentary.',
+    '15. Do not include visual descriptions of people, objects, actions, or scenes.',
     '',
     'CONFIDENCE RULE:',
     'Only return a complete line when every word is clearly verified.',
     'Use confidence 0.95 to 1.0 only for clearly readable or clearly audible complete lines.',
     'If confidence is below 0.95, do not return that line at all.',
+    'Never raise confidence just to include a line.',
     '',
     'SOURCE TYPE:',
     'Use spoken_dialogue for clearly audible speech.',
@@ -559,7 +579,7 @@ async function startGeminiExtraction(
   ].join('\n');
 
   const response = await fetch(
-    `${GEMINI_BASE}/interactions`,
+    `${GEMINI_BASE}/models/${model}:generateContent`,
     {
       method: 'POST',
       headers: {
@@ -567,22 +587,28 @@ async function startGeminiExtraction(
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({
-        model,
-        background: true,
-        input: [
+        contents: [
           {
-            type: 'video',
-            uri: file.uri,
-            mime_type: mimeType,
-            processing: 'agentic'
-          },
-          {
-            type: 'text',
-            text: prompt
+            role: 'user',
+            parts: [
+              {
+                fileData: {
+                  mimeType: file.mimeType || mimeType,
+                  fileUri: file.uri
+                }
+              },
+              {
+                text: prompt
+              }
+            ]
           }
-        ]
+        ],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          temperature: 0
+        }
       }),
-      signal: AbortSignal.timeout(60000)
+      signal: AbortSignal.timeout(30 * 60 * 1000)
     }
   );
 
@@ -590,72 +616,37 @@ async function startGeminiExtraction(
     const message = await response.text();
 
     throw new Error(
-      `Gemini extraction request failed: ${message.slice(0, 500)}`
+      `Gemini extraction request failed: ${message.slice(0, 600)}`
     );
   }
 
-  return readJsonResponse<GeminiInteraction>(
-    response
-  );
-}
-
-// ======================================================
-// POLL GEMINI BACKGROUND INTERACTION
-// ======================================================
-
-async function waitForGeminiInteraction(
-  interactionId: string,
-  apiKey: string
-): Promise<GeminiInteraction> {
-  const deadline = Date.now() + 20 * 60 * 1000;
-
-  while (Date.now() < deadline) {
-    const response = await fetch(
-      `${GEMINI_BASE}/interactions/${interactionId}`,
-      {
-        headers: {
-          'x-goog-api-key': apiKey
-        },
-        signal: AbortSignal.timeout(30000)
-      }
+  const result =
+    await readJsonResponse<GeminiGenerateResponse>(
+      response
     );
 
-    if (!response.ok) {
-      const message = await response.text();
-
-      throw new Error(
-        `Gemini interaction status error: ${message.slice(0, 300)}`
-      );
-    }
-
-    const interaction =
-      await readJsonResponse<GeminiInteraction>(
-        response
-      );
-
-    if (
-      interaction.status === 'completed' ||
-      interaction.status === 'succeeded'
-    ) {
-      return interaction;
-    }
-
-    if (
-      interaction.status === 'failed' ||
-      interaction.status === 'cancelled'
-    ) {
-      throw new Error(
-        interaction.error?.message ||
-        'Gemini extraction failed.'
-      );
-    }
-
-    await sleep(5000);
+  if (result.error?.message) {
+    throw new Error(result.error.message);
   }
 
-  throw new Error(
-    'Gemini extraction အချိန်ကျော်သွားပါတယ်။'
-  );
+  if (result.promptFeedback?.blockReason) {
+    throw new Error(
+      `Gemini blocked the video request: ${result.promptFeedback.blockReason}`
+    );
+  }
+
+  const generatedText = getGeminiResponseText(result);
+
+  if (!generatedText) {
+    const finishReason =
+      result.candidates?.[0]?.finishReason;
+
+    throw new Error(
+      `Gemini မှ စာသားမရရှိပါ။ Finish reason: ${finishReason || 'unknown'}`
+    );
+  }
+
+  return generatedText;
 }
 
 // ======================================================
@@ -704,7 +695,7 @@ async function processExtractionJob(
 
     const model =
       process.env.GEMINI_VIDEO_MODEL ||
-      'gemini-4-hydrogen';
+      'gemini-3.8-flash';
 
     console.log(
       `Uploading original video for extraction: ${job.fileName}`
@@ -718,8 +709,14 @@ async function processExtractionJob(
       apiKey
     );
 
+    if (!uploadedFile.name) {
+      throw new Error(
+        'Gemini uploaded file name မရရှိပါ။'
+      );
+    }
+
     const activeFile = await waitForGeminiFile(
-      uploadedFile.name!,
+      uploadedFile.name,
       apiKey
     );
 
@@ -730,35 +727,14 @@ async function processExtractionJob(
     }
 
     console.log(
-      `Gemini video ready. Starting original text extraction with ${model}.`
+      `Gemini video ready. Starting extraction with ${model}.`
     );
 
-    const interaction = await startGeminiExtraction(
+    const generatedText = await startGeminiExtraction(
       activeFile,
       mimeType,
       apiKey
     );
-
-    if (!interaction.id) {
-      throw new Error(
-        'Gemini interaction ID မရရှိပါ။'
-      );
-    }
-
-    const completed = await waitForGeminiInteraction(
-      interaction.id,
-      apiKey
-    );
-
-    const generatedText = getInteractionText(
-      completed
-    );
-
-    if (!generatedText) {
-      throw new Error(
-        'Gemini မှ Original Script မရရှိပါ။'
-      );
-    }
 
     const items = validateOriginalScript(
       generatedText
@@ -830,7 +806,7 @@ app.get('/api/ai/status', (_req: Request, res: Response) => {
     configured: Boolean(process.env.GEMINI_API_KEY),
     model:
       process.env.GEMINI_VIDEO_MODEL ||
-      'gemini-4-hydrogen',
+      'gemini-3.8-flash',
     capabilities: [
       'original-video-text-extraction',
       'verified-source-lines',
@@ -842,12 +818,6 @@ app.get('/api/ai/status', (_req: Request, res: Response) => {
 // ======================================================
 // ORIGINAL VIDEO TEXT EXTRACTION
 // ======================================================
-
-// Send the actual video file as the raw request body.
-// Content-Type: video/mp4
-// X-File-Name: movie.mp4
-//
-// Returns HTTP 202 with a jobId.
 
 app.post(
   '/api/ai/extract-original-script',
@@ -920,8 +890,6 @@ app.post(
 
       extractionJobs.set(jobId, job);
 
-      // Start processing after the upload request is complete.
-      // The client can poll the job status endpoint.
       void processExtractionJob(
         job,
         filePath,
