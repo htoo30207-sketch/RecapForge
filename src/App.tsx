@@ -310,7 +310,12 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
     text: string;
   }) {
     setVoiceGenerating(true);
+    setVoiceAudioBlob(null);
     setVoiceNotice('မြန်မာအသံ MP3 ထုတ်နေပါတယ်။ စာသားအရှည်ပေါ်မူတည်ပြီး အချိန်ယူနိုင်ပါတယ်။');
+    setVoiceAudioUrl((previous) => {
+      if (previous) URL.revokeObjectURL(previous);
+      return '';
+    });
     try {
       const response = await fetch(`${apiUrl}/api/voice/generate`, {
         method: 'POST',
