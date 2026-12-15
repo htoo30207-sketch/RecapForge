@@ -371,8 +371,9 @@ export default function VideoEffectsPanel({
 
       <p className="rounded-xl border border-yellow-500/20 bg-yellow-500/5 p-3 text-xs leading-6 text-yellow-200">
         Export လုပ်ရာတွင် Brightness၊ Contrast၊ Saturation၊ Blur၊ Rotation၊
-        Flip နှင့် Zoom တို့ကို FFmpeg က အသုံးပြုပါမယ်။ Position X/Y၊ Watermark/Logo
-        Overlay နှင့် Subtitle၊ TTS၊ BGM ပေါင်းစပ်မှုများကို Export ထဲ မထည့်ရသေးပါ။
+        Flip၊ Zoom၊ Position X/Y နှင့် Text Watermark တို့ကို FFmpeg က အသုံးပြုပါမယ်။
+        Subtitle နှင့် TTS ကိုလည်း Export ထဲ ချိတ်ထားပါတယ်။ Image Logo နှင့် BGM ကို ဆက်လက်ချိတ်ဆက်ရန် ကျန်ပါသေးတယ်။
+        Myanmar Watermark အတွက် Backend မှာ Noto Sans Myanmar Font လိုအပ်ပါတယ်။
       </p>
     </section>
   );
