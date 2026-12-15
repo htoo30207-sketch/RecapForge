@@ -70,7 +70,7 @@ const tools: ToolItem[] = [
   },
   {
     title: 'Script Studio',
-    description: 'Create scripts in 9 different narration styles.',
+    description: 'Create scripts in 11 different narration styles.',
     icon: FileText,
     color: 'pink',
     category: 'AI',
@@ -119,15 +119,17 @@ const tools: ToolItem[] = [
 ];
 
 const styles = [
-  'Direct Narration',
-  'Storytelling',
-  'Cinematic',
-  'Suspense',
-  'Emotional',
-  'Action',
-  'Comedy',
-  'Professional Recap',
-  'TikTok Viral Style',
+  'Storytelling Style',
+  'Direct Narration Style',
+  'Action Style',
+  'Emotional Style',
+  'Mystery & Suspense Style',
+  'Comedy Style',
+  'Epic Fantasy Style',
+  'Revenge & Dark Style',
+  'Fast-Paced TikTok Style',
+  'Movie Recap Style',
+  'Story Recap Style',
 ];
 
 function StudioApp() {
