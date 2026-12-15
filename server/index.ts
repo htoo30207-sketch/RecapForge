@@ -920,6 +920,73 @@ app.get('/api/ai/status', (_req: Request, res: Response) => {
 });
 
 // ======================================================
+// SINGLE-OWNER PASSWORD AUTHENTICATION
+const SESSION_COOKIE = 'recapforge_session';
+const SESSION_MAX_AGE_SECONDS = 12 * 60 * 60;
+
+function readSessionCookie(req: Request): string | undefined {
+  const item = (req.headers.cookie || '').split(';').map((v) => v.trim())
+    .find((v) => v.startsWith(SESSION_COOKIE + '='));
+  return item ? decodeURIComponent(item.slice(SESSION_COOKIE.length + 1)) : undefined;
+}
+
+function makeSessionToken(): string {
+  const payload = String(Date.now() + SESSION_MAX_AGE_SECONDS * 1000) + '.' + randomUUID();
+  const signature = createHmac('sha256', process.env.SESSION_SECRET as string)
+    .update(payload).digest('base64url');
+  return payload + '.' + signature;
+}
+
+function sessionIsValid(req: Request): boolean {
+  const secret = process.env.SESSION_SECRET;
+  const token = readSessionCookie(req);
+  if (!secret || !token) return false;
+  const split = token.lastIndexOf('.');
+  if (split < 0) return false;
+  const payload = token.slice(0, split);
+  const actual = Buffer.from(token.slice(split + 1));
+  const expected = Buffer.from(createHmac('sha256', secret).update(payload).digest('base64url'));
+  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return false;
+  return Number(payload.split('.')[0]) > Date.now();
+}
+
+app.post('/api/auth/login', (req: Request, res: Response) => {
+  const password = process.env.ADMIN_PASSWORD;
+  const secret = process.env.SESSION_SECRET;
+  if (!password || !secret || secret.length < 32) {
+    res.status(503).json({ success: false, error: 'Backend မှာ ADMIN_PASSWORD နဲ့ အနည်းဆုံး 32 လုံးရှိတဲ့ SESSION_SECRET ကို သတ်မှတ်ပါ။' });
+    return;
+  }
+  const submitted = Buffer.from(String(req.body?.password || ''));
+  const expected = Buffer.from(password);
+  if (!submitted.length || submitted.length !== expected.length || !timingSafeEqual(submitted, expected)) {
+    res.status(401).json({ success: false, error: 'Password မှားနေပါတယ်။' });
+    return;
+  }
+  const token = makeSessionToken();
+  res.setHeader('Set-Cookie', SESSION_COOKIE + '=' + encodeURIComponent(token) + '; HttpOnly; Secure; SameSite=None; Path=/');
+  res.json({ success: true, authenticated: true });
+});
+
+app.get('/api/auth/session', (req: Request, res: Response) => {
+  const configured = Boolean(process.env.ADMIN_PASSWORD && process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 32);
+  res.json({ success: true, configured, authenticated: configured && sessionIsValid(req) });
+});
+
+app.post('/api/auth/logout', (_req: Request, res: Response) => {
+  res.setHeader('Set-Cookie', SESSION_COOKIE + '=; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=0');
+  res.json({ success: true });
+});
+
+// All subsequent API endpoints require the signed owner session.
+app.use('/api', (req: Request, res: Response, next) => {
+  if (!sessionIsValid(req)) {
+    res.status(401).json({ success: false, error: 'အရင်ဆုံး Password ဖြင့် ဝင်ပါ။', code: 'AUTH_REQUIRED' });
+    return;
+  }
+  next();
+});
+
 // ORIGINAL VIDEO TEXT EXTRACTION
 // ======================================================
 
