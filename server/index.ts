@@ -884,6 +884,10 @@ async function processExtractionJob(
       apiKey
     );
 
+    job.progress = 45;
+    job.progressStage = 'Gemini ဆီ Video ပို့ပြီးပါပြီ။ စစ်ဆေးရန် ပြင်ဆင်နေပါတယ်။';
+    job.updatedAt = new Date().toISOString();
+
     if (!uploadedFile.name) {
       throw new Error(
         'Gemini uploaded file name မရရှိပါ။'
@@ -899,6 +903,10 @@ async function processExtractionJob(
       apiKey
     );
 
+    job.progress = 60;
+    job.progressStage = 'Gemini က Video ကို ဖတ်ရှုနိုင်ရန် စောင့်နေပါတယ်။';
+    job.updatedAt = new Date().toISOString();
+
     if (!activeFile.uri) {
       throw new Error(
         'Gemini ACTIVE file URI မရရှိပါ။'
@@ -913,6 +921,10 @@ async function processExtractionJob(
       'Gemini video ready. Starting automatic model fallback.'
     );
 
+    job.progress = 75;
+    job.progressStage = 'Video ထဲက မူရင်းစာသားတွေကို ထုတ်ယူနေပါတယ်။';
+    job.updatedAt = new Date().toISOString();
+
     const extraction = await startGeminiExtraction(
       activeFile,
       mimeType,
@@ -926,6 +938,10 @@ async function processExtractionJob(
     const items = validateOriginalScript(
       extraction.generatedText
     );
+
+    job.progress = 95;
+    job.progressStage = 'ထုတ်ယူထားတဲ့ မူရင်းစာသားတွေကို စစ်ဆေးနေပါတယ်။';
+    job.updatedAt = new Date().toISOString();
 
     job.result = {
       items,
