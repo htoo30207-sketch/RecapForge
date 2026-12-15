@@ -222,6 +222,7 @@ async function uploadVideoForExtraction(
     `${API_URL}/api/ai/extract-original-script`,
     {
       method: 'POST',
+      credentials: 'include',
       headers: {
         'Content-Type': file.type || 'video/mp4',
         'X-File-Name': encodeURIComponent(file.name),
@@ -265,6 +266,7 @@ async function pollExtractionJob(
       `${API_URL}/api/ai/extract-original-script/${encodeURIComponent(jobId)}`,
       {
         method: 'GET',
+        credentials: 'include',
         headers: {
           Accept: 'application/json',
         },
