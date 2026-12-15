@@ -1,5 +1,6 @@
 
 import express, { Request, Response } from 'express';
+import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import cors from 'cors';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
@@ -14,7 +15,7 @@ import {
 import { unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Transform } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 const app = express();
@@ -1070,6 +1071,123 @@ app.use('/api', (req: Request, res: Response, next) => {
     return;
   }
   next();
+});
+
+// ======================================================
+// BURMESE EDGE READ ALOUD TTS
+// This endpoint uses Microsoft's Edge Read Aloud service.
+// It is not the paid Azure Speech API and has no guaranteed free-tier SLA.
+// ======================================================
+
+const ALLOWED_MYANMAR_VOICES = new Set([
+  'my-MM-ThihaNeural',
+  'my-MM-NilarNeural'
+]);
+
+function splitTtsText(text: string, maxChunkLength = 2000): string[] {
+  const sentences = text.match(/[^။!?]+[။!?]?/gu) || [text];
+  const chunks: string[] = [];
+  let current = '';
+
+  for (const sentence of sentences) {
+    const trimmed = sentence.trim();
+    if (!trimmed) continue;
+
+    if (Array.from(trimmed).length > maxChunkLength) {
+      if (current) {
+        chunks.push(current);
+        current = '';
+      }
+      const chars = Array.from(trimmed);
+      for (let offset = 0; offset < chars.length; offset += maxChunkLength) {
+        chunks.push(chars.slice(offset, offset + maxChunkLength).join(''));
+      }
+      continue;
+    }
+
+    if (Array.from(current + (current ? ' ' : '') + trimmed).length > maxChunkLength) {
+      if (current) chunks.push(current);
+      current = trimmed;
+    } else {
+      current += (current ? ' ' : '') + trimmed;
+    }
+  }
+
+  if (current) chunks.push(current);
+  return chunks;
+}
+
+app.post('/api/voice/generate', async (req: Request, res: Response) => {
+  const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+  const voice = typeof req.body?.voice === 'string' ? req.body.voice : '';
+  const rate = Number(req.body?.rate ?? 1);
+  const pitch = Number(req.body?.pitch ?? 0);
+  const volume = Number(req.body?.volume ?? 100);
+
+  if (!text) {
+    res.status(400).json({ success: false, error: 'အသံထုတ်ရန် မြန်မာစာသား ထည့်ပါ။' });
+    return;
+  }
+  if (Array.from(text).length > 12000) {
+    res.status(413).json({ success: false, error: 'စာသားအရှည် ၁၂,၀၀၀ လုံးထက် မကျော်ရပါ။ အပိုင်းခွဲပြီး ထုတ်ပါ။' });
+    return;
+  }
+  if (!ALLOWED_MYANMAR_VOICES.has(voice)) {
+    res.status(400).json({ success: false, error: 'ရွေးချယ်ထားသော မြန်မာအသံကို မထောက်ပံ့ပါ။' });
+    return;
+  }
+  if (!Number.isFinite(rate) || rate < 0.75 || rate > 1.5 ||
+      !Number.isFinite(pitch) || pitch < -20 || pitch > 20 ||
+      !Number.isFinite(volume) || volume < 0 || volume > 100) {
+    res.status(400).json({ success: false, error: 'Voice Rate, Pitch သို့မဟုတ် Volume တန်ဖိုး မမှန်ပါ။' });
+    return;
+  }
+
+  const tts = new MsEdgeTTS({
+    connectionTimeoutMs: 15000,
+    synthesisTimeoutMs: 120000
+  });
+
+  try {
+    await tts.setMetadata(
+      voice,
+      OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3
+    );
+
+    const chunks = splitTtsText(text);
+    const prosody = {
+      rate: `${Math.round((rate - 1) * 100) >= 0 ? '+' : ''}${Math.round((rate - 1) * 100)}%`,
+      pitch: `${pitch >= 0 ? '+' : ''}${pitch}Hz`,
+      volume
+    };
+
+    const audio = Readable.from((async function* () {
+      for (const chunk of chunks) {
+        const { audioStream } = tts.toStream(chunk, prosody);
+        for await (const part of audioStream) {
+          yield Buffer.isBuffer(part) ? part : Buffer.from(part);
+        }
+      }
+    })());
+
+    const safeVoice = voice === 'my-MM-ThihaNeural' ? 'thiha' : 'nilar';
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Content-Disposition', `inline; filename="recapforge-${safeVoice}.mp3"`);
+    res.setHeader('Cache-Control', 'no-store');
+    await pipeline(audio, res);
+  } catch (error) {
+    console.error('Myanmar TTS generation failed:', error);
+    if (!res.headersSent) {
+      res.status(502).json({
+        success: false,
+        error: 'Microsoft Edge Read Aloud မှ အသံမရရှိပါ။ ခဏစောင့်ပြီး ပြန်စမ်းပါ။ Service က အချိန်ပိုင်း ပိတ်ထားခြင်း သို့မဟုတ် ကန့်သတ်ထားခြင်း ဖြစ်နိုင်ပါတယ်။'
+      });
+    } else {
+      res.destroy(error instanceof Error ? error : undefined);
+    }
+  } finally {
+    tts.close();
+  }
 });
 
 // ORIGINAL VIDEO TEXT EXTRACTION
