@@ -28,9 +28,11 @@ The app writes the state file atomically after project/history changes. Keep bac
 
 Script Studio translations, Original Script items, and Scene Detector data are also retained in the current browser's local storage per project (with automatic migration from older tab-session storage). This browser-side data does not sync between devices and can be removed if the browser's site data is cleared. Uploaded video files and generated MP4 files are not yet stored as persistent project assets.
 
-## Voice generation status
+## Myanmar voice generation
 
-The Voice Studio currently prepares the Burmese script and voice/rate/pitch/volume settings, but an audio-generation backend is not yet included. The listed Myanmar voice IDs are Edge TTS voice identifiers; their availability, free usage terms, and ability to generate downloadable audio must be verified in the deployment environment before claiming TTS is operational.
+The authenticated `POST /api/voice/generate` endpoint uses the `msedge-tts` Node package and Microsoft Edge Read Aloud to return an MP3 stream for `my-MM-ThihaNeural` and `my-MM-NilarNeural`. It accepts `voice`, `rate`, `pitch`, `volume`, and Burmese `text`, and limits each request to 12,000 characters. Long scripts are split into smaller sentence-based synthesis requests and concatenated into one MP3 response. Voice Studio can play the returned audio and download the MP3.
+
+Important: this is an unofficial integration with the Edge Read Aloud service, not the Azure Speech API. It has no guaranteed uptime, quota, or free-use entitlement. The service may rate-limit, block, or change its protocol. The first deployment must be tested with both Myanmar voices before relying on it for production. If the provider rejects a request, the app reports an error rather than pretending an audio file was created.
 
 
 ## Approved recap script styles
