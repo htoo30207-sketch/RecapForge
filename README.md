@@ -20,6 +20,16 @@ The login uses a signed, HttpOnly session cookie. API routes for projects, histo
 
 After adding or changing backend variables, restart/redeploy the backend. Do not commit real passwords, session secrets, or API keys to GitHub.
 
+## Project and history persistence
+
+Project metadata and project history are stored in a JSON state file at `DATA_DIR/recapforge-state.json`. Set `DATA_DIR` to a mounted persistent disk path on the backend host. For example, on a Render service with a persistent disk mounted at `/var/data`, set `DATA_DIR=/var/data`. Without a persistent disk, the host may erase this file when the instance is replaced or redeployed. Video uploads and in-progress extraction jobs are temporary and are not restored after a server restart.
+
+The app writes the state file atomically after project/history changes. Keep backups of the mounted data directory. This JSON-file storage is intended for this single-owner app and one backend instance; do not run multiple backend replicas against the same file.
+
+## Voice generation status
+
+The Voice Studio currently prepares the Burmese script and voice/rate/pitch/volume settings, but an audio-generation backend is not yet included. The listed Myanmar voice IDs are Edge TTS voice identifiers; their availability, free usage terms, and ability to generate downloadable audio must be verified in the deployment environment before claiming TTS is operational.
+
 
 ## Approved recap script styles
 
