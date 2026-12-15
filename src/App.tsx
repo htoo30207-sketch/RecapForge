@@ -408,6 +408,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
         bytes?: number;
       };
       const expectedDownloadPrefix = `/api/projects/${encodeURIComponent(activeVideoProject.id)}/export-download/`;
+      const expectedContentType = settings.format === 'mp4' ? 'video/mp4' : 'video/webm';
       if (!exportResult.success ||
           typeof exportResult.downloadUrl !== 'string' ||
           !exportResult.downloadUrl.startsWith(expectedDownloadPrefix) ||
@@ -415,7 +416,16 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
           Number(exportResult.bytes) <= 0) {
         throw new Error('Backend က Download ဖိုင်လင့်ခ် မှန်ကန်စွာ မပေးနိုင်ပါ။ ပြန် Export လုပ်ပါ။');
       }
-      setExportDownloadUrl(exportResult.downloadUrl);
+
+      // downloadUrl is relative to the API, not the Cloudflare Pages frontend.
+      // Resolve it against the backend origin so the browser streams from Render.
+      const apiOrigin = new URL(apiUrl).origin;
+      const resolvedDownloadUrl = new URL(exportResult.downloadUrl, `${apiOrigin}/`);
+      if (resolvedDownloadUrl.origin !== apiOrigin ||
+          !resolvedDownloadUrl.pathname.startsWith(expectedDownloadPrefix)) {
+        throw new Error('Backend မှ မမှန်ကန်သော Download လင့်ခ် ရရှိပါတယ်။');
+      }
+      setExportDownloadUrl(resolvedDownloadUrl.toString());
       setExportDownloadName(
         typeof exportResult.fileName === 'string' && exportResult.fileName.trim()
           ? exportResult.fileName
