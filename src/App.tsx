@@ -1,4 +1,4 @@
-```tsx
+
 import { useEffect, useState } from 'react';
 import {
   Film,
@@ -731,4 +731,4 @@ function App() {
 }
 
 export default App;
-```
+
