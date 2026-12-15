@@ -168,6 +168,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
   const [voiceAudioUrl, setVoiceAudioUrl] = useState('');
   const [voiceAudioBlob, setVoiceAudioBlob] = useState<Blob | null>(null);
   const [voiceAudioName, setVoiceAudioName] = useState('recapforge-voice.mp3');
+  const [exportMusicFile, setExportMusicFile] = useState<File | null>(null);
   const importedSubtitleCues = useMemo(
     () => importedBurmeseScenes.map((scene) => ({ ...scene })),
     [importedBurmeseScenes]
@@ -204,6 +205,26 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
     setExporting(true);
     setExportNotice('FFmpeg က Video ကို Render လုပ်နေပါတယ်။ Video အရှည်နှင့် Server စွမ်းဆောင်ရည်ပေါ်မူတည်ပြီး အချိန်ယူနိုင်ပါတယ်။');
     try {
+      let musicToken = '';
+      if (settings.includeMusic) {
+        if (!exportMusicFile) {
+          throw new Error('Background Music ဖွင့်ထားပါတယ်။ Export Studio မှာ Audio ဖိုင်တစ်ခု ရွေးပါ။');
+        }
+        const musicResponse = await fetch(`${apiUrl}/api/projects/${encodeURIComponent(activeVideoProject.id)}/export-music`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': exportMusicFile.type || 'audio/mpeg' },
+          body: exportMusicFile
+        });
+        if (!musicResponse.ok) {
+          const data = await musicResponse.json().catch(() => ({}));
+          throw new Error(data.error || `Background Music ပြင်ဆင်မရပါ။ HTTP ${musicResponse.status}`);
+        }
+        const musicData = await musicResponse.json();
+        musicToken = String(musicData.musicToken || '');
+        if (!musicToken) throw new Error('Music Export Token မရရှိပါ။');
+      }
+
       let voiceToken = '';
       if (settings.includeVoice) {
         if (!voiceAudioBlob?.size) {
@@ -270,7 +291,8 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
           'X-Effect-Watermark-Position': String(videoEffects?.watermarkPosition ?? 'bottom-right'),
           'X-Effect-Watermark-Opacity': String(videoEffects?.watermarkOpacity ?? 70),
           ...(subtitleToken ? { 'X-Subtitle-Token': subtitleToken } : {}),
-          ...(voiceToken ? { 'X-Voice-Token': voiceToken } : {})
+          ...(voiceToken ? { 'X-Voice-Token': voiceToken } : {}),
+          ...(musicToken ? { 'X-Music-Token': musicToken } : {})
         },
         body: importedVideo.file,
         signal: AbortSignal.timeout(45 * 60 * 1000)
@@ -294,7 +316,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
       const extraOptions = [
         settings.includeMusic ? 'Background Music' : ''
       ].filter(Boolean);
-      setExportNotice(`Video ${settings.duration} မိနစ် Export ပြီးပါပြီ။ ${settings.includeSubtitles ? 'Subtitle များကို Burn-in လုပ်ထားပါတယ်။ ' : ''}${settings.includeVoice ? 'TTS အသံကို မူရင်းအသံနဲ့ ပေါင်းစပ်ထားပါတယ်။ ' : 'မူရင်း Video အသံကို ထိန်းထားပါတယ်။ '}${extraOptions.length ? 'သတိပြုရန် - ' + extraOptions.join(', ') + ' ကို လက်ရှိ Render မှာ မပေါင်းစပ်ရသေးပါ။' : ''}`);
+      setExportNotice(`Video ${settings.duration} မိနစ် Export ပြီးပါပြီ။ ${settings.includeSubtitles ? 'Subtitle များကို Burn-in လုပ်ထားပါတယ်။ ' : ''}${settings.includeVoice ? 'TTS အသံကို မူရင်းအသံနဲ့ ပေါင်းစပ်ထားပါတယ်။ ' : 'မူရင်း Video အသံကို ထိန်းထားပါတယ်။ '}${settings.includeMusic ? 'ရွေးထားသော Background Music ကိုလည်း ထည့်ထားပါတယ်။' : ''}`);
     } catch (error) {
       setExportNotice(error instanceof Error ? error.message : 'Video Export မအောင်မြင်ပါ။');
     } finally {
@@ -973,6 +995,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
             <div className="space-y-3">
               <ExportStudioPanel
                 isExporting={exporting}
+                onMusicFileChange={setExportMusicFile}
                 onExport={(settings) => {
                   setExportSettings(settings);
                   void generateVideoExport(settings);
