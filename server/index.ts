@@ -1163,7 +1163,7 @@ app.post('/api/voice/generate', async (req: Request, res: Response) => {
 
     const audio = Readable.from((async function* () {
       for (const chunk of chunks) {
-        const { audioStream } = tts.toStream(chunk, prosody);
+        const { audioStream } = await tts.toStream(chunk, prosody);
         for await (const part of audioStream) {
           yield Buffer.isBuffer(part) ? part : Buffer.from(part);
         }
