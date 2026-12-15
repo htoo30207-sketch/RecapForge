@@ -12,6 +12,13 @@ type SubtitlePosition = 'top' | 'center' | 'bottom';
 
 interface BurmeseSubtitleStudioProps {
   onSubtitlesChange?: (subtitles: SubtitleCue[]) => void;
+  onAppearanceChange?: (appearance: {
+    fontSize: number;
+    fontColor: string;
+    background: boolean;
+    position: SubtitlePosition;
+    outline: boolean;
+  }) => void;
   initialSubtitles?: SubtitleCue[];
 }
 
@@ -34,6 +41,7 @@ const formatSrtTime = (seconds: number) => {
 
 export default function BurmeseSubtitleStudio({
   onSubtitlesChange,
+  onAppearanceChange,
   initialSubtitles = [],
 }: BurmeseSubtitleStudioProps) {
   const [subtitles, setSubtitles] = useState<SubtitleCue[]>(
@@ -51,6 +59,10 @@ export default function BurmeseSubtitleStudio({
   const previewTextRef = useRef<HTMLSpanElement | null>(null);
 
   const selected = subtitles.find((item) => item.id === selectedId);
+
+  useEffect(() => {
+    onAppearanceChange?.({ fontSize, fontColor, background, position, outline });
+  }, [onAppearanceChange, fontSize, fontColor, background, position, outline]);
 
   useEffect(() => {
     if (!initialSubtitles.length) return;
