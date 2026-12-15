@@ -1080,7 +1080,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
 
 
 function App() {
-  const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+  // Always use the same-origin Cloudflare Pages /api proxy.\nconst API_URL = '';
   const [checking, setChecking] = useState(true);
   const [authenticated, setAuthenticated] = useState(false);
   const [configured, setConfigured] = useState(false);
