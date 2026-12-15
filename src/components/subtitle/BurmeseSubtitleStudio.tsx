@@ -1,5 +1,5 @@
 
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 interface SubtitleCue {
   id: string;
@@ -44,8 +44,44 @@ export default function BurmeseSubtitleStudio({
   const [position, setPosition] = useState<SubtitlePosition>('bottom');
   const [outline, setOutline] = useState(true);
   const [previewText, setPreviewText] = useState(true);
+  const [fittedFontSize, setFittedFontSize] = useState(fontSize);
+  const previewBoxRef = useRef<HTMLDivElement | null>(null);
+  const previewTextRef = useRef<HTMLSpanElement | null>(null);
 
   const selected = subtitles.find((item) => item.id === selectedId);
+
+  useLayoutEffect(() => {
+    const box = previewBoxRef.current;
+    const text = previewTextRef.current;
+    if (!box || !text) return;
+
+    const fitText = () => {
+      const availableHeight = Math.max(24, box.clientHeight - 24);
+      const availableWidth = Math.max(24, box.clientWidth - 24);
+      let nextSize = fontSize;
+
+      text.style.fontSize = String(nextSize) + 'px';
+      while (
+        nextSize > 10 &&
+        (text.scrollHeight > availableHeight ||
+          text.scrollWidth > availableWidth)
+      ) {
+        nextSize -= 1;
+        text.style.fontSize = String(nextSize) + 'px';
+      }
+
+      setFittedFontSize((current) =>
+        current === nextSize ? current : nextSize
+      );
+    };
+
+    fitText();
+    const observer = new ResizeObserver(fitText);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [fontSize, selected?.text, position, previewText]);
+
+
 
   const updateSubtitles = (updated: SubtitleCue[]) => {
     setSubtitles(updated);
@@ -112,7 +148,7 @@ export default function BurmeseSubtitleStudio({
   };
 
   const subtitleStyle = {
-    fontSize: `${fontSize}px`,
+    fontSize: `${fittedFontSize}px`,
     color: fontColor,
     backgroundColor: background ? 'rgba(0,0,0,0.72)' : 'transparent',
     textShadow: outline
@@ -135,10 +171,13 @@ export default function BurmeseSubtitleStudio({
         </span>
       </div>
 
-      <div className="relative flex min-h-48 items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-gray-800 to-black p-5">
+      <div
+        ref={previewBoxRef}
+        className="relative flex min-h-48 aspect-video w-full items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-gray-800 to-black p-3"
+      >
         {previewText && (
           <div
-            className={`absolute left-3 right-3 text-center ${
+            className={`absolute left-3 right-3 flex max-h-[calc(100%-1.5rem)] items-center justify-center overflow-hidden text-center ${
               position === 'top'
                 ? 'top-4'
                 : position === 'center'
@@ -147,8 +186,9 @@ export default function BurmeseSubtitleStudio({
             }`}
           >
             <span
-              style={subtitleStyle}
-              className="inline-block max-w-full rounded px-3 py-2 leading-relaxed"
+              ref={previewTextRef}
+              style={{ ...subtitleStyle, fontSize: `${fittedFontSize}px`, maxWidth: '100%', maxHeight: '100%', overflow: 'hidden', overflowWrap: 'anywhere', boxSizing: 'border-box' }}
+              className="block w-full rounded px-3 py-2 leading-snug"
             >
               {selected?.text || 'မြန်မာစာတန်းထိုး Preview'}
             </span>
