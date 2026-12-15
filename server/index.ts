@@ -1460,6 +1460,7 @@ app.post('/api/projects/:id/export-subtitles', async (req: Request, res: Respons
 // ======================================================
 
 const pendingExportVoices = new Map<string, { projectId: string; filePath: string; createdAt: number }>();
+const pendingExportMusic = new Map<string, { projectId: string; filePath: string; createdAt: number }>();
 const MAX_EXPORT_VOICE_SIZE = 100 * 1024 * 1024;
 
 app.post('/api/projects/:id/export-voice', async (req: Request, res: Response) => {
@@ -1560,10 +1561,61 @@ function runFfmpeg(args: string[]): Promise<void> {
   });
 }
 
+app.post('/api/projects/:id/export-music', async (req: Request, res: Response) => {
+  const project = findProject(String(req.params.id));
+  if (!project) {
+    res.status(404).json({ success: false, error: 'Project ကို မတွေ့ပါ။' });
+    return;
+  }
+  const contentType = String(req.headers['content-type'] || '').toLowerCase();
+  if (!contentType.includes('audio/')) {
+    res.status(415).json({ success: false, error: 'Background Music အတွက် Audio ဖိုင်သာ အသုံးပြုနိုင်ပါတယ်။' });
+    return;
+  }
+
+  const token = randomUUID();
+  const filePath = join(tmpdir(), `recapforge-music-${token}`);
+  let receivedBytes = 0;
+  try {
+    const sizeGuard = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        receivedBytes += chunk.length;
+        if (receivedBytes > 100 * 1024 * 1024) {
+          callback(new Error('Background Music ဖိုင်အရွယ်အစား 100MB ထက် ကျော်နေပါတယ်။'));
+          return;
+        }
+        callback(null, chunk);
+      }
+    });
+    await pipeline(req, sizeGuard, createWriteStream(filePath));
+    if (!receivedBytes) throw new Error('Background Music ဖိုင် မရရှိပါ။');
+    const now = Date.now();
+    for (const [oldToken, entry] of pendingExportMusic) {
+      if (now - entry.createdAt > 30 * 60 * 1000) {
+        pendingExportMusic.delete(oldToken);
+        void unlink(entry.filePath).catch(() => undefined);
+      }
+    }
+    pendingExportMusic.set(token, { projectId: project.id, filePath, createdAt: now });
+    res.status(201).json({ success: true, musicToken: token, bytes: receivedBytes });
+  } catch (error) {
+    await unlink(filePath).catch(() => undefined);
+    const message = error instanceof Error ? error.message : 'Background Music ပြင်ဆင်မရပါ။';
+    res.status(message.includes('100MB') ? 413 : 400).json({ success: false, error: message });
+  }
+});
+
 app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
   const project = findProject(String(req.params.id));
   if (!project) {
     res.status(404).json({ success: false, error: 'Project ကို မတွေ့ပါ။' });
+    return;
+  }
+
+  const musicToken = String(req.headers['x-music-token'] || '');
+  const musicEntry = musicToken ? pendingExportMusic.get(musicToken) : undefined;
+  if (musicToken && (!musicEntry || musicEntry.projectId !== project.id)) {
+    res.status(400).json({ success: false, error: 'Music Export Session သက်တမ်းကုန်သွားပါပြီ။ ပြန်ရွေးပါ။' });
     return;
   }
 
@@ -1620,6 +1672,14 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     if (voiceEntry) {
       pendingExportVoices.delete(voiceToken);
       await unlink(voiceEntry.filePath).catch(() => undefined);
+    }
+    if (musicEntry) {
+      pendingExportMusic.delete(musicToken);
+      await unlink(musicEntry.filePath).catch(() => undefined);
+    }
+    if (musicEntry) {
+      pendingExportMusic.delete(musicToken);
+      await unlink(musicEntry.filePath).catch(() => undefined);
     }
     res.status(503).json({
       success: false,
@@ -1721,19 +1781,40 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     const crf = format === 'mp4'
       ? (quality === 'high' ? '20' : '25')
       : (quality === 'high' ? '30' : '36');
-    const sourceHasAudio = voiceEntry ? await hasAudioStream(inputPath) : false;
-    const audioMixFilter = sourceHasAudio
-      ? '[0:a:0]volume=0.25[original];[1:a:0]volume=1.0[voice];[original][voice]amix=inputs=2:duration=first:dropout_transition=2[aout]'
-      : '[1:a:0]volume=1.0[aout]';
+    const sourceHasAudio = (voiceEntry || musicEntry) ? await hasAudioStream(inputPath) : false;
+    const audioInputs: string[] = [];
+    const audioFilters: string[] = [];
+    let nextAudioInput = 1;
+    if (voiceEntry) {
+      audioInputs.push('-i', voiceEntry.filePath);
+      audioFilters.push(`[${nextAudioInput}:a:0]volume=1.0[voice]`);
+      nextAudioInput += 1;
+    }
+    if (musicEntry) {
+      audioInputs.push('-stream_loop', '-1', '-i', musicEntry.filePath);
+      audioFilters.push(`[${nextAudioInput}:a:0]volume=0.15[music]`);
+    }
+    const mixLabels: string[] = [];
+    if (sourceHasAudio) {
+      audioFilters.unshift('[0:a:0]volume=0.25[original]');
+      mixLabels.push('[original]');
+    }
+    if (voiceEntry) mixLabels.push('[voice]');
+    if (musicEntry) mixLabels.push('[music]');
+    if (mixLabels.length > 1) {
+      audioFilters.push(`${mixLabels.join('')}amix=inputs=${mixLabels.length}:duration=longest:dropout_transition=2[aout]`);
+    }
+    const audioMixFilter = audioFilters.join(';');
+    const hasAdditionalAudio = Boolean(voiceEntry || musicEntry);
     const args = [
       '-y', '-i', inputPath,
-      ...(voiceEntry ? ['-i', voiceEntry.filePath] : []),
+      ...audioInputs,
       '-t', String(durationMinutes * 60),
       '-vf', filter,
-      ...(voiceEntry ? [
+      ...(hasAdditionalAudio ? [
         '-filter_complex', audioMixFilter,
         '-map', '0:v:0',
-        '-map', '[aout]'
+        '-map', mixLabels.length === 1 ? mixLabels[0] : '[aout]'
       ] : ['-map', '0:v:0', '-map', '0:a?']),
       '-c:v', videoCodec,
       '-crf', crf,
