@@ -153,6 +153,13 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
   const [subtitleCues, setSubtitleCues] = useState<
     Array<{ id: string; start: number; end: number; text: string }>
   >([]);
+  const [subtitleAppearance, setSubtitleAppearance] = useState({
+    fontSize: 32,
+    fontColor: '#ffffff',
+    background: true,
+    position: 'bottom' as 'top' | 'center' | 'bottom',
+    outline: true
+  });
   const [importedBurmeseScenes, setImportedBurmeseScenes] = useState<
     Array<{ id: string; start: number; end: number; text: string }>
   >([]);
@@ -205,7 +212,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
           method: 'POST',
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ cues: subtitleCues })
+          body: JSON.stringify({ cues: subtitleCues, appearance: subtitleAppearance })
         });
         if (!subtitleResponse.ok) {
           const data = await subtitleResponse.json().catch(() => ({}));
@@ -909,6 +916,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
             <div className="space-y-3">
               <BurmeseSubtitleStudio
                 onSubtitlesChange={setSubtitleCues}
+                onAppearanceChange={setSubtitleAppearance}
                 initialSubtitles={importedSubtitleCues}
               />
               <p className="setting-note">
