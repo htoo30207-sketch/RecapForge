@@ -834,11 +834,7 @@ export default function ScriptStudio({
       return;
     }
 
-    if (!API_URL) {
-      setMessage('Vercel မှာ VITE_API_URL မရှိပါ။');
-      return;
-    }
-
+    // Vercel rewrites /api/* to the existing backend; empty API_URL is intentional.
     if (!video.file || !(video.file instanceof File)) {
       setMessage('Video File ကို ဖတ်မရပါ။ Video ကို ပြန်ရွေးချယ်ပါ။');
       return;
