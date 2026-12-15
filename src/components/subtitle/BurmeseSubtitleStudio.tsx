@@ -177,12 +177,12 @@ export default function BurmeseSubtitleStudio({
       >
         {previewText && (
           <div
-            className={`absolute left-3 right-3 flex max-h-[calc(100%-1.5rem)] items-center justify-center overflow-hidden text-center ${
+            className={`absolute inset-x-3 top-3 bottom-3 flex justify-center overflow-hidden text-center ${
               position === 'top'
-                ? 'top-4'
+                ? 'items-start'
                 : position === 'center'
-                  ? 'top-1/2 -translate-y-1/2'
-                  : 'bottom-4'
+                  ? 'items-center'
+                  : 'items-end'
             }`}
           >
             <span
