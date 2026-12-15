@@ -136,7 +136,7 @@ function StudioApp() {
   const [activePage, setActivePage] = useState('Dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const [selectedStyle, setSelectedStyle] = useState('Direct Narration');
+  const [selectedStyle, setSelectedStyle] = useState('Direct Narration Style');
   const [selectedTone, setSelectedTone] = useState('Deep');
   const [showStyles, setShowStyles] = useState(false);
   const [projects, setProjects] = useState<RecapProject[]>([]);
