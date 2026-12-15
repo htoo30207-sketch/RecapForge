@@ -53,6 +53,21 @@ interface AIScene {
   frames: AIFrame[];
 }
 
+interface GeminiResult {
+  candidates?: Array<{
+    content?: {
+      parts?: Array<{
+        text?: string;
+      }>;
+    };
+    finishReason?: string;
+  }>;
+  error?: {
+    message?: string;
+    status?: string;
+  };
+}
+
 // Temporary in-memory storage
 const projects: Project[] = [];
 const history: ProjectHistoryItem[] = [];
@@ -89,6 +104,167 @@ function validStatus(value: unknown): value is ProjectStatus {
   );
 }
 
+function normalizeSceneId(value: string): string {
+  return String(value)
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function extractJson(text: string): unknown {
+  let cleaned = text.trim();
+
+  cleaned = cleaned
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const firstObject = cleaned.indexOf('{');
+    const lastObject = cleaned.lastIndexOf('}');
+
+    if (firstObject !== -1 && lastObject > firstObject) {
+      const jsonPart = cleaned.slice(firstObject, lastObject + 1);
+      return JSON.parse(jsonPart);
+    }
+
+    const firstArray = cleaned.indexOf('[');
+    const lastArray = cleaned.lastIndexOf(']');
+
+    if (firstArray !== -1 && lastArray > firstArray) {
+      const jsonPart = cleaned.slice(firstArray, lastArray + 1);
+      return JSON.parse(jsonPart);
+    }
+
+    throw new Error('Gemini did not return valid JSON');
+  }
+}
+
+function getScriptText(item: Record<string, unknown>): string {
+  const possibleValues = [
+    item.text,
+    item.script,
+    item.content,
+    item.narration,
+    item.story
+  ];
+
+  for (const value of possibleValues) {
+    if (typeof value === 'string' && value.trim()) {
+      return value.trim();
+    }
+  }
+
+  return '';
+}
+
+function parseGeminiScripts(
+  generatedText: string,
+  scenes: AIScene[]
+): Array<{ sceneId: string; text: string }> {
+  const parsed = extractJson(generatedText) as
+    | Record<string, unknown>
+    | Array<unknown>;
+
+  let rawScripts: unknown[] = [];
+
+  if (Array.isArray(parsed)) {
+    rawScripts = parsed;
+  } else if (parsed && typeof parsed === 'object') {
+    const object = parsed as Record<string, unknown>;
+
+    if (Array.isArray(object.scripts)) {
+      rawScripts = object.scripts;
+    } else if (Array.isArray(object.translations)) {
+      rawScripts = object.translations;
+    } else if (Array.isArray(object.results)) {
+      rawScripts = object.results;
+    } else if (typeof object.text === 'string') {
+      rawScripts = [object];
+    }
+  }
+
+  const validItems = rawScripts
+    .filter((item): item is Record<string, unknown> =>
+      Boolean(item) &&
+      typeof item === 'object' &&
+      !Array.isArray(item)
+    )
+    .map((item) => ({
+      sceneId: String(
+        item.sceneId ??
+        item.scene_id ??
+        item.id ??
+        item.scene ??
+        ''
+      ).trim(),
+      text: getScriptText(item)
+    }))
+    .filter((item) => item.text.length > 0);
+
+  if (validItems.length === 0) {
+    throw new Error('Gemini returned no usable script text');
+  }
+
+  const expectedIds = scenes.map((scene) => scene.id);
+  const result: Array<{ sceneId: string; text: string }> = [];
+  const usedIds = new Set<string>();
+
+  // Match IDs exactly or after normalizing their format.
+  for (const expectedId of expectedIds) {
+    const match = validItems.find((item) => {
+      if (!item.sceneId) return false;
+
+      return (
+        item.sceneId === expectedId ||
+        normalizeSceneId(item.sceneId) ===
+          normalizeSceneId(expectedId)
+      );
+    });
+
+    if (match && !usedIds.has(match.text)) {
+      result.push({
+        sceneId: expectedId,
+        text: match.text
+      });
+      usedIds.add(match.text);
+    }
+  }
+
+  // For a single-scene request, the only returned script belongs
+  // to that scene even if Gemini omitted or changed its scene ID.
+  if (scenes.length === 1 && result.length === 0) {
+    const item = validItems[0];
+
+    return [{
+      sceneId: scenes[0].id,
+      text: item.text
+    }];
+  }
+
+  // If Gemini returned exactly one usable script per requested
+  // scene but changed all IDs, safely match by original order.
+  if (
+    result.length !== scenes.length &&
+    validItems.length === scenes.length
+  ) {
+    return scenes.map((scene, index) => ({
+      sceneId: scene.id,
+      text: validItems[index].text
+    }));
+  }
+
+  if (result.length !== scenes.length) {
+    throw new Error(
+      `Incomplete scripts: expected ${scenes.length}, received ${result.length}`
+    );
+  }
+
+  return result;
+}
+
 // Health check
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({
@@ -109,7 +285,7 @@ app.get('/api/ai/status', (_req: Request, res: Response) => {
   });
 });
 
-// AI Script Generation with retry
+// AI Script Generation
 app.post(
   '/api/ai/generate-script',
   async (req: Request, res: Response) => {
@@ -198,10 +374,14 @@ app.post(
         '',
         'Each scene is identified by its scene ID and timestamps.',
         'The frames for each scene are provided immediately after its label.',
-        'Return valid JSON only in this exact structure:',
-        '{"scripts":[{"sceneId":"scene-id","text":"Myanmar narration"}]}',
+        'Return valid JSON only. Do not use Markdown code fences.',
+        'Use this exact structure:',
+        '{"scripts":[{"sceneId":"EXACT_SCENE_ID","text":"Myanmar narration"}]}',
+        'Copy every scene ID exactly as supplied.',
         'Include exactly one result for every supplied scene ID.',
-        'Do not combine different scenes.'
+        'Do not omit a scene.',
+        'Do not combine different scenes.',
+        'The text field must contain the actual narration, not an explanation.'
       ].join('\n')
     });
 
@@ -234,22 +414,13 @@ app.post(
       ],
       generationConfig: {
         temperature: 0.3,
-        responseMimeType: 'application/json'
+        responseMimeType: 'application/json',
+        maxOutputTokens: 4096
       }
     });
 
     let response: globalThis.Response | null = null;
-    let result: {
-      candidates?: Array<{
-        content?: {
-          parts?: Array<{ text?: string }>;
-        };
-      }>;
-      error?: {
-        message?: string;
-        status?: string;
-      };
-    } | null = null;
+    let result: GeminiResult | null = null;
 
     const delays = [2000, 4000, 8000, 12000];
 
@@ -275,7 +446,7 @@ app.post(
         const responseText = await response.text();
 
         try {
-          result = JSON.parse(responseText);
+          result = JSON.parse(responseText) as GeminiResult;
         } catch {
           result = null;
         }
@@ -353,60 +524,35 @@ app.post(
     }
 
     try {
+      const candidate = result.candidates?.[0];
+
       const generatedText =
-        result.candidates?.[0]?.content?.parts
+        candidate?.content?.parts
           ?.map((part) => part.text || '')
           .join('')
-          .trim();
+          .trim() || '';
 
       if (!generatedText) {
+        console.error(
+          'Gemini returned empty content. Finish reason:',
+          candidate?.finishReason
+        );
+
         res.status(502).json({
           success: false,
-          error: 'Gemini AI မှာ ဇာတ်ညွှန်း မရရှိပါ။'
+          error: 'Gemini AI မှာ ဇာတ်ညွှန်း မရရှိပါ။ ထပ်မံစမ်းကြည့်ပါ။'
         });
         return;
       }
 
-      const parsed = JSON.parse(generatedText) as {
-        scripts?: Array<{
-          sceneId: string;
-          text: string;
-        }>;
-      };
-
-      if (!Array.isArray(parsed.scripts)) {
-        throw new Error('Invalid Gemini script response');
-      }
-
-      const expectedIds = new Set(
-        (scenes as AIScene[]).map((scene) => scene.id)
+      const scripts = parseGeminiScripts(
+        generatedText,
+        scenes as AIScene[]
       );
 
-      const returnedIds = new Set<string>();
-
-      const scripts = parsed.scripts.filter((item) => {
-        if (
-          !item ||
-          typeof item.sceneId !== 'string' ||
-          typeof item.text !== 'string' ||
-          !item.text.trim() ||
-          !expectedIds.has(item.sceneId) ||
-          returnedIds.has(item.sceneId)
-        ) {
-          return false;
-        }
-
-        returnedIds.add(item.sceneId);
-        return true;
-      });
-
-      if (scripts.length !== scenes.length) {
-        res.status(502).json({
-          success: false,
-          error: 'Gemini မှ Scene အားလုံးအတွက် ဇာတ်ညွှန်း မပြည့်စုံပါ။ ပြန်စမ်းပါ။'
-        });
-        return;
-      }
+      console.log(
+        `Gemini generated ${scripts.length}/${scenes.length} scripts successfully`
+      );
 
       res.json({
         success: true,
@@ -414,11 +560,19 @@ app.post(
         scripts
       });
     } catch (error) {
-      console.error('Gemini response parsing failed:', error);
+      console.error(
+        'Gemini response parsing failed:',
+        error
+      );
+
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Unknown parsing error';
 
       res.status(502).json({
         success: false,
-        error: 'Gemini မှ ပြန်လာသော ဇာတ်ညွှန်း Data ကို ဖတ်မရပါ။'
+        error: `Gemini ဇာတ်ညွှန်း Data ကို ဖတ်မရပါ။ ${message}`
       });
     }
   }
@@ -429,7 +583,7 @@ app.get('/api', (_req: Request, res: Response) => {
   res.json({
     success: true,
     name: 'RecapForge API',
-    version: '2.1.0',
+    version: '2.2.0',
     endpoints: [
       'GET /api/health',
       'GET /api/ai/status',
@@ -692,3 +846,4 @@ app.use((
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`RecapForge API running on port ${PORT}`);
 });
+
