@@ -1435,6 +1435,19 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     return;
   }
 
+  // Check the FFmpeg executable before accepting a potentially very large upload.
+  // This avoids making the user upload up to 2GB only to fail because FFmpeg is absent.
+  try {
+    await runFfmpeg(['-hide_banner', '-version']);
+  } catch (error) {
+    console.error('FFmpeg preflight failed:', error);
+    res.status(503).json({
+      success: false,
+      error: 'ဒီ Server မှာ FFmpeg မတပ်ဆင်ရသေးပါ။ Video ကို Upload မလုပ်မီ Hosting Server တွင် FFmpeg ကို install လုပ်ပေးရန် လိုအပ်ပါတယ်။'
+    });
+    return;
+  }
+
   const jobId = randomUUID();
   const inputPath = join(tmpdir(), `recapforge-export-${jobId}-input`);
   const outputPath = join(tmpdir(), `recapforge-export-${jobId}.${extension}`);
