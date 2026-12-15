@@ -38,6 +38,9 @@ import {
 import ProjectManager from './components/projects/ProjectManager';
 import SceneDetector from './components/SceneDetector';
 import ScriptStudio from './components/ScriptStudio';
+import BurmeseSubtitleStudio from './components/subtitle/BurmeseSubtitleStudio';
+import VideoEffectsPanel, { type VideoEffectsSettings } from './components/editor/VideoEffectsPanel';
+import ExportStudioPanel, { type ExportSettings } from './components/export/ExportStudioPanel';
 import { projectService } from './services/projectService';
 import type { ImportedVideo } from './services/videoService';
 import type { RecapProject } from './types/project';
@@ -146,6 +149,14 @@ function StudioApp() {
 
   const [activeVideoProject, setActiveVideoProject] =
     useState<RecapProject | null>(null);
+  const [subtitleCues, setSubtitleCues] = useState<
+    Array<{ id: string; start: number; end: number; text: string }>
+  >([]);
+  const [videoEffects, setVideoEffects] =
+    useState<VideoEffectsSettings | null>(null);
+  const [exportSettings, setExportSettings] =
+    useState<ExportSettings | null>(null);
+  const [exportNotice, setExportNotice] = useState('');
 
   useEffect(() => {
     return () => {
@@ -709,10 +720,47 @@ function StudioApp() {
             />
           )}
 
+          {activePage === 'Subtitle Editor' && (
+            <BurmeseSubtitleStudio onSubtitlesChange={setSubtitleCues} />
+          )}
+
+          {activePage === 'Video Editor' && (
+            <div className="space-y-3">
+              <VideoEffectsPanel onSettingsChange={setVideoEffects} />
+              <p className="setting-note">
+                {videoEffects
+                  ? 'Video Effect Settings ကို လက်ရှိ Session အတွင်း မှတ်ထားပါတယ်။ MP4 ထဲ အမှန်တကယ် ထည့်သွင်းရန် Export Renderer ချိတ်ဆက်ရန် လိုအပ်ပါတယ်။'
+                  : 'Video Effect များကို ရွေးချယ်နိုင်ပါတယ်။ Export Renderer မချိတ်ဆက်ရသေးပါ။'}
+              </p>
+            </div>
+          )}
+
+          {activePage === 'Export Studio' && (
+            <div className="space-y-3">
+              <ExportStudioPanel
+                onExport={(settings) => {
+                  setExportSettings(settings);
+                  setExportNotice(
+                    'Export Settings ကို သိမ်းထားပါတယ်။ MP4 ဖိုင်ထုတ်ပေးမည့် FFmpeg Backend ကို မချိတ်ဆက်ရသေးသောကြောင့် Video ဖိုင် မထုတ်ရသေးပါ။'
+                  );
+                }}
+              />
+              {exportNotice && <p className="setting-note">{exportNotice}</p>}
+              {exportSettings && (
+                <p className="setting-note">
+                  ရွေးထားသော Export ကြာချိန် - {exportSettings.duration} မိနစ်။
+                </p>
+              )}
+            </div>
+          )}
+
           {activePage !== 'Dashboard' &&
             activePage !== 'My Projects' &&
             activePage !== 'Scene Detector' &&
-            activePage !== 'Script Studio' && (
+            activePage !== 'Script Studio' &&
+            activePage !== 'Subtitle Editor' &&
+            activePage !== 'Video Editor' &&
+            activePage !== 'Export Studio' && (
               <section className="page-placeholder panel">
                 <div className="placeholder-icon">
                   <WandSparkles size={30} />
