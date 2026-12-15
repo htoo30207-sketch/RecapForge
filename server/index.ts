@@ -1727,7 +1727,10 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     const positionX = readNumber('x-effect-position-x', 0, -200, 200) * (targetWidth / 1920);
     const positionY = readNumber('x-effect-position-y', 0, -200, 200) * (targetHeight / 1080);
     const watermarkEnabled = String(req.headers['x-effect-watermark-enabled'] || 'false') === 'true';
-    const watermarkText = String(req.headers['x-effect-watermark-text'] || '').replace(/[\\r\\n\\u0000-\\u001f]/g, ' ').trim().slice(0, 120);
+    const encodedWatermarkText = String(req.headers['x-effect-watermark-text'] || '');
+    let decodedWatermarkText = encodedWatermarkText;
+    try { decodedWatermarkText = decodeURIComponent(encodedWatermarkText); } catch { /* Keep safe encoded input. */ }
+    const watermarkText = decodedWatermarkText.replace(/[\\r\\n\\u0000-\\u001f]/g, ' ').trim().slice(0, 120);
     const watermarkPosition = String(req.headers['x-effect-watermark-position'] || 'bottom-right');
     const watermarkOpacity = readNumber('x-effect-watermark-opacity', 70, 0, 100) / 100;
 
