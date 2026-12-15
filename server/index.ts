@@ -994,23 +994,30 @@ function inspectCommand(command: string, args: string[]): Promise<{ available: b
 }
 
 app.get('/api/health/media', async (_req: Request, res: Response) => {
-  const [ffmpeg, ffprobe, filters, myanmarFont] = await Promise.all([
+  const [ffmpeg, ffprobe, filters, myanmarFont, userId, apt] = await Promise.all([
     inspectCommand('ffmpeg', ['-version']),
     inspectCommand('ffprobe', ['-version']),
     inspectCommand('ffmpeg', ['-hide_banner', '-filters']),
-    inspectCommand('fc-match', ['-f', '%{family}\\n', 'Noto Sans Myanmar'])
+    inspectCommand('fc-match', ['-f', '%{family}\\n', 'Noto Sans Myanmar']),
+    inspectCommand('id', ['-u']),
+    inspectCommand('apt-get', ['--version'])
   ]);
   const filterText = filters.output;
   const fontFamily = myanmarFont.output.trim().split('\\n')[0] || '';
+  const matchingFilterLines = filterText.split(/\\r?\\n/).filter((line) => /subtitle|drawtext|sidechain/i.test(line)).slice(0, 15);
   res.json({
     success: true,
     ffmpeg: ffmpeg.available,
     ffprobe: ffprobe.available,
-    subtitlesFilter: filters.available && filterText.includes('subtitles'),
-    drawtextFilter: filters.available && filterText.includes('drawtext'),
-    sidechaincompressFilter: filters.available && filterText.includes('sidechaincompress'),
+    filtersCommand: filters.available,
+    subtitlesFilter: filterText.includes('subtitles'),
+    drawtextFilter: filterText.includes('drawtext'),
+    sidechaincompressFilter: filterText.includes('sidechaincompress'),
+    matchingFilterLines,
     myanmarFont: myanmarFont.available && /Noto Sans Myanmar/i.test(fontFamily),
-    fontFamily: fontFamily || null
+    fontFamily: fontFamily || null,
+    runtimeUserId: userId.output.trim() || null,
+    aptGetAvailable: apt.available
   });
 });
 
