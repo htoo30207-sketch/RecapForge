@@ -14,6 +14,7 @@ import {
 import { unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 const app = express();
@@ -1099,14 +1100,16 @@ app.post(
       return;
     }
 
-    const fileSize = Number(
-      req.headers['content-length']
-    );
+    const contentLengthHeader = req.headers['content-length'];
+    const declaredFileSize = contentLengthHeader === undefined
+      ? undefined
+      : Number(contentLengthHeader);
 
     if (
-      !Number.isFinite(fileSize) ||
-      fileSize <= 0 ||
-      fileSize > MAX_VIDEO_SIZE
+      declaredFileSize !== undefined &&
+      (!Number.isSafeInteger(declaredFileSize) ||
+        declaredFileSize <= 0 ||
+        declaredFileSize > MAX_VIDEO_SIZE)
     ) {
       res.status(400).json({
         success: false,
@@ -1130,11 +1133,32 @@ app.post(
     );
 
     try {
+      let receivedBytes = 0;
+      const sizeGuard = new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          receivedBytes += chunk.length;
+          if (receivedBytes > MAX_VIDEO_SIZE) {
+            callback(new Error('Video ဖိုင်အရွယ်အစား 2GB ထက် ကျော်နေပါတယ်။'));
+            return;
+          }
+          callback(null, chunk);
+        }
+      });
+
       await pipeline(
         req,
+        sizeGuard,
         createWriteStream(filePath)
       );
 
+      if (
+        receivedBytes <= 0 ||
+        (declaredFileSize !== undefined && receivedBytes !== declaredFileSize)
+      ) {
+        throw new Error('Video Upload အရွယ်အစား မကိုက်ညီပါ။ ပြန်တင်ပါ။');
+      }
+
+      const fileSize = receivedBytes;
       const job: ExtractionJob = {
         id: jobId,
         status: 'uploading',
@@ -1561,8 +1585,12 @@ app.use((
 // START SERVER
 // ======================================================
 
-app.listen(PORT, '0.0.0.0', () => {
+const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(
     `RecapForge API running on port ${PORT}`
   );
 });
+
+// Large movie uploads can take longer than Node's default request timeout.
+server.requestTimeout = 30 * 60 * 1000;
+server.timeout = 30 * 60 * 1000;
