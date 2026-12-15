@@ -263,6 +263,12 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
           'X-Effect-Flip-Horizontal': String(videoEffects?.flipHorizontal ?? false),
           'X-Effect-Flip-Vertical': String(videoEffects?.flipVertical ?? false),
           'X-Effect-Zoom': String(videoEffects?.zoom ?? 100),
+          'X-Effect-Position-X': String(videoEffects?.positionX ?? 0),
+          'X-Effect-Position-Y': String(videoEffects?.positionY ?? 0),
+          'X-Effect-Watermark-Enabled': String(videoEffects?.watermarkEnabled ?? false),
+          'X-Effect-Watermark-Text': encodeURIComponent(videoEffects?.watermarkText ?? ''),
+          'X-Effect-Watermark-Position': String(videoEffects?.watermarkPosition ?? 'bottom-right'),
+          'X-Effect-Watermark-Opacity': String(videoEffects?.watermarkOpacity ?? 70),
           ...(subtitleToken ? { 'X-Subtitle-Token': subtitleToken } : {}),
           ...(voiceToken ? { 'X-Voice-Token': voiceToken } : {})
         },
