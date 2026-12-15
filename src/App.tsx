@@ -331,18 +331,58 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
 
       for (let offset = 0; offset < importedVideo.file.size; offset += chunkSizeBytes) {
         const chunkEnd = Math.min(importedVideo.file.size, offset + chunkSizeBytes);
-        const chunkResponse = await fetch(`${apiUrl}/api/projects/${encodeURIComponent(activeVideoProject.id)}/export-upload/${uploadId}`, {
-          method: 'PUT',
-          credentials: 'include',
-          headers: {
-            'Content-Type': 'application/octet-stream',
-            'Content-Range': `bytes ${offset}-${chunkEnd - 1}/${importedVideo.file.size}`
-          },
-          body: importedVideo.file.slice(offset, chunkEnd)
-        });
-        if (!chunkResponse.ok) {
-          throw new Error(await getApiError(chunkResponse, 'Video Upload မအောင်မြင်ပါ။'));
+        const chunkBody = importedVideo.file.slice(offset, chunkEnd);
+        let chunkResponse: Response | undefined;
+        let lastChunkError: unknown;
+
+        // Retry transient mobile-network failures. The backend acknowledges an
+        // exact duplicate chunk if the first response was lost after storage.
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            const response = await fetch(`${apiUrl}/api/projects/${encodeURIComponent(activeVideoProject.id)}/export-upload/${uploadId}`, {
+              method: 'PUT',
+              credentials: 'include',
+              headers: {
+                'Content-Type': 'application/octet-stream',
+                'Content-Range': `bytes ${offset}-${chunkEnd - 1}/${importedVideo.file.size}`
+              },
+              body: chunkBody,
+              signal: AbortSignal.timeout(120000)
+            });
+
+            if (response.ok) {
+              chunkResponse = response;
+              break;
+            }
+
+            const responseError = await getApiError(response, 'Video Upload မအောင်မြင်ပါ။');
+            if (![408, 429, 500, 502, 503, 504].includes(response.status)) {
+              throw new Error(responseError);
+            }
+            lastChunkError = new Error(responseError);
+          } catch (error) {
+            if (error instanceof Error &&
+                !['TimeoutError', 'AbortError'].includes(error.name) &&
+                !/failed to fetch|networkerror|load failed|network request failed/i.test(error.message)) {
+              throw error;
+            }
+            lastChunkError = error;
+          }
+
+          if (attempt < 2) {
+            const waitMs = 1000 * (2 ** attempt);
+            setExportNotice(`Internet ချိတ်ဆက်မှု ခဏပြတ်တောက်နေပါတယ်။ Video Upload ကို ပြန်ကြိုးစားနေပါတယ်။ (${attempt + 2}/3)`);
+            await new Promise((resolve) => window.setTimeout(resolve, waitMs));
+          }
         }
+
+        if (!chunkResponse) {
+          const detail = lastChunkError instanceof Error ? lastChunkError.message : '';
+          throw new Error(detail
+            ? `Video Upload မပြီးသေးပါ။ Internet ချိတ်ဆက်မှုကို စစ်ပြီး Export ကို ပြန်စပါ။ (${detail})`
+            : 'Video Upload မအောင်မြင်ပါ။ Internet ချိတ်ဆက်မှုကို စစ်ပြီး ပြန်ကြိုးစားပါ။');
+        }
+
         const chunkResult = await chunkResponse.json() as {
           success?: boolean;
           receivedBytes?: number;
@@ -351,7 +391,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
         };
         if (!chunkResult.success || Number(chunkResult.receivedBytes) !== chunkEnd ||
             Number(chunkResult.totalBytes) !== importedVideo.file.size) {
-          throw new Error('Video Upload အပိုင်းတစ်ခု မပြည့်စုံပါ။ ပြန်ကြိုးစားပါ။');
+          throw new Error('Video Upload အပိုင်းတစ်ခု မပြည့်စုံပါ။ Export ကို ပြန်စပါ။');
         }
         const uploadPercent = Math.round((chunkEnd / importedVideo.file.size) * 100);
         setExportNotice(`မူရင်း Video ကို Backend ဆီ Upload လုပ်နေပါတယ်။ ${uploadPercent}% ပြီးပါပြီ။`);
