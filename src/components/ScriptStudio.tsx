@@ -62,6 +62,8 @@ interface ExtractionJob {
   id?: string;
   jobId?: string;
   status?: string;
+  progress?: number;
+  progressStage?: string;
   error?: string;
   message?: string;
   result?: {
@@ -306,7 +308,7 @@ async function uploadVideoForExtraction(
 
 async function pollExtractionJob(
   jobId: string,
-  onStatus: (status: string) => void
+  onProgress: (status: string, progress: number, stage: string) => void
 ): Promise<OriginalScriptItem[]> {
   const startedAt = Date.now();
 
@@ -335,8 +337,14 @@ async function pollExtractionJob(
 
     const job = getJobPayload(data);
     const status = String(job.status || '').toLowerCase();
+    const progress = Number.isFinite(Number(job.progress))
+      ? Math.min(100, Math.max(0, Math.round(Number(job.progress))))
+      : status === 'completed' ? 100 : 5;
+    const stage = typeof job.progressStage === 'string'
+      ? job.progressStage
+      : 'Script ထုတ်ယူနေပါတယ်။';
 
-    onStatus(status || 'processing');
+    onProgress(status || 'processing', progress, stage);
 
     if (status === 'completed' || status === 'complete') {
       const items = normalizeOriginalItems(job);
@@ -383,6 +391,8 @@ export default function ScriptStudio({
   const [loading, setLoading] = useState(false);
   const [extracting, setExtracting] = useState(false);
   const [extractionStatus, setExtractionStatus] = useState('');
+  const [extractionProgress, setExtractionProgress] = useState(0);
+  const [extractionStage, setExtractionStage] = useState('');
 
   const sceneStorageKey = project
     ? `recapforge-scenes-${project.id}`
@@ -842,6 +852,8 @@ export default function ScriptStudio({
 
     setExtracting(true);
     setExtractionStatus('uploading');
+    setExtractionProgress(0);
+    setExtractionStage('Video ကို Backend ဆီ ပို့နေပါတယ်။');
     setMessage('Video ကို Backend ဆီ ပို့နေပါတယ်။');
 
     try {
@@ -849,19 +861,16 @@ export default function ScriptStudio({
 
       setMessage('Gemini က Video ထဲက မူရင်းစာသားတွေကို စစ်ဆေးနေပါတယ်။');
       setExtractionStatus('processing');
+      setExtractionProgress(5);
+      setExtractionStage('Gemini ဆီ Video ပို့ရန် ပြင်ဆင်နေပါတယ်။');
 
       const items = await pollExtractionJob(
         jobId,
-        (status) => {
+        (status, progress, stage) => {
           setExtractionStatus(status);
-
-          if (status === 'uploading') {
-            setMessage('Video ကို Gemini ဆီ တင်နေပါတယ်။');
-          } else {
-            setMessage(
-              'Gemini က ရှင်းလင်းစွာ ကြားရ၊ ဖတ်ရတဲ့ မူရင်းစာသားတွေကို ထုတ်ယူနေပါတယ်။'
-            );
-          }
+          setExtractionProgress(progress);
+          setExtractionStage(stage);
+          setMessage(stage);
         }
       );
 
@@ -872,10 +881,13 @@ export default function ScriptStudio({
       );
 
       setExtractionStatus('completed');
+      setExtractionProgress(100);
+      setExtractionStage('Script ထုတ်ယူမှု ပြီးဆုံးပါပြီ။');
     } catch (error) {
       console.error('Original Script Extraction failed:', error);
 
       setExtractionStatus('failed');
+      setExtractionStage('Script ထုတ်ယူမှု မအောင်မြင်ပါ။');
 
       setMessage(
         error instanceof Error
@@ -958,9 +970,51 @@ export default function ScriptStudio({
           </button>
 
           {extracting && (
-            <p className="setting-note" role="status">
-              Status: {extractionStatus || 'processing'}
-            </p>
+            <div
+              role="status"
+              aria-live="polite"
+              style={{
+                marginTop: '14px',
+                padding: '14px',
+                borderRadius: '12px',
+                border: '1px solid var(--border-color, #444)',
+                background: 'var(--input-bg, transparent)',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', alignItems: 'center', marginBottom: '10px' }}>
+                <strong>Script ထုတ်ယူမှု</strong>
+                <strong style={{ fontSize: '20px', fontVariantNumeric: 'tabular-nums' }}>
+                  {extractionProgress}%
+                </strong>
+              </div>
+              <div
+                role="progressbar"
+                aria-label="Original Script ထုတ်ယူမှု"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={extractionProgress}
+                style={{
+                  width: '100%',
+                  height: '12px',
+                  overflow: 'hidden',
+                  borderRadius: '999px',
+                  background: 'var(--border-color, #444)',
+                }}
+              >
+                <div
+                  style={{
+                    width: `${extractionProgress}%`,
+                    height: '100%',
+                    borderRadius: '999px',
+                    background: 'var(--primary-color, #4f8cff)',
+                    transition: 'width 300ms ease',
+                  }}
+                />
+              </div>
+              <p className="setting-note" style={{ marginBottom: 0 }}>
+                {extractionStage || extractionStatus || 'Script ထုတ်ယူနေပါတယ်။'}
+              </p>
+            </div>
           )}
 
           {originalItems.length > 0 && (
