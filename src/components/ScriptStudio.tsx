@@ -44,11 +44,19 @@ interface AIFrame {
   data: string;
 }
 
-const API_URL = (
-  import.meta.env.VITE_API_URL || ''
-).replace(/\/+$/, '');
+const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
 
-const BATCH_SIZE = 4;
+// တစ်ကြိမ်မှာ Scene ၂ ခုသာ Gemini ဆီပို့မယ်။
+const BATCH_SIZE = 2;
+
+// ပထမအကြိမ်အပါအဝင် စုစုပေါင်း ၅ ကြိမ် ကြိုးစားမယ်။
+const MAX_ATTEMPTS = 5;
+
+const RETRY_DELAYS = [2000, 4000, 8000, 12000];
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
 
 function formatTime(seconds: number): string {
   const safe = Math.max(0, seconds);
@@ -189,6 +197,58 @@ async function captureSceneFrame(
     mimeType: 'image/jpeg',
     data: base64,
   };
+}
+
+// 503, 429 နှင့် ယာယီ Server Error များကို အလိုအလျောက် ပြန်ကြိုးစားခြင်း။
+async function fetchWithRetry(
+  url: string,
+  options: RequestInit,
+  onRetry: (attempt: number, delay: number) => void
+): Promise<Response> {
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    try {
+      const response = await fetch(url, options);
+
+      const temporaryError =
+        response.status === 429 ||
+        response.status === 500 ||
+        response.status === 502 ||
+        response.status === 503 ||
+        response.status === 504;
+
+      if (!temporaryError) {
+        return response;
+      }
+
+      if (attempt === MAX_ATTEMPTS) {
+        return response;
+      }
+
+      const delay = RETRY_DELAYS[attempt - 1];
+
+      onRetry(attempt, delay);
+      await sleep(delay);
+    } catch (error) {
+      lastError = error;
+
+      if (attempt === MAX_ATTEMPTS) {
+        throw new Error(
+          `Backend ချိတ်ဆက်မရပါ။ ${error instanceof Error ? error.message : 'Network Error'}`
+        );
+      }
+
+      const delay = RETRY_DELAYS[attempt - 1];
+
+      onRetry(attempt, delay);
+      await sleep(delay);
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('Gemini API တုံ့ပြန်မှု မရရှိပါ။');
 }
 
 export default function ScriptStudio({
@@ -384,6 +444,7 @@ export default function ScriptStudio({
       return;
     }
 
+    // ရှိပြီးသားစာသားများကို မထိဘဲ စာမရှိသေးသော Scene များကိုသာ ရွေးမယ်။
     const missingScenes = validScenes.filter(
       (scene) => !(scripts[scene.id] || '').trim()
     );
@@ -417,10 +478,14 @@ export default function ScriptStudio({
     try {
       await waitForMetadata(frameVideo);
 
+      const totalBatches = Math.ceil(
+        missingScenes.length / BATCH_SIZE
+      );
+
       for (
-        let offset = 0;
+        let offset = 0, batchNumber = 1;
         offset < missingScenes.length;
-        offset += BATCH_SIZE
+        offset += BATCH_SIZE, batchNumber++
       ) {
         const batch = missingScenes.slice(
           offset,
@@ -428,7 +493,7 @@ export default function ScriptStudio({
         );
 
         setMessage(
-          `Gemini AI က Scene ${offset + 1} မှ ${offset + batch.length} အထိ ရေးသားနေပါတယ်။`
+          `Gemini AI က Scene ${offset + 1} မှ ${offset + batch.length} အထိ ရေးသားနေပါတယ်။ (${batchNumber}/${totalBatches})`
         );
 
         const aiScenes = [];
@@ -444,7 +509,7 @@ export default function ScriptStudio({
           });
         }
 
-        const response = await fetch(
+        const response = await fetchWithRetry(
           `${API_URL}/api/ai/generate-script`,
           {
             method: 'POST',
@@ -456,14 +521,28 @@ export default function ScriptStudio({
               scriptStyle,
               voiceTone,
             }),
+          },
+          (attempt, delay) => {
+            setMessage(
+              `Gemini Server ခဏအလုပ်များနေပါတယ်။ ${attempt} ကြိမ်မြောက် ပြန်ကြိုးစားနေပါတယ်။`
+            );
           }
         );
 
-        const result = await response.json();
+        let result: any;
+
+        try {
+          result = await response.json();
+        } catch {
+          throw new Error(
+            `Gemini API က မှန်ကန်တဲ့ Response မပေးပါ။ HTTP ${response.status}`
+          );
+        }
 
         if (!response.ok || !result.success) {
           throw new Error(
-            result.error || `AI Request Error: ${response.status}`
+            result.error ||
+              `Gemini API Error: HTTP ${response.status}`
           );
         }
 
@@ -482,9 +561,10 @@ export default function ScriptStudio({
             item &&
             typeof item.sceneId === 'string' &&
             typeof item.text === 'string' &&
+            item.text.trim() &&
             expectedIds.has(item.sceneId)
           ) {
-            received[item.sceneId] = item.text;
+            received[item.sceneId] = item.text.trim();
           }
         }
 
@@ -494,33 +574,59 @@ export default function ScriptStudio({
           );
         }
 
-        setScripts((previous) => {
-          const next = { ...previous };
+        // အောင်မြင်တဲ့ Batch တစ်ခုချင်းစီကို ချက်ချင်း သိမ်းမယ်။
+        const currentSaved = sessionStorage.getItem(
+          `recapforge-scripts-${project.id}`
+        );
 
-          for (const [sceneId, text] of Object.entries(received)) {
-            if (!(next[sceneId] || '').trim()) {
-              next[sceneId] = text;
-            }
-          }
+        const savedMap: Record<string, string> = {};
 
+        if (currentSaved) {
           try {
-            const payload: SceneScript[] = validScenes.map((scene) => ({
-              sceneId: scene.id,
-              text: next[scene.id] || '',
-            }));
+            const parsed = JSON.parse(currentSaved);
 
-            sessionStorage.setItem(
-              `recapforge-scripts-${project.id}`,
-              JSON.stringify(payload)
-            );
-          } catch (error) {
-            console.error('Automatic script save failed:', error);
+            if (Array.isArray(parsed)) {
+              parsed.forEach((item: SceneScript) => {
+                if (
+                  item &&
+                  typeof item.sceneId === 'string' &&
+                  typeof item.text === 'string'
+                ) {
+                  savedMap[item.sceneId] = item.text;
+                }
+              });
+            }
+          } catch {
+            // သိမ်းထားတဲ့ Data မဖတ်ရရင် လက်ရှိ State ကို အသုံးပြုမယ်။
           }
+        }
 
-          return next;
-        });
+        const nextScripts = {
+          ...savedMap,
+          ...scripts,
+        };
+
+        for (const [sceneId, text] of Object.entries(received)) {
+          // အရင်က ရှိပြီးသား Script ကို မအစားထိုးပါ။
+          if (!(nextScripts[sceneId] || '').trim()) {
+            nextScripts[sceneId] = text;
+          }
+        }
+
+        const payload: SceneScript[] = validScenes.map((scene) => ({
+          sceneId: scene.id,
+          text: nextScripts[scene.id] || '',
+        }));
+
+        sessionStorage.setItem(
+          `recapforge-scripts-${project.id}`,
+          JSON.stringify(payload)
+        );
+
+        setScripts(nextScripts);
 
         completed += batch.length;
+
         setGenerationProgress(
           Math.round((completed / missingScenes.length) * 100)
         );
@@ -738,5 +844,3 @@ export default function ScriptStudio({
     </section>
   );
 }
-
-
