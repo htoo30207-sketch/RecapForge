@@ -1,5 +1,5 @@
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 export const MYANMAR_VOICES = [
   {
@@ -23,17 +23,23 @@ interface TTSVoicePanelProps {
     text: string;
   }) => void;
   isGenerating?: boolean;
+  initialText?: string;
 }
 
 export default function TTSVoicePanel({
   onGenerate,
   isGenerating = false,
+  initialText = '',
 }: TTSVoicePanelProps) {
   const [voice, setVoice] = useState<string>(MYANMAR_VOICES[0].id);
   const [rate, setRate] = useState(1);
   const [pitch, setPitch] = useState(0);
   const [volume, setVolume] = useState(100);
-  const [text, setText] = useState('');
+  const [text, setText] = useState(initialText);
+
+  useEffect(() => {
+    if (initialText) setText(initialText);
+  }, [initialText]);
 
   const handleGenerate = () => {
     if (!text.trim()) {
