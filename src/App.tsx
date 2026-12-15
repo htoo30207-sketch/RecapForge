@@ -206,7 +206,15 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
           'X-Export-Resolution': settings.resolution,
           'X-Export-Format': settings.format,
           'X-Export-Quality': settings.quality,
-          'X-Export-Platform': settings.platform
+          'X-Export-Platform': settings.platform,
+          'X-Effect-Brightness': String(videoEffects?.brightness ?? 100),
+          'X-Effect-Contrast': String(videoEffects?.contrast ?? 100),
+          'X-Effect-Saturation': String(videoEffects?.saturation ?? 100),
+          'X-Effect-Blur': String(videoEffects?.blur ?? 0),
+          'X-Effect-Rotation': String(videoEffects?.rotation ?? 0),
+          'X-Effect-Flip-Horizontal': String(videoEffects?.flipHorizontal ?? false),
+          'X-Effect-Flip-Vertical': String(videoEffects?.flipVertical ?? false),
+          'X-Effect-Zoom': String(videoEffects?.zoom ?? 100)
         },
         body: importedVideo.file,
         signal: AbortSignal.timeout(45 * 60 * 1000)
