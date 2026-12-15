@@ -1890,10 +1890,6 @@ app.put('/api/projects/:id/export-upload/:uploadId', async (req: Request, res: R
     res.status(404).json({ success: false, error: 'Video Upload Session မတွေ့ပါ။ Upload ကို ပြန်စပါ။' });
     return;
   }
-  if (entry.complete) {
-    res.status(409).json({ success: false, error: 'Video Upload ပြီးဆုံးပြီးသား ဖြစ်ပါတယ်။ Export ကို ဆက်လုပ်ပါ။' });
-    return;
-  }
   if (entry.uploading) {
     res.status(409).json({ success: false, error: 'Video အပိုင်းတစ်ခု Upload လုပ်နေဆဲ ဖြစ်ပါတယ်။' });
     return;
@@ -1933,7 +1929,15 @@ app.put('/api/projects/:id/export-upload/:uploadId', async (req: Request, res: R
     return;
   }
   if (start !== entry.receivedBytes) {
+    if (entry.complete) {
+      res.status(409).json({ success: false, error: 'Video Upload ပြီးဆုံးပြီးသား ဖြစ်ပါတယ်။ Export ကို ဆက်လုပ်ပါ။' });
+      return;
+    }
     res.status(416).json({ success: false, error: 'Video Upload အပိုင်းအစ အစီအစဉ် မမှန်ပါ။ ပြန်စတင်ပါ။' });
+    return;
+  }
+  if (entry.complete) {
+    res.status(409).json({ success: false, error: 'Video Upload ပြီးဆုံးပြီးသား ဖြစ်ပါတယ်။ Export ကို ဆက်လုပ်ပါ။' });
     return;
   }
 
