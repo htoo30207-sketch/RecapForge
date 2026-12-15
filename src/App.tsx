@@ -196,6 +196,26 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
     setExporting(true);
     setExportNotice('FFmpeg က Video ကို Render လုပ်နေပါတယ်။ Video အရှည်နှင့် Server စွမ်းဆောင်ရည်ပေါ်မူတည်ပြီး အချိန်ယူနိုင်ပါတယ်။');
     try {
+      let subtitleToken = '';
+      if (settings.includeSubtitles) {
+        if (!subtitleCues.some((cue) => cue.text.trim() && cue.end > cue.start)) {
+          throw new Error('Subtitle Burn-in ဖွင့်ထားပါတယ်။ Subtitle Editor မှာ စာသားနဲ့ Timing ပါတဲ့ Subtitle အရင်ထည့်ပါ။');
+        }
+        const subtitleResponse = await fetch(`${apiUrl}/api/projects/${encodeURIComponent(activeVideoProject.id)}/export-subtitles`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ cues: subtitleCues })
+        });
+        if (!subtitleResponse.ok) {
+          const data = await subtitleResponse.json().catch(() => ({}));
+          throw new Error(data.error || `Subtitle ပြင်ဆင်မရပါ။ HTTP ${subtitleResponse.status}`);
+        }
+        const subtitleData = await subtitleResponse.json();
+        subtitleToken = String(subtitleData.subtitleToken || '');
+        if (!subtitleToken) throw new Error('Subtitle Export Token မရရှိပါ။');
+      }
+
       const response = await fetch(`${apiUrl}/api/projects/${encodeURIComponent(activeVideoProject.id)}/export`, {
         method: 'POST',
         credentials: 'include',
@@ -214,7 +234,8 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
           'X-Effect-Rotation': String(videoEffects?.rotation ?? 0),
           'X-Effect-Flip-Horizontal': String(videoEffects?.flipHorizontal ?? false),
           'X-Effect-Flip-Vertical': String(videoEffects?.flipVertical ?? false),
-          'X-Effect-Zoom': String(videoEffects?.zoom ?? 100)
+          'X-Effect-Zoom': String(videoEffects?.zoom ?? 100),
+          ...(subtitleToken ? { 'X-Subtitle-Token': subtitleToken } : {})
         },
         body: importedVideo.file,
         signal: AbortSignal.timeout(45 * 60 * 1000)
@@ -236,11 +257,10 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
       });
       setExportDownloadName(`recapforge-${settings.duration}min.${settings.format}`);
       const extraOptions = [
-        settings.includeSubtitles ? 'Subtitle burn-in' : '',
         settings.includeVoice ? 'သီးခြား TTS အသံပေါင်းစပ်မှု' : '',
         settings.includeMusic ? 'Background Music' : ''
       ].filter(Boolean);
-      setExportNotice(`Video ${settings.duration} မိနစ် Export ပြီးပါပြီ။ မူရင်း Video အသံကို ထိန်းထားပါတယ်။ ${extraOptions.length ? 'သတိပြုရန် - ' + extraOptions.join(', ') + ' ကို လက်ရှိ Render မှာ မပေါင်းစပ်ရသေးပါ။' : ''}`);
+      setExportNotice(`Video ${settings.duration} မိနစ် Export ပြီးပါပြီ။ ${settings.includeSubtitles ? 'ရွေးထားသော Subtitle များကို ဗီဒီယိုပေါ် Burn-in လုပ်ထားပါတယ်။ ' : ''}မူရင်း Video အသံကို ထိန်းထားပါတယ်။ ${extraOptions.length ? 'သတိပြုရန် - ' + extraOptions.join(', ') + ' ကို လက်ရှိ Render မှာ မပေါင်းစပ်ရသေးပါ။' : ''}`);
     } catch (error) {
       setExportNotice(error instanceof Error ? error.message : 'Video Export မအောင်မြင်ပါ။');
     } finally {
