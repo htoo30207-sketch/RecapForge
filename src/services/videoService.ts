@@ -10,6 +10,13 @@ export interface ImportedVideo {
 
 const MAX_VIDEO_SIZE = 2 * 1024 * 1024 * 1024;
 
+const MIME_BY_EXTENSION: Record<string, string> = {
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  mkv: 'video/x-matroska'
+};
+
 const SUPPORTED_TYPES = [
   'video/mp4',
   'video/webm',
@@ -57,12 +64,10 @@ export async function importVideo(file: File): Promise<ImportedVideo> {
   }
 
   const extension = file.name.split('.').pop()?.toLowerCase();
-  const allowedExtensions = ['mp4', 'webm', 'mov', 'mkv'];
+  const resolvedMimeType = MIME_BY_EXTENSION[extension ?? ''] ||
+    file.type.split(';')[0].trim().toLowerCase();
 
-  if (
-    !SUPPORTED_TYPES.includes(file.type) &&
-    !allowedExtensions.includes(extension ?? '')
-  ) {
+  if (!SUPPORTED_TYPES.includes(resolvedMimeType)) {
     throw new Error('Unsupported video format. Use MP4, WebM, MOV or MKV.');
   }
 
@@ -85,7 +90,7 @@ export async function importVideo(file: File): Promise<ImportedVideo> {
       const timeout = window.setTimeout(() => {
         cleanup();
         reject(new Error('Unable to read video metadata.'));
-      }, 20000);
+      }, 60000);
 
       const cleanup = () => {
         window.clearTimeout(timeout);
@@ -119,7 +124,7 @@ export async function importVideo(file: File): Promise<ImportedVideo> {
       file,
       name: file.name,
       size: file.size,
-      type: file.type || `video/${extension}`,
+      type: resolvedMimeType,
       duration,
       previewUrl
     };
