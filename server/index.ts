@@ -1715,6 +1715,7 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     const brightness = readNumber('x-effect-brightness', 100, 0, 200);
     const contrast = readNumber('x-effect-contrast', 100, 0, 200);
     const saturation = readNumber('x-effect-saturation', 100, 0, 200);
+    const musicVolume = readNumber('x-music-volume', 15, 0, 100) / 100;
     const blur = readNumber('x-effect-blur', 0, 0, 20);
     const rotation = readNumber('x-effect-rotation', 0, 0, 270);
     const flipHorizontal = String(req.headers['x-effect-flip-horizontal'] || 'false') === 'true';
@@ -1791,7 +1792,7 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     }
     if (musicEntry) {
       audioInputs.push('-stream_loop', '-1', '-i', musicEntry.filePath);
-      audioFilters.push(`[${nextAudioInput}:a:0]volume=0.15[music]`);
+      audioFilters.push(`[${nextAudioInput}:a:0]volume=${musicVolume.toFixed(2)}[music]`);
       if (voiceEntry) {
         // Narration is used by both the sidechain detector and final mix.
         // Split it explicitly so the filtergraph has no multiply-consumed output.
