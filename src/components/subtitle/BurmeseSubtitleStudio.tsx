@@ -440,9 +440,9 @@ export default function BurmeseSubtitleStudio({
       </div>
 
       <p className="text-xs leading-5 text-gray-500">
-        မှတ်ချက်။ လက်ရှိမှာ Subtitle ပြင်ဆင်ခြင်း၊ Preview နှင့် SRT/TXT
-        ဖိုင်ထုတ်ခြင်းကို လုပ်နိုင်ပါတယ်။ Video ပေါ်မှာ စာတန်းကို
-        အမှန်တကယ် Burn-in လုပ်ရန် FFmpeg Backend လိုအပ်ပါတယ်။
+        မှတ်ချက်။ Subtitle ပြင်ဆင်ခြင်း၊ Preview နှင့် SRT/TXT ဖိုင်ထုတ်ခြင်းအပြင်
+        Export Studio တွင် Include Subtitles ဖွင့်ထားပါက FFmpeg ဖြင့် Video ပေါ် Burn-in လုပ်နိုင်ပါတယ်။
+        Backend တွင် libass နှင့် Noto Sans Myanmar Font ရှိရန် လိုအပ်ပါတယ်။
       </p>
     </section>
   );
