@@ -192,8 +192,8 @@ export default function ExportStudioPanel({
 
       <p className="mt-4 text-xs leading-5 text-gray-500">
         FFmpeg Backend က မူရင်း Video ကို ရွေးထားသော ကြာချိန်၊ Resolution နှင့် Ratio အတိုင်း Render လုပ်ပေးပါမယ်။
-        Subtitle၊ သီးခြား TTS အသံနှင့် Background Music ပေါင်းစပ်မှုကို မချိတ်ဆက်ရသေးပါ။
-        Backend Server တွင် FFmpeg install လုပ်ထားရန် လိုအပ်ပါတယ်။
+        Subtitle Burn-in ကို ချိတ်ဆက်ထားပြီး Backend FFmpeg တွင် libass နှင့် Noto Sans Myanmar Font ရှိရန် လိုအပ်ပါတယ်။
+        သီးခြား TTS အသံနှင့် Background Music ပေါင်းစပ်မှုကို မချိတ်ဆက်ရသေးပါ။
       </p>
     </section>
   );
