@@ -21,7 +21,7 @@ interface TTSVoicePanelProps {
     pitch: number;
     volume: number;
     text: string;
-  }) => void;
+  }) => void | Promise<void>;
   isGenerating?: boolean;
   initialText?: string;
 }
@@ -41,13 +41,13 @@ export default function TTSVoicePanel({
     setText(initialText);
   }, [initialText]);
 
-  const handleGenerate = () => {
+  const handleGenerate = async () => {
     if (!text.trim()) {
       alert('အသံထုတ်ရန် စာသားထည့်ပါ။');
       return;
     }
 
-    onGenerate({ voice, rate, pitch, volume, text });
+    await onGenerate({ voice, rate, pitch, volume, text });
   };
 
   return (
@@ -152,8 +152,8 @@ export default function TTSVoicePanel({
       </div>
 
       <p className="mt-4 text-xs leading-5 text-gray-500">
-        TTS အသံထုတ်လုပ်မှုအတွက် Backend ချိတ်ဆက်ရန် လိုအပ်ပါတယ်။
-        Thiha နှင့် Nilar သည် Microsoft Edge TTS voice IDs များဖြစ်ပါတယ်။
+        Thiha နှင့် Nilar ကို Microsoft Edge Read Aloud ဝန်ဆောင်မှုမှ MP3 ထုတ်ပေးပါမယ်။
+        အခမဲ့အသုံးပြုခွင့်နှင့် ဝန်ဆောင်မှုရရှိနိုင်မှုကို အာမမခံနိုင်ပါ။
       </p>
     </section>
   );
