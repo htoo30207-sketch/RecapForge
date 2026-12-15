@@ -668,7 +668,7 @@ export default function ScriptStudio({
       nextScripts[sceneId] = items
         .sort((a, b) => a.start - b.start)
         .map((item) => item.text)
-        .join('\\n');
+        .join('\n');
       applied += items.length;
     }
 
