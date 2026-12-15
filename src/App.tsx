@@ -136,7 +136,7 @@ const styles = [
   'Story Recap Style',
 ];
 
-function StudioApp({ onLogout }: { onLogout: () => void }) {
+function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string }) {
   const [activePage, setActivePage] = useState('Dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -157,6 +157,9 @@ function StudioApp({ onLogout }: { onLogout: () => void }) {
     Array<{ id: string; start: number; end: number; text: string }>
   >([]);
   const [voiceNotice, setVoiceNotice] = useState('');
+  const [voiceGenerating, setVoiceGenerating] = useState(false);
+  const [voiceAudioUrl, setVoiceAudioUrl] = useState('');
+  const [voiceAudioName, setVoiceAudioName] = useState('recapforge-voice.mp3');
   const importedSubtitleCues = useMemo(
     () => importedBurmeseScenes.map((scene) => ({ ...scene })),
     [importedBurmeseScenes]
@@ -181,6 +184,54 @@ function StudioApp({ onLogout }: { onLogout: () => void }) {
       }
     };
   }, [importedVideo]);
+
+  async function generateVoice(settings: {
+    voice: string;
+    rate: number;
+    pitch: number;
+    volume: number;
+    text: string;
+  }) {
+    setVoiceGenerating(true);
+    setVoiceNotice('မြန်မာအသံ MP3 ထုတ်နေပါတယ်။ စာသားအရှည်ပေါ်မူတည်ပြီး အချိန်ယူနိုင်ပါတယ်။');
+    try {
+      const response = await fetch(`${apiUrl}/api/voice/generate`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(settings)
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || 'အသံဖိုင် ထုတ်မရပါ။');
+      }
+      const contentType = response.headers.get('content-type') || '';
+      if (!contentType.includes('audio/mpeg')) {
+        throw new Error('Backend မှ MP3 အသံဖိုင် မရရှိပါ။');
+      }
+      const audioBlob = await response.blob();
+      if (!audioBlob.size) throw new Error('ထုတ်ပေးလာသော MP3 ဖိုင်မှာ ဗလာဖြစ်နေပါတယ်။');
+      const nextUrl = URL.createObjectURL(audioBlob);
+      setVoiceAudioUrl((previous) => {
+        if (previous) URL.revokeObjectURL(previous);
+        return nextUrl;
+      });
+      const disposition = response.headers.get('content-disposition') || '';
+      const fileName = disposition.match(/filename="?([^";]+)"?/i)?.[1];
+      setVoiceAudioName(fileName || 'recapforge-voice.mp3');
+      setVoiceNotice('မြန်မာအသံ MP3 ဖိုင် အောင်မြင်စွာ ရရှိပါပြီ။ အောက်မှာ နားထောင်နိုင်ပြီး Download လုပ်နိုင်ပါတယ်။');
+    } catch (error) {
+      setVoiceNotice(error instanceof Error ? error.message : 'TTS အသံထုတ်မရပါ။');
+    } finally {
+      setVoiceGenerating(false);
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      if (voiceAudioUrl) URL.revokeObjectURL(voiceAudioUrl);
+    };
+  }, [voiceAudioUrl]);
 
   async function refreshProjects() {
     try {
@@ -742,14 +793,25 @@ function StudioApp({ onLogout }: { onLogout: () => void }) {
             <div className="space-y-3">
               <TTSVoicePanel
                 initialText={importedVoiceText}
-                onGenerate={() => setVoiceNotice('TTS Backend မချိတ်ဆက်ရသေးပါ။ အသံဖိုင် မထုတ်ရသေးပါ။')}
+                isGenerating={voiceGenerating}
+                onGenerate={generateVoice}
               />
               {voiceNotice && <p className="setting-note" role="status">{voiceNotice}</p>}
+              {voiceAudioUrl && (
+                <div className="panel space-y-3">
+                  <audio controls preload="metadata" src={voiceAudioUrl} className="w-full">
+                    သင့် Browser က MP3 အသံဖွင့်ခြင်းကို မထောက်ပံ့ပါ။
+                  </audio>
+                  <a className="primary-button inline-flex" href={voiceAudioUrl} download={voiceAudioName}>
+                    <Download size={17} /> MP3 Download
+                  </a>
+                </div>
+              )}
               <p className="setting-note">
                 {importedBurmeseScenes.length
                   ? `Original ID နှင့် Timestamp ပါသော ဘာသာပြန်စာသား ${importedBurmeseScenes.length} ခုကို Voice Studio ထဲ ထည့်ထားပါတယ်။`
                   : 'Script Studio မှ ChatGPT Burmese JSON ကို Import လုပ်ပြီးမှ ဒီနေရာမှာ စာသားပေါ်လာပါမယ်။'}
-                အသံထုတ်လုပ်မှုအတွက် TTS Backend လိုအပ်ပါတယ်။
+                အသံထုတ်လုပ်မှုမှာ Microsoft Edge Read Aloud ကို အသုံးပြုပါတယ်။ ဝန်ဆောင်မှုရရှိနိုင်မှုနှင့် အခမဲ့အသုံးပြုခွင့်ကို အာမမခံနိုင်ပါ။
               </p>
             </div>
           )}
@@ -934,7 +996,7 @@ function App() {
     </div>;
   }
 
-  return <StudioApp onLogout={logout} />;
+  return <StudioApp onLogout={logout} apiUrl={API_URL} />;
 }
 
 export default App;
