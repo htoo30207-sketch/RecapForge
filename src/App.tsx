@@ -721,7 +721,12 @@ function StudioApp() {
           )}
 
           {activePage === 'Subtitle Editor' && (
-            <BurmeseSubtitleStudio onSubtitlesChange={setSubtitleCues} />
+            <div className="space-y-3">
+              <BurmeseSubtitleStudio onSubtitlesChange={setSubtitleCues} />
+              <p className="setting-note">
+                လက်ရှိ Session တွင် Subtitle {subtitleCues.length} ခု ပြင်ဆင်ထားပါတယ်။ SRT/TXT ထုတ်နိုင်ပြီး MP4 Burn-in ကို FFmpeg Backend ချိတ်ဆက်ပြီးမှ လုပ်နိုင်ပါမယ်။
+              </p>
+            </div>
           )}
 
           {activePage === 'Video Editor' && (
