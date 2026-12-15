@@ -1631,6 +1631,7 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
   const jobId = randomUUID();
   const inputPath = join(tmpdir(), `recapforge-export-${jobId}-input`);
   const outputPath = join(tmpdir(), `recapforge-export-${jobId}.${extension}`);
+  let watermarkTextPath = '';
   let receivedBytes = 0;
 
   try {
@@ -1663,6 +1664,12 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     const flipHorizontal = String(req.headers['x-effect-flip-horizontal'] || 'false') === 'true';
     const flipVertical = String(req.headers['x-effect-flip-vertical'] || 'false') === 'true';
     const zoom = readNumber('x-effect-zoom', 100, 50, 300) / 100;
+    const positionX = readNumber('x-effect-position-x', 0, -200, 200) * (targetWidth / 1920);
+    const positionY = readNumber('x-effect-position-y', 0, -200, 200) * (targetHeight / 1080);
+    const watermarkEnabled = String(req.headers['x-effect-watermark-enabled'] || 'false') === 'true';
+    const watermarkText = String(req.headers['x-effect-watermark-text'] || '').replace(/[\\r\\n\\u0000-\\u001f]/g, ' ').trim().slice(0, 120);
+    const watermarkPosition = String(req.headers['x-effect-watermark-position'] || 'bottom-right');
+    const watermarkOpacity = readNumber('x-effect-watermark-opacity', 70, 0, 100) / 100;
 
     const videoFilters: string[] = [];
     if (rotation === 90) videoFilters.push('transpose=1');
@@ -1672,12 +1679,15 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     if (flipVertical) videoFilters.push('vflip');
     videoFilters.push(`eq=brightness=${(brightness - 100) / 100}:contrast=${contrast / 100}:saturation=${saturation / 100}`);
     if (blur > 0) videoFilters.push(`boxblur=${Math.max(1, Math.round(blur / 2))}:1`);
-    videoFilters.push(`scale=${targetWidth}:${targetHeight}:force_original_aspect_ratio=increase`, `crop=${targetWidth}:${targetHeight}`);
+    videoFilters.push(`scale=${targetWidth}:${targetHeight}:force_original_aspect_ratio=increase`);
+    if (zoom === 1) {
+      videoFilters.push(`crop=${targetWidth}:${targetHeight}:x=max(0\\,min(iw-ow\\,(iw-ow)/2-${positionX.toFixed(2)})):y=max(0\\,min(ih-oh\\,(ih-oh)/2-${positionY.toFixed(2)}))`);
+    }
     if (zoom !== 1) {
       videoFilters.push(
         `scale=trunc(${targetWidth}*${zoom}/2)*2:trunc(${targetHeight}*${zoom}/2)*2`,
         `pad=max(iw,${targetWidth}):max(ih,${targetHeight}):(ow-iw)/2:(oh-ih)/2`,
-        `crop=${targetWidth}:${targetHeight}`
+        `crop=${targetWidth}:${targetHeight}:x=max(0\\,min(iw-ow\\,(iw-ow)/2-${positionX.toFixed(2)})):y=max(0\\,min(ih-oh\\,(ih-oh)/2-${positionY.toFixed(2)}))`
       );
     }
     if (subtitleEntry) {
@@ -1691,6 +1701,18 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
       const shadow = !style.background && style.outline ? 1 : 0;
       const fontSize = Math.max(12, Math.round(style.fontSize * 0.85));
       videoFilters.push(`subtitles='${subtitlePath}':force_style='Fontname=Noto Sans Myanmar,FontSize=${fontSize},PrimaryColour=${assColor},OutlineColour=&H00000000,BackColour=&H80000000,BorderStyle=${borderStyle},Outline=${outline},Shadow=${shadow},Alignment=${alignment},MarginV=18'`);
+    }
+    if (watermarkEnabled && watermarkText) {
+      watermarkTextPath = join(tmpdir(), `recapforge-watermark-${jobId}.txt`);
+      await writeFile(watermarkTextPath, watermarkText, 'utf8');
+      const escapedTextPath = watermarkTextPath.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
+      const position = ({
+        'top-left': 'x=32:y=32',
+        'top-right': 'x=w-tw-32:y=32',
+        'bottom-left': 'x=32:y=h-th-32',
+        'bottom-right': 'x=w-tw-32:y=h-th-32'
+      } as Record<string, string>)[watermarkPosition] || 'x=w-tw-32:y=h-th-32';
+      videoFilters.push(`drawtext=textfile='${escapedTextPath}':font='Noto Sans Myanmar':fontcolor=white@${watermarkOpacity.toFixed(2)}:fontsize=h*0.035:${position}:shadowcolor=black@0.65:shadowx=2:shadowy=2`);
     }
     videoFilters.push('setsar=1', 'fps=30');
     const filter = videoFilters.join(',');
@@ -1741,7 +1763,7 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
       res.destroy(error instanceof Error ? error : undefined);
     }
   } finally {
-    await Promise.all([inputPath, outputPath].map((path) => unlink(path).catch(() => undefined)));
+    await Promise.all([inputPath, outputPath, watermarkTextPath].filter(Boolean).map((path) => unlink(path).catch(() => undefined)));
     if (subtitleEntry) {
       pendingExportSubtitles.delete(subtitleToken);
       await unlink(subtitleEntry.filePath).catch(() => undefined);
