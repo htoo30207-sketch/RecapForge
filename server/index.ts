@@ -1384,6 +1384,7 @@ app.get('/api', (_req: Request, res: Response) => {
     endpoints: [
       'GET /api/health',
       'GET /api/ai/status',
+      'POST /api/voice/generate (authenticated MP3)',
       'POST /api/ai/extract-original-script',
       'GET /api/ai/extract-original-script/:jobId',
       'POST /api/ai/generate-script (disabled)',
