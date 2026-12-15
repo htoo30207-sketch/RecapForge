@@ -44,7 +44,7 @@ function createId(): string {
 
 function waitForMetadata(video: HTMLVideoElement): Promise<void> {
   return new Promise((resolve, reject) => {
-    if (video.readyState >= 1) {
+    if (video.readyState >= 1 && video.duration > 0) {
       resolve();
       return;
     }
@@ -82,7 +82,7 @@ function seekVideo(
   return new Promise((resolve, reject) => {
     const target = Math.max(
       0,
-      Math.min(time, video.duration || time)
+      Math.min(time, Math.max(0, video.duration - 0.02))
     );
 
     if (Math.abs(video.currentTime - target) < 0.01) {
@@ -119,51 +119,74 @@ function seekVideo(
 }
 
 /**
- * Compare frames using RGB histograms.
- * This reduces sensitivity to small pixel-level movements.
+ * Compare frames using both spatial differences
+ * and RGB histogram differences.
  */
 function compareFrames(
   previous: Uint8ClampedArray,
   current: Uint8ClampedArray
 ): number {
+  if (
+    previous.length === 0 ||
+    previous.length !== current.length
+  ) {
+    return 0;
+  }
+
   const bins = 16;
   const previousHist = new Float64Array(bins * 3);
   const currentHist = new Float64Array(bins * 3);
-  const pixelCount = Math.floor(previous.length / 4);
 
-  if (pixelCount === 0 || previous.length !== current.length) {
-    return 0;
-  }
+  const pixelCount = previous.length / 4;
+
+  let spatialDifference = 0;
 
   for (let i = 0; i < pixelCount; i++) {
     const offset = i * 4;
 
+    let pixelDifference = 0;
+
     for (let channel = 0; channel < 3; channel++) {
+      const oldValue = previous[offset + channel];
+      const newValue = current[offset + channel];
+
+      pixelDifference += Math.abs(oldValue - newValue) / 255;
+
       const oldBin = Math.min(
         bins - 1,
-        Math.floor(previous[offset + channel] / 16)
+        Math.floor(oldValue / 16)
       );
 
       const newBin = Math.min(
         bins - 1,
-        Math.floor(current[offset + channel] / 16)
+        Math.floor(newValue / 16)
       );
 
       previousHist[channel * bins + oldBin]++;
       currentHist[channel * bins + newBin]++;
     }
+
+    spatialDifference += pixelDifference / 3;
   }
 
-  let difference = 0;
+  spatialDifference /= pixelCount;
+
+  let histogramDifference = 0;
 
   for (let i = 0; i < previousHist.length; i++) {
-    difference += Math.abs(
+    histogramDifference += Math.abs(
       previousHist[i] / pixelCount -
       currentHist[i] / pixelCount
     );
   }
 
-  return difference / 6;
+  histogramDifference /= 6;
+
+  // Spatial comparison is weighted more heavily.
+  return (
+    spatialDifference * 0.65 +
+    histogramDifference * 0.35
+  );
 }
 
 async function detectScenesAutomatically(
@@ -201,8 +224,8 @@ async function detectScenesAutomatically(
     }
 
     const canvas = document.createElement('canvas');
-    canvas.width = 64;
-    canvas.height = 36;
+    canvas.width = 96;
+    canvas.height = 54;
 
     const context = canvas.getContext('2d', {
       willReadFrequently: true,
@@ -212,7 +235,6 @@ async function detectScenesAutomatically(
       throw new Error('Canvas အသုံးပြုမရပါ။');
     }
 
-    // Sample every 0.5 seconds.
     const interval = 0.5;
     const minimumSceneDuration = 2.5;
 
@@ -295,13 +317,16 @@ async function detectScenesAutomatically(
 
     const scenes: SceneItem[] = [];
 
-    for (let index = 0; index < boundaries.length - 1; index++) {
+    for (
+      let index = 0;
+      index < boundaries.length - 1;
+      index++
+    ) {
       const start = boundaries[index];
       const end = boundaries[index + 1];
 
       if (end <= start) continue;
 
-      // Merge short final or intermediate scenes into the previous scene.
       if (
         end - start < minimumSceneDuration &&
         scenes.length > 0
@@ -317,7 +342,6 @@ async function detectScenesAutomatically(
       });
     }
 
-    // Ensure the final scene reaches the actual video duration.
     if (scenes.length > 0) {
       scenes[scenes.length - 1].end = actualDuration;
     } else {
@@ -353,11 +377,11 @@ export default function SceneDetector({
   const totalDuration = video?.duration || 0;
 
   const validScenes = useMemo(
-    () => [...scenes].sort((a, b) => a.start - b.start),
+    () =>
+      [...scenes].sort((a, b) => a.start - b.start),
     [scenes]
   );
 
-  // Load saved scenes when the selected project changes.
   useEffect(() => {
     if (!project) {
       setScenes([]);
@@ -373,8 +397,19 @@ export default function SceneDetector({
         const payload = JSON.parse(saved);
 
         if (Array.isArray(payload.scenes)) {
-          setScenes(payload.scenes);
-          setMessage('သိမ်းထားတဲ့ Scene များကို ပြန်ဖွင့်ပြီးပါပြီ။');
+          const restored = payload.scenes.filter(
+            (scene: SceneItem) =>
+              scene &&
+              typeof scene.id === 'string' &&
+              Number.isFinite(scene.start) &&
+              Number.isFinite(scene.end) &&
+              scene.end > scene.start
+          );
+
+          setScenes(restored);
+          setMessage(
+            'သိမ်းထားတဲ့ Scene များကို ပြန်ဖွင့်ပြီးပါပြီ။'
+          );
           return;
         }
       }
@@ -389,7 +424,10 @@ export default function SceneDetector({
   function addScene() {
     if (!video) return;
 
-    const start = Math.min(currentTime, totalDuration);
+    const start = Math.min(
+      Math.max(0, currentTime),
+      totalDuration
+    );
 
     const existing = validScenes.some(
       (scene) => Math.abs(scene.start - start) < 0.5
@@ -473,7 +511,10 @@ export default function SceneDetector({
         `အလိုအလျောက် Scene ${detected.length} ခု ရှာတွေ့ပါတယ်။ ပြန်စစ်ပြီး Save လုပ်ပါ။`
       );
     } catch (error) {
-      console.error('Automatic scene detection failed:', error);
+      console.error(
+        'Automatic scene detection failed:',
+        error
+      );
 
       setMessage(
         error instanceof Error
@@ -723,6 +764,16 @@ export default function SceneDetector({
                   <label>
                     <span>Start</span>
 
+                    <strong
+                      style={{
+                        display: 'block',
+                        fontSize: '12px',
+                        marginBottom: '4px',
+                      }}
+                    >
+                      {formatTime(scene.start)}
+                    </strong>
+
                     <input
                       type="number"
                       min="0"
@@ -742,6 +793,16 @@ export default function SceneDetector({
 
                   <label>
                     <span>End</span>
+
+                    <strong
+                      style={{
+                        display: 'block',
+                        fontSize: '12px',
+                        marginBottom: '4px',
+                      }}
+                    >
+                      {formatTime(scene.end)}
+                    </strong>
 
                     <input
                       type="number"
