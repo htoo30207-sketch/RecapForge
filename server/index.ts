@@ -12,7 +12,7 @@ import {
   renameSync,
   writeFileSync
 } from 'node:fs';
-import { unlink, stat } from 'node:fs/promises';
+import { unlink, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -1374,6 +1374,73 @@ app.post(
 );
 
 // ======================================================
+// PREPARE SUBTITLE FILE FOR VIDEO EXPORT
+// ======================================================
+
+const pendingExportSubtitles = new Map<string, { projectId: string; filePath: string; createdAt: number }>();
+
+function formatSubtitleTimestamp(seconds: number): string {
+  const totalMs = Math.max(0, Math.round(seconds * 1000));
+  const hours = Math.floor(totalMs / 3600000);
+  const minutes = Math.floor((totalMs % 3600000) / 60000);
+  const secs = Math.floor((totalMs % 60000) / 1000);
+  const millis = totalMs % 1000;
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')},${String(millis).padStart(3, '0')}`;
+}
+
+app.post('/api/projects/:id/export-subtitles', async (req: Request, res: Response) => {
+  const project = findProject(String(req.params.id));
+  if (!project) {
+    res.status(404).json({ success: false, error: 'Project ကို မတွေ့ပါ။' });
+    return;
+  }
+
+  const rawCues = req.body?.cues;
+  if (!Array.isArray(rawCues) || rawCues.length === 0 || rawCues.length > 2000) {
+    res.status(400).json({ success: false, error: 'Export လုပ်ရန် Subtitle စာသား မရှိပါ။ Subtitle အများဆုံး 2000 ခုအထိသာ ခွင့်ပြုပါတယ်။' });
+    return;
+  }
+
+  const cues = rawCues
+    .filter((cue: any) =>
+      cue && typeof cue.text === 'string' && cue.text.trim() &&
+      Number.isFinite(Number(cue.start)) && Number.isFinite(Number(cue.end)) &&
+      Number(cue.start) >= 0 && Number(cue.end) > Number(cue.start) &&
+      cue.text.length <= 4000
+    )
+    .sort((a: any, b: any) => Number(a.start) - Number(b.start));
+
+  if (!cues.length) {
+    res.status(400).json({ success: false, error: 'မှန်ကန်သော Subtitle စာသားနှင့် Timing မတွေ့ပါ။' });
+    return;
+  }
+
+  const srt = cues.map((cue: any, index: number) => {
+    const text = String(cue.text).replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+    return `${index + 1}\n${formatSubtitleTimestamp(Number(cue.start))} --> ${formatSubtitleTimestamp(Number(cue.end))}\n${text}`;
+  }).join('\n\n');
+
+  const token = randomUUID();
+  const filePath = join(tmpdir(), `recapforge-subtitles-${token}.srt`);
+  try {
+    await writeFile(filePath, srt, 'utf8');
+    const now = Date.now();
+    for (const [oldToken, entry] of pendingExportSubtitles) {
+      if (now - entry.createdAt > 30 * 60 * 1000) {
+        pendingExportSubtitles.delete(oldToken);
+        void unlink(entry.filePath).catch(() => undefined);
+      }
+    }
+    pendingExportSubtitles.set(token, { projectId: project.id, filePath, createdAt: now });
+    res.status(201).json({ success: true, subtitleToken: token, cueCount: cues.length });
+  } catch (error) {
+    await unlink(filePath).catch(() => undefined);
+    console.error('Subtitle export preparation failed:', error);
+    res.status(500).json({ success: false, error: 'Subtitle ဖိုင် ပြင်ဆင်မရပါ။' });
+  }
+});
+
+// ======================================================
 // FFMPEG VIDEO EXPORT
 // Requires the FFmpeg executable to be installed on the backend host.
 // Accepts the source video as a streamed request body and returns a rendered file.
@@ -1409,6 +1476,13 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     return;
   }
 
+  const subtitleToken = String(req.headers['x-subtitle-token'] || '');
+  const subtitleEntry = subtitleToken ? pendingExportSubtitles.get(subtitleToken) : undefined;
+  if (subtitleToken && (!subtitleEntry || subtitleEntry.projectId !== project.id)) {
+    res.status(400).json({ success: false, error: 'Subtitle Export Session သက်တမ်းကုန်သွားပါပြီ။ ပြန်လည် Export လုပ်ပါ။' });
+    return;
+  }
+
   const durationMinutes = Number(req.headers['x-export-duration'] || 5);
   const resolution = String(req.headers['x-export-resolution'] || '1080p');
   const format = String(req.headers['x-export-format'] || 'mp4');
@@ -1441,6 +1515,10 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     await runFfmpeg(['-hide_banner', '-version']);
   } catch (error) {
     console.error('FFmpeg preflight failed:', error);
+    if (subtitleEntry) {
+      pendingExportSubtitles.delete(subtitleToken);
+      await unlink(subtitleEntry.filePath).catch(() => undefined);
+    }
     res.status(503).json({
       success: false,
       error: 'ဒီ Server မှာ FFmpeg မတပ်ဆင်ရသေးပါ။ Video ကို Upload မလုပ်မီ Hosting Server တွင် FFmpeg ကို install လုပ်ပေးရန် လိုအပ်ပါတယ်။'
@@ -1500,6 +1578,10 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
         `crop=${targetWidth}:${targetHeight}`
       );
     }
+    if (subtitleEntry) {
+      const subtitlePath = subtitleEntry.filePath.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
+      videoFilters.push(`subtitles='${subtitlePath}':force_style='Fontname=Noto Sans Myanmar,FontSize=22,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,Alignment=2,MarginV=42'`);
+    }
     videoFilters.push('setsar=1', 'fps=30');
     const filter = videoFilters.join(',');
     const videoCodec = format === 'mp4' ? 'libx264' : 'libvpx-vp9';
@@ -1540,6 +1622,10 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     }
   } finally {
     await Promise.all([inputPath, outputPath].map((path) => unlink(path).catch(() => undefined)));
+    if (subtitleEntry) {
+      pendingExportSubtitles.delete(subtitleToken);
+      await unlink(subtitleEntry.filePath).catch(() => undefined);
+    }
   }
 });
 
