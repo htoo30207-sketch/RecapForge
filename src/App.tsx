@@ -920,7 +920,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                 initialSubtitles={importedSubtitleCues}
               />
               <p className="setting-note">
-                လက်ရှိ Session တွင် Subtitle {subtitleCues.length} ခု ပြင်ဆင်ထားပါတယ်။ SRT/TXT ထုတ်နိုင်ပြီး MP4 Burn-in ကို FFmpeg Backend ချိတ်ဆက်ပြီးမှ လုပ်နိုင်ပါမယ်။
+                လက်ရှိ Session တွင် Subtitle {subtitleCues.length} ခု ပြင်ဆင်ထားပါတယ်။ Export Studio မှ Include Subtitles ဖွင့်ပြီး MP4/WebM ထဲ Burn-in လုပ်နိုင်ပါတယ်။
               </p>
             </div>
           )}
