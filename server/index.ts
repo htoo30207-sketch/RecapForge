@@ -1413,7 +1413,9 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
   const format = String(req.headers['x-export-format'] || 'mp4');
   const quality = String(req.headers['x-export-quality'] || 'high');
   const platform = String(req.headers['x-export-platform'] || 'youtube');
-  const fileNameHeader = decodeURIComponent(String(req.headers['x-file-name'] || 'uploaded-video'));
+  const encodedFileName = String(req.headers['x-file-name'] || 'uploaded-video');
+  let fileNameHeader = encodedFileName;
+  try { fileNameHeader = decodeURIComponent(encodedFileName); } catch { /* Use the encoded name safely. */ }
   const sourceExtension = fileNameHeader.split('.').pop()?.toLowerCase() || '';
   const mimeByExtension: Record<string, string> = {
     mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime',
@@ -1467,7 +1469,7 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
       '-vf', filter,
       '-c:v', videoCodec,
       '-crf', crf,
-      '-preset', format === 'mp4' ? 'veryfast' : 'good',
+      ...(format === 'mp4' ? ['-preset', 'veryfast'] : ['-deadline', 'good', '-cpu-used', '2']),
       '-c:a', audioCodec,
       '-b:a', '128k',
       ...(format === 'mp4' ? ['-movflags', '+faststart'] : []),
