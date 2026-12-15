@@ -165,7 +165,7 @@ function StudioApp({ onLogout }: { onLogout: () => void }) {
     () => [...importedBurmeseScenes]
       .sort((a, b) => a.start - b.start)
       .map((scene) => scene.text)
-      .join('\\n'),
+      .join('\n'),
     [importedBurmeseScenes]
   );
   const [videoEffects, setVideoEffects] =
