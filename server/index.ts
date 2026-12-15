@@ -2386,9 +2386,9 @@ async function runRuntimeMediaSmokeTest(): Promise<{ success: boolean; duration?
   const watermarkPath = join(tmpdir(), 'recapforge-runtime-smoke.txt');
   const outputPath = join(tmpdir(), 'recapforge-runtime-smoke.mp4');
   try {
-    await writeFile(subtitlePath, '1\\n00:00:00,000 --> 00:00:00,900\\nမြန်မာစာ စမ်းသပ်ချက်\\n', 'utf8');
+    await writeFile(subtitlePath, '1\n00:00:00,000 --> 00:00:00,900\nမြန်မာစာ စမ်းသပ်ချက်\n', 'utf8');
     await writeFile(watermarkPath, 'RecapForge စမ်းသပ်ချက်', 'utf8');
-    const escapeFilterPath = (value: string) => value.replace(/\\\\/g, '/').replace(/:/g, '\\\\:').replace(/'/g, "\\\\'");
+    const escapeFilterPath = (value: string) => value.replace(/:/g, '\\:').replace(/'/g, "\\'");
     const subtitleFile = escapeFilterPath(subtitlePath);
     const watermarkFile = escapeFilterPath(watermarkPath);
     const fontFile = escapeFilterPath(MEDIA_FONT_PATH);
