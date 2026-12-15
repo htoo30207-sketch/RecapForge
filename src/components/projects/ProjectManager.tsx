@@ -51,8 +51,20 @@ export default function ProjectManager({
   const [history, setHistory] = useState<ProjectHistoryItem[]>([]);
   const [search, setSearch] = useState('');
   const [showCreate, setShowCreate] = useState(false);
-  const [projectName, setProjectName] = useState('');
-  const [description, setDescription] = useState('');
+  const [projectName, setProjectName] = useState(() => {
+    try {
+      return window.localStorage.getItem('recapforge:last-project-name') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [description, setDescription] = useState(() => {
+    try {
+      return window.localStorage.getItem('recapforge:last-project-description') || '';
+    } catch {
+      return '';
+    }
+  });
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [activeProject, setActiveProject] = useState<RecapProject | null>(null);
@@ -61,6 +73,17 @@ export default function ProjectManager({
   const [error, setError] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Keep the most recently used project details so the next project form
+  // is prefilled, including after the user refreshes or reopens the app.
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('recapforge:last-project-name', projectName);
+      window.localStorage.setItem('recapforge:last-project-description', description);
+    } catch {
+      // Project creation still works when browser storage is unavailable.
+    }
+  }, [projectName, description]);
 
   const refreshData = useCallback(async () => {
     try {
@@ -149,8 +172,7 @@ export default function ProjectManager({
         description: description.trim()
       });
 
-      setProjectName('');
-      setDescription('');
+      // Keep the last-used name and description for the next project.
       setShowCreate(false);
 
       await refreshData();
