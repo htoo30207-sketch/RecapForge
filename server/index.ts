@@ -1084,6 +1084,15 @@ const ALLOWED_MYANMAR_VOICES = new Set([
   'my-MM-NilarNeural'
 ]);
 
+function escapeSsmlText(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
 function splitTtsText(text: string, maxChunkLength = 2000): string[] {
   const sentences = text.match(/[^။!?]+[။!?]?/gu) || [text];
   const chunks: string[] = [];
@@ -1163,7 +1172,7 @@ app.post('/api/voice/generate', async (req: Request, res: Response) => {
 
     const audio = Readable.from((async function* () {
       for (const chunk of chunks) {
-        const { audioStream } = await tts.toStream(chunk, prosody);
+        const { audioStream } = await tts.toStream(escapeSsmlText(chunk), prosody);
         for await (const part of audioStream) {
           yield Buffer.isBuffer(part) ? part : Buffer.from(part);
         }
