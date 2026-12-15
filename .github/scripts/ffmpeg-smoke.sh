@@ -6,7 +6,7 @@ command -v ffprobe >/dev/null
 ffmpeg -hide_banner -filters 2>&1 | grep -qE '[[:space:]]subtitles[[:space:]]'
 ffmpeg -hide_banner -filters 2>&1 | grep -qE '[[:space:]]drawtext[[:space:]]'
 ffmpeg -hide_banner -filters 2>&1 | grep -qE '[[:space:]]sidechaincompress[[:space:]]'
-fc-match "Noto Sans Myanmar" | grep -qv '^$'
+fc-match -f '%{family}\n' "Noto Sans Myanmar" | grep -qi "Noto Sans Myanmar"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
