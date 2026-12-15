@@ -12,7 +12,7 @@ import {
   renameSync,
   writeFileSync
 } from 'node:fs';
-import { unlink } from 'node:fs/promises';
+import { unlink, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
@@ -1373,6 +1373,122 @@ app.post(
 );
 
 // ======================================================
+// FFMPEG VIDEO EXPORT
+// Requires the FFmpeg executable to be installed on the backend host.
+// Accepts the source video as a streamed request body and returns a rendered file.
+// ======================================================
+
+const EXPORT_FORMATS = new Set(['mp4', 'webm']);
+const EXPORT_PRESETS = new Set(['youtube', 'tiktok', 'shorts', 'custom']);
+
+function runFfmpeg(args: string[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = '';
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk: string) => {
+      stderr = (stderr + chunk).slice(-6000);
+    });
+    child.once('error', (error) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        reject(new Error('FFmpeg ကို Backend Server မှာ မတွေ့ပါ။ Server Host တွင် FFmpeg install လုပ်ရန် လိုအပ်ပါတယ်။'));
+      } else reject(error);
+    });
+    child.once('close', (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`FFmpeg Export မအောင်မြင်ပါ: ${stderr.slice(-1800)}`));
+    });
+  });
+}
+
+app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
+  const project = findProject(req.params.id);
+  if (!project) {
+    res.status(404).json({ success: false, error: 'Project ကို မတွေ့ပါ။' });
+    return;
+  }
+
+  const durationMinutes = Number(req.headers['x-export-duration'] || 5);
+  const resolution = String(req.headers['x-export-resolution'] || '1080p');
+  const format = String(req.headers['x-export-format'] || 'mp4');
+  const quality = String(req.headers['x-export-quality'] || 'high');
+  const platform = String(req.headers['x-export-platform'] || 'youtube');
+  const mimeType = getVideoMimeType(String(req.headers['content-type'] || ''));
+  const extension = format === 'webm' ? 'webm' : 'mp4';
+
+  if (!mimeType || !Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 10 ||
+      !['720p', '1080p'].includes(resolution) || !EXPORT_FORMATS.has(format) ||
+      !['standard', 'high'].includes(quality) || !EXPORT_PRESETS.has(platform)) {
+    res.status(400).json({ success: false, error: 'Export Settings သို့မဟုတ် Video Format မမှန်ပါ။' });
+    return;
+  }
+
+  const jobId = randomUUID();
+  const inputPath = join(tmpdir(), `recapforge-export-${jobId}-input`);
+  const outputPath = join(tmpdir(), `recapforge-export-${jobId}.${extension}`);
+  let receivedBytes = 0;
+
+  try {
+    const sizeGuard = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        receivedBytes += chunk.length;
+        if (receivedBytes > MAX_VIDEO_SIZE) {
+          callback(new Error('Video ဖိုင်အရွယ်အစား 2GB ထက် ကျော်နေပါတယ်။'));
+          return;
+        }
+        callback(null, chunk);
+      }
+    });
+    await pipeline(req, sizeGuard, createWriteStream(inputPath));
+    if (receivedBytes <= 0) throw new Error('Export လုပ်ရန် Video ဖိုင် မရရှိပါ။');
+
+    const height = resolution === '720p' ? 720 : 1080;
+    const width = height * (platform === 'tiktok' || platform === 'shorts' ? 9 / 16 : 16 / 9);
+    const targetWidth = Math.round(width / 2) * 2;
+    const targetHeight = height;
+    const filter = `scale=${targetWidth}:${targetHeight}:force_original_aspect_ratio=increase,crop=${targetWidth}:${targetHeight},setsar=1,fps=30`;
+    const videoCodec = format === 'mp4' ? 'libx264' : 'libvpx-vp9';
+    const audioCodec = format === 'mp4' ? 'aac' : 'libopus';
+    const crf = format === 'mp4'
+      ? (quality === 'high' ? '20' : '25')
+      : (quality === 'high' ? '30' : '36');
+    const args = [
+      '-y', '-i', inputPath,
+      '-t', String(durationMinutes * 60),
+      '-vf', filter,
+      '-c:v', videoCodec,
+      '-crf', crf,
+      '-preset', format === 'mp4' ? 'veryfast' : 'good',
+      '-c:a', audioCodec,
+      '-b:a', '128k',
+      ...(format === 'mp4' ? ['-movflags', '+faststart'] : []),
+      outputPath
+    ];
+
+    await runFfmpeg(args);
+    const outputStats = await stat(outputPath);
+    if (!outputStats.size) throw new Error('FFmpeg က ဗလာဖိုင် ထုတ်ပေးထားပါတယ်။');
+
+    res.setHeader('Content-Type', format === 'mp4' ? 'video/mp4' : 'video/webm');
+    res.setHeader('Content-Length', String(outputStats.size));
+    res.setHeader('Content-Disposition', `attachment; filename="recapforge-${safeFileName(project.name)}.${extension}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    await pipeline(createReadStream(outputPath), res);
+  } catch (error) {
+    console.error('FFmpeg export failed:', error);
+    if (!res.headersSent) {
+      const message = error instanceof Error ? error.message : 'Video Export မအောင်မြင်ပါ။';
+      res.status(message.includes('FFmpeg ကို Backend') ? 503 : 400)
+        .json({ success: false, error: message });
+    } else {
+      res.destroy(error instanceof Error ? error : undefined);
+    }
+  } finally {
+    await Promise.all([inputPath, outputPath].map((path) => unlink(path).catch(() => undefined)));
+  }
+});
+
+// ======================================================
 // API INFORMATION
 // ======================================================
 
@@ -1385,6 +1501,7 @@ app.get('/api', (_req: Request, res: Response) => {
       'GET /api/health',
       'GET /api/ai/status',
       'POST /api/voice/generate (authenticated MP3)',
+      'POST /api/projects/:id/export (FFmpeg video render)',
       'POST /api/ai/extract-original-script',
       'GET /api/ai/extract-original-script/:jobId',
       'POST /api/ai/generate-script (disabled)',
