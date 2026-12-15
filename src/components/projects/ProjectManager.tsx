@@ -53,14 +53,18 @@ export default function ProjectManager({
   const [showCreate, setShowCreate] = useState(false);
   const [projectName, setProjectName] = useState(() => {
     try {
-      return window.localStorage.getItem('recapforge:last-project-name') || '';
+      return window.localStorage.getItem('recapforge:default-project-name')
+        || window.localStorage.getItem('recapforge:last-project-name')
+        || '';
     } catch {
       return '';
     }
   });
   const [description, setDescription] = useState(() => {
     try {
-      return window.localStorage.getItem('recapforge:last-project-description') || '';
+      return window.localStorage.getItem('recapforge:default-project-description')
+        || window.localStorage.getItem('recapforge:last-project-description')
+        || '';
     } catch {
       return '';
     }
@@ -74,16 +78,8 @@ export default function ProjectManager({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Keep the most recently used project details so the next project form
-  // is prefilled, including after the user refreshes or reopens the app.
-  useEffect(() => {
-    try {
-      window.localStorage.setItem('recapforge:last-project-name', projectName);
-      window.localStorage.setItem('recapforge:last-project-description', description);
-    } catch {
-      // Project creation still works when browser storage is unavailable.
-    }
-  }, [projectName, description]);
+  // Project defaults are saved once and reused for every new project.
+  // Editing a later project's fields does not silently change the saved defaults.
 
   const refreshData = useCallback(async () => {
     try {
@@ -167,12 +163,25 @@ export default function ProjectManager({
     setError('');
 
     try {
+      // Save the first project details as permanent defaults for future projects.
+      // Existing defaults are never overwritten by later project-specific edits.
+      try {
+        if (!window.localStorage.getItem('recapforge:default-project-name')) {
+          window.localStorage.setItem('recapforge:default-project-name', projectName.trim());
+        }
+        if (!window.localStorage.getItem('recapforge:default-project-description')) {
+          window.localStorage.setItem('recapforge:default-project-description', description.trim());
+        }
+      } catch {
+        // Project creation still works when browser storage is unavailable.
+      }
+
       await projectService.create({
         name: projectName.trim(),
         description: description.trim()
       });
 
-      // Keep the last-used name and description for the next project.
+      // Keep the saved defaults in the form for the next project.
       setShowCreate(false);
 
       await refreshData();
