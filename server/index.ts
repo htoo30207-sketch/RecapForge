@@ -1793,6 +1793,9 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     if (musicEntry) {
       audioInputs.push('-stream_loop', '-1', '-i', musicEntry.filePath);
       audioFilters.push(`[${nextAudioInput}:a:0]volume=0.15[music]`);
+      if (voiceEntry) {
+        audioFilters.push('[music][voice]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=500[ducked]');
+      }
     }
     const mixLabels: string[] = [];
     if (sourceHasAudio) {
@@ -1800,7 +1803,7 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
       mixLabels.push('[original]');
     }
     if (voiceEntry) mixLabels.push('[voice]');
-    if (musicEntry) mixLabels.push('[music]');
+    if (musicEntry) mixLabels.push(voiceEntry ? '[ducked]' : '[music]');
     if (mixLabels.length > 1) {
       audioFilters.push(`${mixLabels.join('')}amix=inputs=${mixLabels.length}:duration=longest:dropout_transition=2[aout]`);
     }
