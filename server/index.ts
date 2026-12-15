@@ -1471,7 +1471,37 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     const width = height * (platform === 'tiktok' || platform === 'shorts' ? 9 / 16 : 16 / 9);
     const targetWidth = Math.round(width / 2) * 2;
     const targetHeight = height;
-    const filter = `scale=${targetWidth}:${targetHeight}:force_original_aspect_ratio=increase,crop=${targetWidth}:${targetHeight},setsar=1,fps=30`;
+    const readNumber = (name: string, fallback: number, min: number, max: number) => {
+      const raw = Number(req.headers[name] ?? fallback);
+      return Number.isFinite(raw) ? Math.min(max, Math.max(min, raw)) : fallback;
+    };
+    const brightness = readNumber('x-effect-brightness', 100, 0, 200);
+    const contrast = readNumber('x-effect-contrast', 100, 0, 200);
+    const saturation = readNumber('x-effect-saturation', 100, 0, 200);
+    const blur = readNumber('x-effect-blur', 0, 0, 20);
+    const rotation = readNumber('x-effect-rotation', 0, 0, 270);
+    const flipHorizontal = String(req.headers['x-effect-flip-horizontal'] || 'false') === 'true';
+    const flipVertical = String(req.headers['x-effect-flip-vertical'] || 'false') === 'true';
+    const zoom = readNumber('x-effect-zoom', 100, 50, 300) / 100;
+
+    const videoFilters: string[] = [];
+    if (rotation === 90) videoFilters.push('transpose=1');
+    else if (rotation === 180) videoFilters.push('hflip', 'vflip');
+    else if (rotation === 270) videoFilters.push('transpose=2');
+    if (flipHorizontal) videoFilters.push('hflip');
+    if (flipVertical) videoFilters.push('vflip');
+    videoFilters.push(`eq=brightness=${(brightness - 100) / 100}:contrast=${contrast / 100}:saturation=${saturation / 100}`);
+    if (blur > 0) videoFilters.push(`boxblur=${Math.max(1, Math.round(blur / 2))}:1`);
+    videoFilters.push(`scale=${targetWidth}:${targetHeight}:force_original_aspect_ratio=increase`, `crop=${targetWidth}:${targetHeight}`);
+    if (zoom !== 1) {
+      videoFilters.push(
+        `scale=trunc(${targetWidth}*${zoom}/2)*2:trunc(${targetHeight}*${zoom}/2)*2`,
+        `pad=max(iw,${targetWidth}):max(ih,${targetHeight}):(ow-iw)/2:(oh-ih)/2`,
+        `crop=${targetWidth}:${targetHeight}`
+      );
+    }
+    videoFilters.push('setsar=1', 'fps=30');
+    const filter = videoFilters.join(',');
     const videoCodec = format === 'mp4' ? 'libx264' : 'libvpx-vp9';
     const audioCodec = format === 'mp4' ? 'aac' : 'libopus';
     const crf = format === 'mp4'
