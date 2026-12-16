@@ -398,6 +398,7 @@ export default function ScriptStudio({
   const [extractionProgress, setExtractionProgress] = useState(0);
   const [extractionStage, setExtractionStage] = useState('');
   const [generatedHookScript, setGeneratedHookScript] = useState('');
+  const [translationJson, setTranslationJson] = useState('');
   const [hookGenerating, setHookGenerating] = useState(false);
   const hookGenerationStartedProjectRef = useRef<string | null>(null);
   const extractionProvider = 'cloudflare';
@@ -737,6 +738,99 @@ export default function ScriptStudio({
     anchor.remove();
 
     URL.revokeObjectURL(url);
+  }
+
+  function downloadChatGPTTranslationPack() {
+    if (!originalItems.length) {
+      setMessage('ChatGPT အတွက် ထုတ်ယူရန် Original Script မရှိသေးပါ။');
+      return;
+    }
+    const payload = {
+      project: project?.name || 'RecapForge',
+      scriptStyle,
+      voiceTone,
+      originalItems: originalItems.map((item) => ({
+        id: item.id,
+        start: item.start ?? null,
+        end: item.end ?? null,
+        originalText: item.text,
+      })),
+      requiredOutput: {
+        translations: [{ id: 'မူရင်း ID အတိုင်း', text: 'မြန်မာဘာသာပြန်' }],
+        openingHook: { text: 'မြန်မာဘာသာဖြင့် သီးခြား Opening Hook' },
+      },
+    };
+    const prompt = [
+      'သင်သည် မြန်မာ Movie Recap ဘာသာပြန်ပညာရှင်ဖြစ်သည်။',
+      'အောက်ပါ Original Script ကို သဘာဝကျသော မြန်မာစကားပြောဟန်ဖြင့် တိကျစွာ ဘာသာပြန်ပါ။',
+      'အဓိပ္ပာယ်၊ ဖြစ်ရပ်အစဉ်၊ အမည်၊ အရေအတွက်၊ အငြင်း၊ အကြောင်းရင်းနှင့် ရလဒ်ကို မပြောင်းပါနှင့်။ မူရင်းတွင်မပါသော အချက်အလက် မတီထွင်ပါနှင့်။',
+      'ID၊ အစဉ်၊ Timestamp များကို မပြောင်းပါနှင့်။ Original Script စာသားကို မပြင်ပါနှင့်။',
+      'မြန်မာစကားပြောဟန် SOV ဖြင့် ရေးပါ။ စာပေဆန်သော သည်၊ ၏၊ ၍ အသုံးများကို ရှောင်ပါ။',
+      'မြန်မာစာသားသာ အသုံးပြုပါ။ ASCII အင်္ဂလိပ်အက္ခရာနှင့် ASCII ဂဏန်း မသုံးပါနှင့်။',
+      'Opening Hook ကို Main Story ဘာသာပြန်များနှင့် သီးခြားထုတ်ပါ။ မူရင်းအချက်အလက်ကိုသာ အသုံးပြုပြီး စိတ်ဝင်စားဖွယ် အဖွင့်စာသား ၁-၂ ကြောင်းရေးပါ။',
+      'အဖြေကို JSON သာ ပြန်ပေးပါ။ Markdown code fence မထည့်ပါနှင့်။',
+      'JSON ပုံစံမှာ {"translations":[{"id":"မူရင်း ID","text":"မြန်မာဘာသာပြန်"}],"openingHook":{"text":"မြန်မာ Opening Hook"}} ဖြစ်ရမည်။',
+      'translations ထဲတွင် မူရင်း ID တစ်ခုစီအတွက် တစ်ခုစီပါရမည်။ မူရင်း ID အစဉ်အတိုင်းထားပါ။ openingHook ကို translations ထဲ မထည့်ပါနှင့်။',
+      '',
+      'SOURCE DATA:',
+      JSON.stringify(payload, null, 2),
+    ].join('\n');
+    const blob = new Blob([prompt], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `${project?.name || 'recapforge'}-chatgpt-translation-prompt.txt`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+    setMessage('ChatGPT Translation Prompt ကို Download လုပ်ပြီးပါပြီ။');
+  }
+
+  function importChatGPTTranslations() {
+    if (!project || !originalItems.length) {
+      setMessage('အရင်ဆုံး Original Script ထုတ်ယူပါ။');
+      return;
+    }
+    let parsed: any;
+    try {
+      const raw = translationJson.trim().replace(/^\uFEFF/u, '').replace(/^\s*```(?:json)?\s*/iu, '').replace(/\s*```\s*$/u, '');
+      parsed = JSON.parse(raw);
+    } catch {
+      setMessage('JSON ဖတ်မရပါ။ ChatGPT မှ JSON အပြည့်အစုံကို ပြန်ကူးထည့်ပါ။');
+      return;
+    }
+    if (!parsed || !Array.isArray(parsed.translations) || parsed.translations.length === 0) {
+      setMessage('translations စာရင်း မတွေ့ပါ။ ChatGPT JSON ပုံစံကို စစ်ဆေးပါ။');
+      return;
+    }
+    const validIds = new Set(originalItems.map((item) => item.id));
+    const next = { ...importedTranslations };
+    const seen = new Set<string>();
+    for (const entry of parsed.translations) {
+      if (!entry || typeof entry.id !== 'string' || !validIds.has(entry.id) ||
+          seen.has(entry.id) || typeof entry.text !== 'string' || !entry.text.trim()) {
+        setMessage('JSON ထဲမှာ မသိသော ID၊ ID ထပ်နေခြင်း သို့မဟုတ် ဘာသာပြန်စာသားဗလာ ပါနေပါတယ်။ မသိမ်းထားပါ။');
+        return;
+      }
+      seen.add(entry.id);
+      next[entry.id] = entry.text.trim();
+    }
+    const hookText = parsed.openingHook?.text;
+    if (parsed.openingHook !== undefined &&
+        (typeof hookText !== 'string' || !hookText.trim())) {
+      setMessage('openingHook.text မမှန်ပါ။ Hook စာသားကို စစ်ဆေးပါ။');
+      return;
+    }
+    setProjectStorageItem(`recapforge-translations-${project.id}`, JSON.stringify(next));
+    setImportedTranslations(next);
+    const mapped = applyTranslationsToSceneScripts(next, validScenes, originalItems);
+    if (typeof hookText === 'string' && hookText.trim()) {
+      setProjectStorageItem(recapStorageKey, JSON.stringify({ hookScript: hookText.trim(), provider: 'chatgpt-import' }));
+      setGeneratedHookScript(hookText.trim());
+    }
+    setTranslationJson('');
+    setMessage(`ChatGPT ဘာသာပြန် ${seen.size} ခု Import လုပ်ပြီးပါပြီ။ Scene ထဲ ${mapped.applied} ခု ထည့်သိမ်းပြီးပါပြီ.${typeof hookText === 'string' && hookText.trim() ? ' Opening Hook ကိုလည်း သီးခြားသိမ်းပြီးပါပြီ။' : ''}`);
   }
 
   function reloadScenes() {
@@ -1213,6 +1307,24 @@ export default function ScriptStudio({
             </button>
           )}
           
+        </div>
+
+        <div className="panel" style={{ marginTop: '20px' }}>
+          <h3><Sparkles size={17} /> ChatGPT မှ ဘာသာပြန်ပြီး ပြန်ထည့်ရန်</h3>
+          <p className="setting-note">Original Script နဲ့ Timestamp တွေပါဝင်တဲ့ Prompt ကို Download လုပ်ပြီး ChatGPT မှာ ဘာသာပြန်ပါ။ ChatGPT ရဲ့ JSON အဖြေကို အောက်မှာ Paste လုပ်ပြီး Import နှိပ်ပါ။ Hook ကိုလည်း သီးခြားသိမ်းပေးပါမယ်။</p>
+          <button className="primary-button" onClick={downloadChatGPTTranslationPack} disabled={!originalItems.length || translating || extracting} style={{ width: '100%' }}>
+            <Download size={17} /> ChatGPT Translation + Hook Prompt Download
+          </button>
+          <textarea
+            value={translationJson}
+            onChange={(event) => setTranslationJson(event.target.value)}
+            placeholder={'ChatGPT ကပေးတဲ့ JSON ကို ဒီမှာ Paste လုပ်ပါ...'}
+            rows={8}
+            style={{ width: '100%', boxSizing: 'border-box', marginTop: '12px', padding: '12px', borderRadius: '10px', border: '1px solid var(--border-color, #444)', background: 'var(--input-bg, transparent)', color: 'inherit', font: 'inherit' }}
+          />
+          <button className="primary-button" onClick={importChatGPTTranslations} disabled={!translationJson.trim() || !originalItems.length || translating || extracting} style={{ width: '100%', marginTop: '8px' }}>
+            <FileText size={17} /> Import ChatGPT Burmese JSON + Hook
+          </button>
         </div>
 
         <div className="section-heading" style={{ marginTop: '20px' }}>
