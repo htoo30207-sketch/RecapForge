@@ -599,7 +599,7 @@ function extractJson(text: string): unknown {
     }
 
     throw new Error(
-      'Gemini did not return valid JSON.'
+      'AI model did not return valid JSON.'
     );
   }
 }
@@ -815,7 +815,57 @@ async function generateFreeProviderRecapScript(
             : '';
       }
 
-      const parsed = extractJson(generatedText) as Record<string, unknown>;
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = extractJson(generatedText) as Record<string, unknown>;
+      } catch (parseError) {
+        // Some Workers AI models occasionally ignore JSON mode and return plain
+        // narration. Retry formatting with Cloudflare only; never route to Gemini.
+        if (provider.name !== 'cloudflare') throw parseError;
+        console.warn('Cloudflare recap output was not JSON; retrying strict JSON formatting.');
+        const repairResponse = await fetch(provider.url, {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer ' + provider.key,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            messages: [
+              {
+                role: 'system',
+                content: 'You are a strict JSON formatter. Return one valid JSON object only. Do not add markdown or commentary.'
+              },
+              {
+                role: 'user',
+                content: [
+                  'Create exactly this JSON schema: {"hookScript":"string","mainStory":"string"}.',
+                  'Use the supplied original source and narration output. Preserve the existing Burmese wording and facts. Do not add events, names, relationships, motives, or details. If the narration output contains separate Hook and Main Story, place them in the matching fields. If the fields cannot be identified reliably, regenerate both from the verified source below following the instructions.',
+                  prompt,
+                  'PREVIOUS MODEL OUTPUT TO FORMAT:',
+                  generatedText
+                ].join('\\n')
+              }
+            ],
+            max_tokens: Math.min(8192, Math.max(1600, Math.ceil(sourceText.length * 3))),
+            temperature: 0.1,
+            response_format: { type: 'json_object' }
+          }),
+          signal: AbortSignal.timeout(90 * 1000)
+        });
+        if (!repairResponse.ok) {
+          const details = (await repairResponse.text()).slice(0, 350);
+          throw new Error('Cloudflare JSON retry failed: HTTP ' + repairResponse.status + ' ' + details);
+        }
+        const repaired = await readJsonResponse<{
+          result?: { response?: string; choices?: Array<{ message?: { content?: string } }> };
+          errors?: Array<{ message?: string }>;
+        }>(repairResponse);
+        const repairApiError = repaired.errors?.map((item) => item.message || '').filter(Boolean).join('; ');
+        if (repairApiError) throw new Error(repairApiError);
+        const repairedText = repaired.result?.response || repaired.result?.choices?.[0]?.message?.content || '';
+        if (!repairedText.trim()) throw new Error('Cloudflare JSON retry returned an empty response.');
+        parsed = extractJson(repairedText) as Record<string, unknown>;
+      }
       const hookScript = typeof parsed?.hookScript === 'string' ? parsed.hookScript.trim() : '';
       const mainStory = typeof parsed?.mainStory === 'string' ? parsed.mainStory.trim() : '';
       if (!mainStory) throw new Error('mainStory was empty; incomplete result rejected.');
