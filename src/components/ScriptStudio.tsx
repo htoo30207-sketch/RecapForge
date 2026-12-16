@@ -62,8 +62,6 @@ interface ExtractionJob {
   id?: string;
   jobId?: string;
   status?: string;
-  progress?: number;
-  progressStage?: string;
   error?: string;
   message?: string;
   result?: {
@@ -258,11 +256,9 @@ function getUploadMimeType(file: File): string {
 }
 
 async function uploadVideoForExtraction(
-  file: File
+  file: File,
+  provider: string
 ): Promise<string> {
-  // Cloudflare Pages serves the backend through its same-origin /api proxy.
-  // An empty API_URL is intentional; fetch('/api/...') is valid on Pages.
-
   const mimeType = getUploadMimeType(file);
   if (!mimeType) {
     throw new Error('ဒီ Video Format ကို Backend က မထောက်ပံ့ပါ။ MP4, WebM, MOV, MKV ကို ရွေးပါ။');
@@ -276,6 +272,7 @@ async function uploadVideoForExtraction(
       headers: {
         'Content-Type': mimeType,
         'X-File-Name': encodeURIComponent(file.name),
+        'X-Extraction-Provider': provider,
       },
       body: file,
       signal: AbortSignal.timeout(30 * 60 * 1000),
@@ -307,7 +304,7 @@ async function uploadVideoForExtraction(
 
 async function pollExtractionJob(
   jobId: string,
-  onProgress: (status: string, progress: number, stage: string) => void
+  onStatus: (status: string) => void
 ): Promise<OriginalScriptItem[]> {
   const startedAt = Date.now();
 
@@ -336,14 +333,8 @@ async function pollExtractionJob(
 
     const job = getJobPayload(data);
     const status = String(job.status || '').toLowerCase();
-    const progress = Number.isFinite(Number(job.progress))
-      ? Math.min(100, Math.max(0, Math.round(Number(job.progress))))
-      : status === 'completed' ? 100 : 5;
-    const stage = typeof job.progressStage === 'string'
-      ? job.progressStage
-      : 'Script ထုတ်ယူနေပါတယ်။';
 
-    onProgress(status || 'processing', progress, stage);
+    onStatus(status || 'processing');
 
     if (status === 'completed' || status === 'complete') {
       const items = normalizeOriginalItems(job);
@@ -390,8 +381,14 @@ export default function ScriptStudio({
   const [loading, setLoading] = useState(false);
   const [extracting, setExtracting] = useState(false);
   const [extractionStatus, setExtractionStatus] = useState('');
-  const [extractionProgress, setExtractionProgress] = useState(0);
-  const [extractionStage, setExtractionStage] = useState('');
+  const [hookEnabled, setHookEnabled] = useState(true);
+  const [hookDuration, setHookDuration] = useState(10);
+  const [generatedHookScript, setGeneratedHookScript] = useState('');
+  const [generatedMainStory, setGeneratedMainStory] = useState('');
+  const [generatingRecap, setGeneratingRecap] = useState(false);
+  const [recapModel, setRecapModel] = useState('');
+  const [recapProvider, setRecapProvider] = useState('free-auto');
+  const [extractionProvider, setExtractionProvider] = useState('free-auto');
 
   const sceneStorageKey = project
     ? `recapforge-scenes-${project.id}`
@@ -404,6 +401,12 @@ export default function ScriptStudio({
   const originalStorageKey = project
     ? `recapforge-original-script-${project.id}`
     : '';
+
+  useEffect(() => {
+    setGeneratedHookScript('');
+    setGeneratedMainStory('');
+    setRecapModel('');
+  }, [project?.id]);
 
   const validScenes = useMemo(
     () => [...scenes].sort((a, b) => a.start - b.start),
@@ -828,13 +831,62 @@ export default function ScriptStudio({
     }
   }
 
+  async function generateRecapWithGemini() {
+    if (!project || !originalItems.length || generatingRecap || extracting) {
+      setMessage('Script ထုတ်ရန် Project နဲ့ Original Script ကို အရင်ပြင်ဆင်ပါ။');
+      return;
+    }
+    setGeneratingRecap(true);
+    setMessage('ရွေးချယ်ထားတဲ့ AI က Opening Hook နဲ့ Main Story ကို သီးခြားရေးသားနေပါတယ်။');
+    try {
+      const response = await fetch(`${API_URL}/api/ai/generate-recap-script`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          provider: recapProvider,
+          originalItems: originalItems.map((item) => ({
+            id: item.id,
+            text: item.text,
+            startSeconds: item.start,
+            endSeconds: item.end,
+            sourceType: item.sourceType
+          })),
+          style: scriptStyle,
+          voiceTone,
+          hookEnabled,
+          hookDuration
+        }),
+        signal: AbortSignal.timeout(6 * 60 * 1000)
+      });
+      const data = await readResponse(response);
+      if (!response.ok || data.success !== true) {
+        throw new Error(data.error || data.message || `Script ထုတ်ယူမှု မအောင်မြင်ပါ။ HTTP ${response.status}`);
+      }
+      if (typeof data.mainStory !== 'string' || !data.mainStory.trim()) {
+        throw new Error('AI က Main Story အပြည့်အစုံ မပေးနိုင်ပါ။');
+      }
+      if (hookEnabled && (typeof data.hookScript !== 'string' || !data.hookScript.trim())) {
+        throw new Error('AI က Opening Hook ကို သီးခြားမထုတ်ပေးနိုင်ပါ။');
+      }
+      setGeneratedHookScript(typeof data.hookScript === 'string' ? data.hookScript : '');
+      setGeneratedMainStory(data.mainStory);
+      setRecapModel(typeof data.model === 'string' ? data.model : '');
+      setMessage(`Hook နဲ့ Main Story ကို သီးခြားထုတ်ပေးပြီးပါပြီ။ ${data.sourceItemCount || originalItems.length} Original Items ကို အသုံးပြုထားပါတယ်။`);
+    } catch (error) {
+      console.error('AI Hook/Main Story generation failed:', error);
+      setMessage(error instanceof Error ? error.message : 'Script ထုတ်ယူမှု မအောင်မြင်ပါ။');
+    } finally {
+      setGeneratingRecap(false);
+    }
+  }
+
   async function extractOriginalScript() {
     if (!project || !video || extracting) {
       setMessage('Project နဲ့ Video ကို အရင်ရွေးချယ်ပါ။');
       return;
     }
 
-    // Vercel rewrites /api/* to the existing backend; empty API_URL is intentional.
     if (!video.file || !(video.file instanceof File)) {
       setMessage('Video File ကို ဖတ်မရပါ။ Video ကို ပြန်ရွေးချယ်ပါ။');
       return;
@@ -847,25 +899,26 @@ export default function ScriptStudio({
 
     setExtracting(true);
     setExtractionStatus('uploading');
-    setExtractionProgress(0);
-    setExtractionStage('Video ကို Backend ဆီ ပို့နေပါတယ်။');
     setMessage('Video ကို Backend ဆီ ပို့နေပါတယ်။');
 
     try {
-      const jobId = await uploadVideoForExtraction(video.file);
+      const jobId = await uploadVideoForExtraction(video.file, extractionProvider);
 
-      setMessage('Gemini က Video ထဲက မူရင်းစာသားတွေကို စစ်ဆေးနေပါတယ်။');
+      setMessage(extractionProvider === 'gemini' ? 'Gemini က Video ထဲက မူရင်းစာသားတွေကို စစ်ဆေးနေပါတယ်။' : 'Groq Free AI က မူရင်းစာသားတွေကို စစ်ဆေးနေပါတယ်။');
       setExtractionStatus('processing');
-      setExtractionProgress(5);
-      setExtractionStage('Gemini ဆီ Video ပို့ရန် ပြင်ဆင်နေပါတယ်။');
 
       const items = await pollExtractionJob(
         jobId,
-        (status, progress, stage) => {
+        (status) => {
           setExtractionStatus(status);
-          setExtractionProgress(progress);
-          setExtractionStage(stage);
-          setMessage(stage);
+
+          if (status === 'uploading') {
+            setMessage(extractionProvider === 'gemini' ? 'Video ကို Gemini ဆီ တင်နေပါတယ်။' : 'Video ကို Groq Free AI အတွက် ပြင်ဆင်နေပါတယ်။');
+          } else {
+            setMessage(
+              (extractionProvider === 'gemini' ? 'Gemini က ရှင်းလင်းစွာ ကြားရ၊ ဖတ်ရတဲ့ မူရင်းစာသားတွေကို ထုတ်ယူနေပါတယ်။' : 'Groq က ရှင်းလင်းစွာ ကြားရ၊ ဖတ်ရတဲ့ မူရင်းစာသားတွေကို ထုတ်ယူနေပါတယ်။')
+            );
+          }
         }
       );
 
@@ -876,13 +929,10 @@ export default function ScriptStudio({
       );
 
       setExtractionStatus('completed');
-      setExtractionProgress(100);
-      setExtractionStage('Script ထုတ်ယူမှု ပြီးဆုံးပါပြီ။');
     } catch (error) {
       console.error('Original Script Extraction failed:', error);
 
       setExtractionStatus('failed');
-      setExtractionStage('Script ထုတ်ယူမှု မအောင်မြင်ပါ။');
 
       setMessage(
         error instanceof Error
@@ -940,7 +990,7 @@ export default function ScriptStudio({
           </h3>
 
           <p>
-            Gemini က Video ထဲမှာ ရှင်းလင်းစွာ ကြားရတဲ့
+            ရွေးချယ်ထားတဲ့ AI Provider က Video ထဲမှာ ရှင်းလင်းစွာ ကြားရတဲ့
             စကားပြောသံနဲ့ ဖတ်ရှုနိုင်တဲ့ စာသားတွေကိုသာ
             မူရင်းအတိုင်း ထုတ်ယူပေးပါမယ်။
           </p>
@@ -951,6 +1001,18 @@ export default function ScriptStudio({
             Original Script ကို ဘာသာပြန်ခြင်း၊ ပြန်ရေးခြင်း
             မလုပ်ရပါ။
           </p>
+
+          <label className="field-label" style={{ display: 'block', marginTop: '12px' }}>ORIGINAL SCRIPT AI PROVIDER</label>
+          <select
+            value={extractionProvider}
+            onChange={(event) => setExtractionProvider(event.target.value)}
+            disabled={extracting}
+            style={{ width: '100%', padding: '12px', borderRadius: '10px', background: 'var(--input-bg, transparent)', color: 'inherit', border: '1px solid var(--border-color, #444)', marginBottom: '12px' }}
+          >
+            <option value="free-auto">Free Auto (Groq Whisper + Groq Vision)</option>
+            <option value="groq">Groq Free</option>
+            <option value="gemini">Gemini (Existing)</option>
+          </select>
 
           <button
             className="primary-button"
@@ -965,51 +1027,9 @@ export default function ScriptStudio({
           </button>
 
           {extracting && (
-            <div
-              role="status"
-              aria-live="polite"
-              style={{
-                marginTop: '14px',
-                padding: '14px',
-                borderRadius: '12px',
-                border: '1px solid var(--border-color, #444)',
-                background: 'var(--input-bg, transparent)',
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', alignItems: 'center', marginBottom: '10px' }}>
-                <strong>Script ထုတ်ယူမှု</strong>
-                <strong style={{ fontSize: '20px', fontVariantNumeric: 'tabular-nums' }}>
-                  {extractionProgress}%
-                </strong>
-              </div>
-              <div
-                role="progressbar"
-                aria-label="Original Script ထုတ်ယူမှု"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={extractionProgress}
-                style={{
-                  width: '100%',
-                  height: '12px',
-                  overflow: 'hidden',
-                  borderRadius: '999px',
-                  background: 'var(--border-color, #444)',
-                }}
-              >
-                <div
-                  style={{
-                    width: `${extractionProgress}%`,
-                    height: '100%',
-                    borderRadius: '999px',
-                    background: 'var(--primary-color, #4f8cff)',
-                    transition: 'width 300ms ease',
-                  }}
-                />
-              </div>
-              <p className="setting-note" style={{ marginBottom: 0 }}>
-                {extractionStage || extractionStatus || 'Script ထုတ်ယူနေပါတယ်။'}
-              </p>
-            </div>
+            <p className="setting-note" role="status">
+              Status: {extractionStatus || 'processing'}
+            </p>
           )}
 
           {originalItems.length > 0 && (
@@ -1094,6 +1114,92 @@ export default function ScriptStudio({
             ))}
           </div>
         )}
+
+        <div className="panel" style={{ marginTop: '22px' }}>
+          <h3><Sparkles size={17} /> AI Recap Script Generator</h3>
+          <p className="setting-note">
+            အပေါ်က Verified Original Script ကိုသာ အခြေခံပြီး Free AI Provider နဲ့ Opening Hook၊ Main Story ကို သီးခြားထုတ်ပေးပါမယ်။ မူရင်းစာသားကို မပြောင်းလဲပါ။
+          </p>
+          <label className="field-label" style={{ display: 'block', marginTop: '12px' }}>AI PROVIDER</label>
+          <select
+            value={recapProvider}
+            onChange={(event) => setRecapProvider(event.target.value)}
+            disabled={generatingRecap}
+            style={{ width: '100%', padding: '12px', borderRadius: '10px', background: 'var(--input-bg, transparent)', color: 'inherit', border: '1px solid var(--border-color, #444)' }}
+          >
+            <option value="free-auto">Free Auto (Groq → OpenRouter)</option>
+            <option value="groq">Groq Free</option>
+            <option value="openrouter">OpenRouter Free</option>
+            <option value="gemini">Gemini (Existing)</option>
+          </select>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', marginTop: '12px' }}>
+            <div>
+              <strong>Opening Hook</strong>
+              <p className="setting-note">Main Story မတိုင်ခင် အဖွင့် Hook သီးခြားထုတ်ပေးရန်</p>
+            </div>
+            <button type="button" className="primary-button" onClick={() => setHookEnabled((value) => !value)}>
+              {hookEnabled ? 'Hook ON' : 'Hook OFF'}
+            </button>
+          </div>
+          <label className="field-label" style={{ display: 'block', marginTop: '12px' }}>HOOK DURATION</label>
+          <select
+            value={hookDuration}
+            onChange={(event) => setHookDuration(Number(event.target.value))}
+            disabled={!hookEnabled || generatingRecap}
+            style={{ width: '100%', padding: '12px', borderRadius: '10px', background: 'var(--input-bg, transparent)', color: 'inherit', border: '1px solid var(--border-color, #444)' }}
+          >
+            {[5, 8, 10, 12, 15].map((seconds) => <option key={seconds} value={seconds}>{seconds} seconds</option>)}
+          </select>
+          <p className="setting-note" style={{ marginTop: '12px' }}>
+            Script Style: <strong>{scriptStyle}</strong> · Voice Tone: <strong>{voiceTone}</strong>
+          </p>
+          <button
+            className="primary-button"
+            type="button"
+            onClick={generateRecapWithGemini}
+            disabled={!originalItems.length || generatingRecap || extracting}
+            style={{ width: '100%', marginTop: '12px' }}
+          >
+            <Sparkles size={17} /> {generatingRecap ? 'AI က Script ရေးနေပါတယ်...' : 'Generate Hook + Main Story'}
+          </button>
+          {recapModel && <p className="setting-note">အသုံးပြုထားသော AI Model: {recapModel}</p>}
+          <div style={{ marginTop: '16px' }}>
+            <h4>Opening Hook Script</h4>
+            <textarea
+              value={generatedHookScript}
+              onChange={(event) => setGeneratedHookScript(event.target.value)}
+              disabled={!hookEnabled || generatingRecap}
+              rows={5}
+              placeholder={hookEnabled ? 'Gemini ထုတ်ပေးသော Opening Hook ဒီမှာ ပေါ်လာပါမယ်။' : 'Hook ကို OFF လုပ်ထားပါတယ်။'}
+              style={{ width: '100%', boxSizing: 'border-box', padding: '12px', borderRadius: '10px', background: 'var(--input-bg, transparent)', color: 'inherit', border: '1px solid var(--border-color, #444)', font: 'inherit', lineHeight: 1.7 }}
+            />
+            <button
+              className="primary-button"
+              type="button"
+              disabled={!generatedHookScript.trim() || !hookEnabled}
+              onClick={() => void navigator.clipboard.writeText(generatedHookScript).then(() => setMessage('Opening Hook ကို Copy လုပ်ပြီးပါပြီ။')).catch(() => setMessage('Copy မလုပ်နိုင်ပါ။ စာသားကို ကိုယ်တိုင်ရွေးချယ်ပါ။'))}
+              style={{ marginTop: '8px' }}
+            >Copy Opening Hook</button>
+          </div>
+          <div style={{ marginTop: '16px' }}>
+            <h4>Main Story Script</h4>
+            <textarea
+              value={generatedMainStory}
+              onChange={(event) => setGeneratedMainStory(event.target.value)}
+              disabled={generatingRecap}
+              rows={12}
+              placeholder="Gemini ထုတ်ပေးသော Main Story ဒီမှာ ပေါ်လာပါမယ်။"
+              style={{ width: '100%', boxSizing: 'border-box', padding: '12px', borderRadius: '10px', background: 'var(--input-bg, transparent)', color: 'inherit', border: '1px solid var(--border-color, #444)', font: 'inherit', lineHeight: 1.7 }}
+            />
+            <button
+              className="primary-button"
+              type="button"
+              disabled={!generatedMainStory.trim()}
+              onClick={() => void navigator.clipboard.writeText(generatedMainStory).then(() => setMessage('Main Story ကို Copy လုပ်ပြီးပါပြီ။')).catch(() => setMessage('Copy မလုပ်နိုင်ပါ။ စာသားကို ကိုယ်တိုင်ရွေးချယ်ပါ။'))}
+              style={{ marginTop: '8px' }}
+            >Copy Main Story</button>
+          </div>
+        </div>
 
         <div className="panel" style={{ marginTop: '22px' }}>
           <h3>
