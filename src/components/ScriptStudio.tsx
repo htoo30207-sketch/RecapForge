@@ -14,6 +14,7 @@ import {
 
 import type { RecapProject } from '../types/project';
 import type { ImportedVideo } from '../services/videoService';
+import { detectScenesAutomatically, type SceneItem } from './SceneDetector';
 import { getProjectStorageItem, setProjectStorageItem, removeProjectStorageItem } from '../utils/projectStorage';
 
 interface ImportedBurmeseScene {
@@ -29,12 +30,6 @@ interface ScriptStudioProps {
   scriptStyle: string;
   voiceTone: string;
   onImportedTranslationsChange?: (scenes: ImportedBurmeseScene[]) => void;
-}
-
-interface SceneItem {
-  id: string;
-  start: number;
-  end: number;
 }
 
 interface SavedScenePayload {
@@ -507,7 +502,7 @@ export default function ScriptStudio({
       } else {
         setScenes([]);
         setVideoName('');
-        setMessage('Scene Detector မှာ Scene တွေကို အရင် Save လုပ်ပါ။');
+        setMessage('Original Script ထုတ်ယူတဲ့အခါ Scene တွေကို အလိုအလျောက် ခွဲပေးပါမယ်။');
       }
 
       setScripts(restoredScripts);
@@ -898,10 +893,33 @@ export default function ScriptStudio({
     }
 
     setExtracting(true);
-    setExtractionStatus('uploading');
-    setMessage('Video ကို Backend ဆီ ပို့နေပါတယ်။');
+    setExtractionStatus('scene-detection');
+    setMessage('Video ကို အလိုအလျောက် Scene ခွဲခြားနေပါတယ်။ ခဏစောင့်ပါ။');
 
     try {
+      const detectedScenes = await detectScenesAutomatically(
+        video.file,
+        video.duration,
+        0.22,
+        (progress) => {
+          setExtractionStatus(`scene-detection-${progress}%`);
+          setMessage(`Scene များကို အလိုအလျောက် ခွဲခြားနေပါတယ်။ ${progress}%`);
+        }
+      );
+      setScenes(detectedScenes);
+      setVideoName(video.name);
+      setProjectStorageItem(
+        `recapforge-scenes-${project.id}`,
+        JSON.stringify({
+          projectId: project.id,
+          projectName: project.name,
+          videoName: video.name,
+          scenes: detectedScenes,
+        })
+      );
+
+      setExtractionStatus('uploading');
+      setMessage(`Scene ${detectedScenes.length} ခု အလိုအလျောက် ခွဲပြီးပါပြီ။ Video ကို Backend ဆီ ပို့နေပါတယ်။`);
       const jobId = await uploadVideoForExtraction(video.file, extractionProvider);
 
       setMessage(extractionProvider === 'gemini' ? 'Gemini က Video ထဲက မူရင်းစာသားတွေကို စစ်ဆေးနေပါတယ်။' : 'Groq Free AI က မူရင်းစာသားတွေကို စစ်ဆေးနေပါတယ်။');
