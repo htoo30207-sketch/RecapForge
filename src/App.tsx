@@ -65,8 +65,8 @@ const tools: ToolItem[] = [
     page: 'My Projects',
   },
   {
-    title: '2. Original Script, Hook & Main Story',
-    description: 'Extract the original script, then generate Hook and Main Story.',
+    title: '2. Original Script & Hook',
+    description: 'Extract the original script, then paste your ChatGPT-translated Hook.',
     icon: FileText,
     color: 'pink',
     category: 'STEP 2',
@@ -662,7 +662,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
       heading: 'PRODUCTION WORKFLOW',
       items: [
         { name: 'My Projects', label: '1. Upload Video', icon: FolderOpen },
-        { name: 'Script Studio', label: '2. Original Script · Hook · Main Story', icon: FileText },
+        { name: 'Script Studio', label: '2. Original Script · Manual Hook', icon: FileText },
         { name: 'Voice Studio', label: '3. Voice Over', icon: Mic2 },
         { name: 'Video Editor', label: '4. Video Editor', icon: Scissors },
         { name: 'Export Studio', label: '5. Final Export', icon: Download },
@@ -706,7 +706,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
       targetPage = hasVideo ? 'Script Studio' : 'My Projects';
       notice = !hasVideo
         ? 'Voice Over မလုပ်မီ Video ကို Upload လုပ်ပါ။'
-        : 'Voice Over မလုပ်မီ Script Studio မှ Original Script ထုတ်ယူ၊ Hook နဲ့ Main Story ပြီးစီးအောင်လုပ်ပြီး Burmese Translation ကို Import လုပ်ပါ။';
+        : 'Voice Over မလုပ်မီ Script Studio မှ Original Script ထုတ်ယူ၊ ChatGPT ဘာသာပြန် Hook ထည့်ပြီး Burmese Translation ကို Import လုပ်ပါ။';
     } else if ((page === 'Video Editor' || page === 'Export Studio') && !hasVideo) {
       targetPage = 'My Projects';
       notice = 'Video Editor နဲ့ Export မလုပ်မီ Project ထဲမှာ Video ကို Upload လုပ်ပါ။';
