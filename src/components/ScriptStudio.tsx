@@ -1183,9 +1183,8 @@ export default function ScriptStudio({
           <p>Voice Tone: <strong>{voiceTone}</strong></p>
 
           <p className="setting-note">
-            Hook နဲ့ Main Story ပြီးသွားရင် Burmese Translation ကို
-            ဒီနေရာမှာ သီးခြား Import လုပ်ပါ။ Cloudflare Script Generation
-            က Burmese Translation ကို အလိုအလျောက် မထုတ်ပေးပါ။
+            ChatGPT မှ ဘာသာပြန်ထားတဲ့ Hook ကို အပေါ်ကအကွက်မှာ ထည့်ပါ။
+            Original Script အတွက် Burmese Translation ကို ဒီနေရာမှာ သီးခြား Import လုပ်ပါ။
           </p>
 
           <button
