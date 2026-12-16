@@ -48,11 +48,22 @@ function isRecapForgePagesOrigin(origin: string): boolean {
   }
 }
 
+function isRecapForgeVercelOrigin(origin: string): boolean {
+  try {
+    const parsed = new URL(origin);
+    return parsed.protocol === 'https:' &&
+      /^recap-forge-[a-z0-9-]+-movie-recup\\.vercel\\.app$/i.test(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 app.use(cors({
   origin: (origin, callback) => {
     const allowed = !origin ||
       allowedFrontendOrigins.includes(origin.replace(/\/$/, '')) ||
       isRecapForgePagesOrigin(origin) ||
+      isRecapForgeVercelOrigin(origin) ||
       origin === 'http://localhost:5173' ||
       origin === 'http://127.0.0.1:5173';
     if (!allowed) console.warn('Blocked cross-origin request:', origin);
