@@ -2458,6 +2458,91 @@ app.post('/api/ai/generate-recap-script', async (req: Request, res: Response) =>
 });
 
 // ======================================================
+// AUTOMATIC OPENING HOOK GENERATION (CLOUDFLARE WORKERS AI)
+// ======================================================
+
+app.post('/api/ai/generate-opening-hook', async (req: Request, res: Response) => {
+  const rawItems = req.body?.items;
+  if (!Array.isArray(rawItems) || rawItems.length < 1 || rawItems.length > 2000) {
+    res.status(400).json({ success: false, error: 'Hook ထုတ်လုပ်ရန် ဘာသာပြန်စာသား မရှိပါ။' });
+    return;
+  }
+  const items = rawItems.filter((item: any) =>
+    item && typeof item.id === 'string' && typeof item.text === 'string' && item.text.trim()
+  ).map((item: any) => ({ id: item.id.slice(0, 120), text: item.text.trim().slice(0, 4000) }));
+  const sourceChars = items.reduce((sum: number, item: { text: string }) => sum + item.text.length, 0);
+  if (!items.length || sourceChars > 60000) {
+    res.status(413).json({ success: false, error: 'Hook အတွက် ဘာသာပြန်စာသား အလွန်ရှည်နေပါတယ်။' });
+    return;
+  }
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID || '';
+  const token = process.env.CLOUDFLARE_API_TOKEN;
+  if (!/^[a-f0-9]{32}$/i.test(accountId) || !isValidProviderApiKey(token)) {
+    res.status(503).json({ success: false, error: 'Cloudflare Workers AI ချိတ်ဆက်မှု မပြည့်စုံပါ။' });
+    return;
+  }
+  const style = typeof req.body?.scriptStyle === 'string' ? req.body.scriptStyle.slice(0, 100) : 'Direct Narration Style';
+  const tone = typeof req.body?.voiceTone === 'string' ? req.body.voiceTone.slice(0, 80) : 'Deep';
+  const duration = Number(req.body?.hookDuration);
+  const hookDuration = [5, 8, 10, 12, 15].includes(duration) ? duration : 10;
+  const prompt = [
+    'ROLE: Professional Myanmar movie recap opening-hook writer.',
+    'TASK: Write one compelling spoken Burmese opening hook using only the supplied already-translated source lines.',
+    'STRICT FACT RULES:',
+    '1. Use only facts explicitly stated in the supplied source lines. Never invent names, relationships, genders, motives, powers, dialogue, locations, or events.',
+    '2. Do not add facts, predict future events, or reveal an outcome not stated in the source.',
+    '3. Do not translate source text again, and do not output the source lines.',
+    '4. Hook should be approximately ' + hookDuration + ' seconds when spoken naturally.',
+    '5. Keep it concise, natural spoken Myanmar Burmese, suitable for professional dubbing.',
+    '6. Script Style controls writing style only. Voice Tone controls delivery mood only.',
+    '7. Output Myanmar script only. No English, Chinese, Korean, labels, markdown, quotes, or commentary.',
+    'SCRIPT STYLE: ' + style,
+    'VOICE TONE: ' + tone,
+    'VERIFIED BURMESE SOURCE:',
+    JSON.stringify(items),
+    'Return valid JSON only: {"hookScript":"..."}'
+  ].join('\n');
+  const primaryModel = process.env.CLOUDFLARE_SCRIPT_MODEL || '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+  const models = [primaryModel, '@cf/meta/llama-3.1-8b-instruct-fp8-fast'].filter((model, index, all) => all.indexOf(model) === index);
+  const failures: string[] = [];
+  for (const model of models) {
+    try {
+      const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' + encodeURIComponent(accountId) + '/ai/run/' + model, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: [
+            { role: 'system', content: 'You write accurate, concise Burmese movie recap hooks. Never invent source facts.' },
+            { role: 'user', content: prompt }
+          ],
+          max_tokens: 1200,
+          temperature: 0.25,
+          response_format: { type: 'json_object' }
+        }),
+        signal: AbortSignal.timeout(150000)
+      });
+      if (!response.ok) {
+        failures.push(model + ' HTTP ' + response.status + ': ' + (await response.text()).slice(0, 180));
+        continue;
+      }
+      const result = await readJsonResponse<{ result?: { response?: string; choices?: Array<{ message?: { content?: string } }> }; errors?: Array<{ message?: string }> }>(response);
+      const apiError = result.errors?.map(item => item.message || '').filter(Boolean).join('; ');
+      if (apiError) throw new Error(apiError);
+      const generated = result.result?.response || result.result?.choices?.[0]?.message?.content || '';
+      if (!generated.trim()) throw new Error('Cloudflare AI က Hook အဖြေ မပေးပါ။');
+      const parsed = extractJson(generated) as { hookScript?: unknown };
+      const hookScript = typeof parsed?.hookScript === 'string' ? parsed.hookScript.trim() : '';
+      if (!hookScript) throw new Error('Cloudflare AI Hook စာသား ဗလာဖြစ်နေပါတယ်။');
+      res.json({ success: true, provider: 'cloudflare-workers-ai', model, hookScript });
+      return;
+    } catch (error) {
+      failures.push(model + ': ' + (error instanceof Error ? error.message : 'unknown error'));
+    }
+  }
+  res.status(502).json({ success: false, error: 'Cloudflare AI Hook ထုတ်လုပ်မှု မအောင်မြင်ပါ။ ' + failures.join(' | ').slice(0, 600) });
+});
+
+// ======================================================
 // AUTOMATIC ORIGINAL-SCRIPT TO BURMESE TRANSLATION
 // Uses the same Cloudflare Workers AI credentials as extraction/recap.
 // ======================================================
