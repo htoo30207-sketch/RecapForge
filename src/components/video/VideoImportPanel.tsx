@@ -34,7 +34,7 @@ export default function VideoImportPanel({
 
     setError('');
 
-    const validExtension = /\\.(mp4|webm|mov|mkv)$/i.test(file.name);
+    const validExtension = /\.(mp4|webm|mov|mkv)$/i.test(file.name);
     const validType =
       ACCEPTED_TYPES.includes(file.type) || validExtension;
 
