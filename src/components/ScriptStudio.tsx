@@ -657,7 +657,7 @@ export default function ScriptStudio({
     }
     const nextScripts = { ...scripts }; let applied = 0;
     for (const [sceneId, entries] of grouped) {
-      const existing = (nextScripts[sceneId] || '').split(/\\r?\\n/u).map(line => line.trim()).filter(Boolean);
+      const existing = (nextScripts[sceneId] || '').split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
       const known = new Set(existing);
       const additions = entries.sort((x,y) => x.start-y.start).map(entry => entry.text).filter(line => {
         if (known.has(line)) return false;
@@ -665,7 +665,7 @@ export default function ScriptStudio({
         return true;
       });
       if (!additions.length) continue;
-      nextScripts[sceneId] = [...existing, ...additions].join('\\n');
+      nextScripts[sceneId] = [...existing, ...additions].join('\n');
       applied += additions.length;
     }
     if (applied) persistScripts(nextScripts, sourceScenes);
