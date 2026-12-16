@@ -23,6 +23,7 @@ import type {
 } from '../../types/project';
 
 import { projectService } from '../../services/projectService';
+import { deleteProjectVideo, loadProjectVideo, saveProjectVideo } from '../../services/projectAssetStore';
 
 import {
   importVideo,
@@ -188,6 +189,7 @@ export default function ProjectManager({
       setShowCreate(false);
 
       await refreshData();
+      if (localSaveWarning) setError(localSaveWarning);
     } catch (err) {
       setError(
         err instanceof Error
@@ -246,6 +248,9 @@ export default function ProjectManager({
 
     try {
       await projectService.delete(project.id);
+      void deleteProjectVideo(project.id).catch((storageError) => {
+        console.warn('Saved project video cleanup failed:', storageError);
+      });
 
       if (activeProject?.id === project.id) {
         setActiveProject(null);
@@ -279,9 +284,16 @@ export default function ProjectManager({
     setError('');
 
     let imported: ImportedVideo | null = null;
+    let localSaveWarning = '';
 
     try {
       imported = await importVideo(file);
+      try {
+        await saveProjectVideo(activeProject.id, imported.file);
+      } catch (storageError) {
+        console.warn('Project video could not be saved in browser storage:', storageError);
+        localSaveWarning = 'Video ကို Project ထဲမှာ ထည့်ပြီးပါပြီ။ ဖုန်း Browser Storage မှာ မသိမ်းနိုင်လို့ နောက်တစ်ကြိမ်ဖွင့်တဲ့အခါ Video ကို ပြန်ရွေးရနိုင်ပါတယ်။';
+      }
       setVideoImportProgress(60);
       setVideoImportStage(imported.previewWasTranscoded
         ? 'Android Chrome အတွက် MP4 H.264 + AAC Preview ကို အလိုအလျောက်ပြောင်းပြီးပါပြီ။'
@@ -332,12 +344,41 @@ export default function ProjectManager({
     }
   }
 
-  function openProject(project: RecapProject) {
+  async function openProject(project: RecapProject) {
     setActiveProject(project);
     setError('');
-
-    // Project ဖွင့်တိုင်း Video ကို မဖျက်တော့ပါ။
     onOpenProject?.(project);
+    setLoading(true);
+    setVideoImporting(true);
+    setVideoImportProgress(10);
+    setVideoImportStage('ဒီ Project အတွက် သိမ်းထားတဲ့ Video ကို ပြန်ဖွင့်နေပါတယ်။');
+
+    try {
+      const savedFile = await loadProjectVideo(project.id);
+      if (!savedFile) {
+        setVideo(null);
+        setVideoImportStage('သိမ်းထားတဲ့ Video ဖိုင် မတွေ့ပါ။ Upload နေရာမှာ Video ကို ပြန်ရွေးပါ။');
+        return;
+      }
+
+      setVideoImportProgress(35);
+      setVideoImportStage('Video Preview ကို Android Chrome အတွက် ပြန်ပြင်နေပါတယ်။');
+      const imported = await importVideo(savedFile);
+      setVideo(imported);
+      setVideoImportProgress(100);
+      setVideoImportStage('Saved Video ကို အောင်မြင်စွာ ပြန်ဖွင့်ပြီးပါပြီ။');
+      onVideoImported?.(imported, project);
+    } catch (err) {
+      setVideo(null);
+      setError(err instanceof Error ? err.message : 'Saved Video ကို ပြန်ဖွင့်မရပါ။ Video ကို ပြန်ရွေးပါ။');
+    } finally {
+      setLoading(false);
+      window.setTimeout(() => {
+        setVideoImporting(false);
+        setVideoImportProgress(0);
+        setVideoImportStage('');
+      }, 900);
+    }
   }
 
   function closeProject() {
