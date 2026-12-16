@@ -458,7 +458,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
   function changePage(page: string) {
     const hasVideo = Boolean(activeVideoProject?.id && importedVideo?.file);
     const hasBurmeseScript = importedBurmeseScenes.length > 0;
-    const hasRecapScript = scriptWorkflowStatus.mainStoryReady;
+    const hasRecapScript = scriptWorkflowStatus.originalScriptReady && scriptWorkflowStatus.hookReady && scriptWorkflowStatus.mainStoryReady;
 
     let targetPage = page;
     let notice = '';
@@ -470,7 +470,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
       targetPage = hasVideo ? 'Script Studio' : 'My Projects';
       notice = !hasVideo
         ? 'Voice Over မလုပ်မီ Video ကို Upload လုပ်ပါ။'
-        : 'Voice Over မလုပ်မီ Script Studio မှ Original Script ထုတ်ယူ၊ Hook/Main Story ဖန်တီးပြီး Burmese Translation ကို Import လုပ်ပါ။';
+        : 'Voice Over မလုပ်မီ Script Studio မှ Original Script ထုတ်ယူ၊ Hook နဲ့ Main Story ပြီးစီးအောင်လုပ်ပြီး Burmese Translation ကို Import လုပ်ပါ။';
     } else if ((page === 'Video Editor' || page === 'Export Studio') && !hasVideo) {
       targetPage = 'My Projects';
       notice = 'Video Editor နဲ့ Export မလုပ်မီ Project ထဲမှာ Video ကို Upload လုပ်ပါ။';
