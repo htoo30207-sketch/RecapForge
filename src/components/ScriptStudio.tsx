@@ -30,6 +30,13 @@ interface ScriptStudioProps {
   scriptStyle: string;
   voiceTone: string;
   onImportedTranslationsChange?: (scenes: ImportedBurmeseScene[]) => void;
+  onWorkflowStatusChange?: (status: {
+    originalScriptReady: boolean;
+    hookReady: boolean;
+    mainStoryReady: boolean;
+    extracting: boolean;
+    generatingRecap: boolean;
+  }) => void;
 }
 
 interface SavedScenePayload {
@@ -370,6 +377,7 @@ export default function ScriptStudio({
   scriptStyle,
   voiceTone,
   onImportedTranslationsChange,
+  onWorkflowStatusChange,
 }: ScriptStudioProps) {
   const [scenes, setScenes] = useState<SceneItem[]>([]);
   const [videoName, setVideoName] = useState('');
@@ -393,6 +401,24 @@ export default function ScriptStudio({
   const [recapModel, setRecapModel] = useState('');
   const recapProvider = 'cloudflare';
   const extractionProvider = 'cloudflare';
+
+  useEffect(() => {
+    onWorkflowStatusChange?.({
+      originalScriptReady: originalItems.length > 0,
+      hookReady: !hookEnabled || Boolean(generatedHookScript.trim()),
+      mainStoryReady: Boolean(generatedMainStory.trim()),
+      extracting,
+      generatingRecap,
+    });
+  }, [
+    onWorkflowStatusChange,
+    originalItems.length,
+    hookEnabled,
+    generatedHookScript,
+    generatedMainStory,
+    extracting,
+    generatingRecap,
+  ]);
 
   const sceneStorageKey = project
     ? `recapforge-scenes-${project.id}`
