@@ -1220,6 +1220,141 @@ async function deleteGeminiFile(
 }
 
 // ======================================================
+// FREE ORIGINAL SCRIPT EXTRACTION (Groq Whisper + Vision)
+// ======================================================
+
+async function startFreeOriginalExtraction(
+  chunkPath: string,
+  clipStart: number,
+  clipDuration: number,
+  apiKey: string
+): Promise<{ items: OriginalScriptItem[]; model: string }> {
+  const audioPath = join(tmpdir(), 'recapforge-audio-' + randomUUID() + '.mp3');
+  const framePrefix = join(tmpdir(), 'recapforge-frame-' + randomUUID());
+  const localItems: OriginalScriptItem[] = [];
+  const models: string[] = [];
+  try {
+    await runMediaCommand('ffmpeg', [
+      '-hide_banner', '-loglevel', 'error', '-y', '-i', chunkPath,
+      '-vn', '-ac', '1', '-ar', '16000', '-b:a', '64k', audioPath
+    ]);
+    const audioBytes = readFileSync(audioPath);
+    if (audioBytes.length > 0) {
+      const form = new FormData();
+      form.append('file', new Blob([new Uint8Array(audioBytes)], { type: 'audio/mpeg' }), 'audio.mp3');
+      form.append('model', process.env.GROQ_TRANSCRIPTION_MODEL || 'whisper-large-v3-turbo');
+      form.append('response_format', 'verbose_json');
+      form.append('timestamp_granularities[]', 'segment');
+      form.append('temperature', '0');
+      const transcriptionResponse = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+        method: 'POST', headers: { Authorization: 'Bearer ' + apiKey }, body: form,
+        signal: AbortSignal.timeout(5 * 60 * 1000)
+      });
+      if (!transcriptionResponse.ok) {
+        throw new Error('Groq အသံမှစာသားပြောင်းမှု HTTP ' + transcriptionResponse.status + ': ' +
+          (await transcriptionResponse.text()).slice(0, 350));
+      }
+      const transcription = await transcriptionResponse.json() as {
+        segments?: Array<{ start?: number; end?: number; text?: string; avg_logprob?: number; no_speech_prob?: number }>;
+        text?: string;
+      };
+      models.push(process.env.GROQ_TRANSCRIPTION_MODEL || 'whisper-large-v3-turbo');
+      for (const segment of transcription.segments || []) {
+        const text = typeof segment.text === 'string' ? segment.text.trim() : '';
+        const start = Number(segment.start);
+        const end = Number(segment.end);
+        const logProbability = Number(segment.avg_logprob);
+        const noSpeechProbability = Number(segment.no_speech_prob);
+        if (!text || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
+        // Be conservative: only accept segments with strong model confidence signals.
+        if (!Number.isFinite(logProbability) || logProbability < -0.25 ||
+            (Number.isFinite(noSpeechProbability) && noSpeechProbability > 0.08)) continue;
+        localItems.push({
+          id: randomUUID(), startSeconds: start + clipStart, endSeconds: end + clipStart,
+          sourceType: 'spoken_dialogue', originalText: text, verified: true
+        });
+      }
+    }
+
+    const frameInterval = 4;
+    const frameCount = Math.ceil(clipDuration / frameInterval);
+    await runMediaCommand('ffmpeg', [
+      '-hide_banner', '-loglevel', 'error', '-y', '-i', chunkPath,
+      '-vf', 'fps=1/' + frameInterval + ',scale=768:-1',
+      '-frames:v', String(frameCount), '-q:v', '5', framePrefix + '-%03d.jpg'
+    ]);
+    const visionModel = process.env.GROQ_VISION_MODEL || 'meta-llama/llama-4-scout-17b-16e-instruct';
+    for (let batchStart = 0; batchStart < frameCount; batchStart += 5) {
+      const content: Array<Record<string, unknown>> = [{
+        type: 'text',
+        text: [
+          'Read ONLY exact, fully legible original text visible in these video frames. Each image is labeled with its timestamp in seconds relative to the start of the uploaded clip.',
+          'Return JSON only: {"items":[{"startSeconds":0,"endSeconds":2,"sourceType":"subtitle","originalText":"exact text","confidence":0.99}]}',
+          'Do not translate, summarize, infer, repair, or guess. Omit every partially hidden, blurry, clipped, or uncertain line. Prefer subtitle for dialogue captions and on_screen_text for other visible source text. Do not describe the scene. Return {"items":[]} if none are clearly readable.'
+        ].join('\\n')
+      }];
+      for (let i = batchStart; i < Math.min(frameCount, batchStart + 5); i++) {
+        const framePath = framePrefix + '-' + String(i + 1).padStart(3, '0') + '.jpg';
+        if (!existsSync(framePath)) continue;
+        const frameBytes = readFileSync(framePath);
+        const timestamp = Math.min(clipDuration, i * frameInterval);
+        content.push({ type: 'text', text: 'FRAME_TIMESTAMP_SECONDS=' + timestamp.toFixed(2) });
+        content.push({
+          type: 'image_url',
+          image_url: { url: 'data:image/jpeg;base64,' + frameBytes.toString('base64') }
+        });
+      }
+      if (content.length <= 1) continue;
+      const visionResponse = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: visionModel,
+          messages: [{ role: 'user', content }],
+          temperature: 0,
+          max_tokens: 3000,
+          response_format: { type: 'json_object' }
+        }),
+        signal: AbortSignal.timeout(3 * 60 * 1000)
+      });
+      if (!visionResponse.ok) {
+        throw new Error('Groq Vision OCR HTTP ' + visionResponse.status + ': ' +
+          (await visionResponse.text()).slice(0, 350));
+      }
+      const visionData = await visionResponse.json() as {
+        choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
+      };
+      const output = visionData.choices?.[0]?.message?.content || '';
+      if (visionData.choices?.[0]?.finish_reason === 'length') {
+        throw new Error('Groq Vision OCR output token limit ရောက်သွားပါတယ်။');
+      }
+      const parsed = extractJson(output) as { items?: Array<Record<string, unknown>> };
+      for (const item of Array.isArray(parsed.items) ? parsed.items : []) {
+        const text = typeof item.originalText === 'string' ? item.originalText.trim() : '';
+        const start = Number(item.startSeconds);
+        const end = Number(item.endSeconds);
+        const confidence = Number(item.confidence);
+        const sourceType = item.sourceType;
+        if (!text || !Number.isFinite(start) || !Number.isFinite(end) ||
+            end <= start || confidence < 0.95 || confidence > 1 ||
+            (sourceType !== 'subtitle' && sourceType !== 'on_screen_text')) continue;
+        localItems.push({
+          id: randomUUID(), startSeconds: start + clipStart, endSeconds: end + clipStart,
+          sourceType, originalText: text, verified: true
+        });
+      }
+    }
+    models.push(visionModel);
+    return { items: localItems, model: models.join(' + ') };
+  } finally {
+    await unlink(audioPath).catch(() => undefined);
+    for (let i = 1; i <= Math.ceil(clipDuration / 4); i++) {
+      await unlink(framePrefix + '-' + String(i).padStart(3, '0') + '.jpg').catch(() => undefined);
+    }
+  }
+}
+
+// ======================================================
 // COMPLETE EXTRACTION JOB
 // ======================================================
 
@@ -1228,6 +1363,7 @@ async function processExtractionJob(
   filePath: string,
   fileSize: number,
   mimeType: string,
+  provider: 'free-auto' | 'groq' | 'gemini',
   apiKey: string
 ): Promise<void> {
   const temporaryChunks: string[] = [];
@@ -1285,59 +1421,43 @@ async function processExtractionJob(
 
       const chunkName = `${job.fileName}-part-${chunkIndex + 1}.mp4`;
       console.log(
-        `Gemini chunk ${chunkIndex + 1}/${totalChunks}: start=${clipStart.toFixed(2)}s, duration=${clipDuration.toFixed(2)}s, bytes=${chunkSize}.`
+        `Extraction chunk ${chunkIndex + 1}/${totalChunks}: provider=${provider}, start=${clipStart.toFixed(2)}s, duration=${clipDuration.toFixed(2)}s, bytes=${chunkSize}.`
       );
 
-      let uploadedChunk: GeminiFile | null = null;
       try {
-        uploadedChunk = await uploadVideoToGemini(
-          chunkPath,
-          chunkSize,
-          chunkName,
-          'video/mp4',
-          apiKey
-        );
-        if (!uploadedChunk.name) {
-          throw new Error(`Gemini အပိုင်း ${chunkIndex + 1} ဖိုင်အမည် မရရှိပါ။`);
-        }
-
-        const activeChunk = await waitForGeminiFile(
-          uploadedChunk.name,
-          apiKey
-        );
-        if (!activeChunk.uri) {
-          throw new Error(`Gemini အပိုင်း ${chunkIndex + 1} URI မရရှိပါ။`);
-        }
-
         job.progress = Math.min(
           88,
           10 + Math.floor(((chunkIndex + 0.5) / totalChunks) * 78)
         );
-        job.progressStage = `Gemini က Video အပိုင်း ${chunkIndex + 1}/${totalChunks} ထဲက စာသားနဲ့ စကားပြောသံတွေကို စစ်ထုတ်နေပါတယ်။`;
+        job.progressStage = provider === 'gemini'
+          ? `Gemini က Video အပိုင်း ${chunkIndex + 1}/${totalChunks} ကို စစ်ဆေးနေပါတယ်။`
+          : `Groq က အသံနဲ့ ဖတ်ရှုနိုင်တဲ့ စာသားကို အပိုင်း ${chunkIndex + 1}/${totalChunks} စစ်ဆေးနေပါတယ်။`;
         job.updatedAt = new Date().toISOString();
 
-        const extraction = await startGeminiExtraction(
-          activeChunk,
-          'video/mp4',
-          apiKey
-        );
-        const chunkItems = validateOriginalScript(
-          extraction.generatedText,
-          clipStart
-        );
-        allVerifiedItems.push(...chunkItems);
-        modelCounts.set(
-          extraction.model,
-          (modelCounts.get(extraction.model) || 0) + 1
-        );
-
-        console.log(
-          `Gemini chunk ${chunkIndex + 1}/${totalChunks} completed: ${chunkItems.length} verified lines using ${extraction.model}.`
-        );
-      } finally {
-        if (uploadedChunk?.name) {
-          await deleteGeminiFile(uploadedChunk.name, apiKey);
+        let chunkItems: OriginalScriptItem[];
+        let usedModel: string;
+        if (provider === 'gemini') {
+          let uploadedChunk: GeminiFile | null = null;
+          try {
+            uploadedChunk = await uploadVideoToGemini(chunkPath, chunkSize, chunkName, 'video/mp4', apiKey);
+            if (!uploadedChunk.name) throw new Error('Gemini upload file name မရရှိပါ။');
+            const activeChunk = await waitForGeminiFile(uploadedChunk.name, apiKey);
+            if (!activeChunk.uri) throw new Error('Gemini upload URI မရရှိပါ။');
+            const extraction = await startGeminiExtraction(activeChunk, 'video/mp4', apiKey);
+            chunkItems = validateOriginalScript(extraction.generatedText, clipStart);
+            usedModel = extraction.model;
+          } finally {
+            if (uploadedChunk?.name) await deleteGeminiFile(uploadedChunk.name, apiKey);
+          }
+        } else {
+          const extraction = await startFreeOriginalExtraction(chunkPath, clipStart, clipDuration, apiKey);
+          chunkItems = extraction.items;
+          usedModel = extraction.model;
         }
+        allVerifiedItems.push(...chunkItems);
+        modelCounts.set(usedModel, (modelCounts.get(usedModel) || 0) + 1);
+        console.log(`Original extraction chunk ${chunkIndex + 1}/${totalChunks} completed: ${chunkItems.length} verified lines using ${usedModel}.`);
+      } finally {
         await unlink(chunkPath).catch(() => undefined);
       }
 
@@ -1378,7 +1498,7 @@ async function processExtractionJob(
     job.updatedAt = new Date().toISOString();
 
     console.log(
-      `Original extraction completed: ${items.length} verified lines across ${totalChunks} chunks using ${modelsUsed}.`
+      `Original extraction completed: provider=${provider}, ${items.length} verified lines across ${totalChunks} chunks using ${modelsUsed}.`
     );
   } catch (error) {
     const message =
@@ -1427,11 +1547,14 @@ app.get('/api/health', (_req: Request, res: Response) => {
 app.get('/api/ai/status', (_req: Request, res: Response) => {
   res.json({
     success: true,
-    provider: 'Google Gemini',
-    configured: Boolean(process.env.GEMINI_API_KEY),
-    model:
-      process.env.GEMINI_VIDEO_MODEL ||
-      'gemini-3.8-flash',
+    provider: process.env.GROQ_API_KEY ? 'Groq Free AI' : 'Google Gemini',
+    configured: Boolean(process.env.GROQ_API_KEY || process.env.GEMINI_API_KEY),
+    extractionProviders: {
+      freeAuto: Boolean(process.env.GROQ_API_KEY),
+      groq: Boolean(process.env.GROQ_API_KEY),
+      gemini: Boolean(process.env.GEMINI_API_KEY)
+    },
+    model: process.env.GROQ_TRANSCRIPTION_MODEL || 'whisper-large-v3-turbo',
     fallbackModels: [
       'gemini-3.7-flash',
       'gemini-3.6-flash',
@@ -1834,12 +1957,21 @@ app.post('/api/voice/generate', async (req: Request, res: Response) => {
 app.post(
   '/api/ai/extract-original-script',
   async (req: Request, res: Response) => {
-    const apiKey = process.env.GEMINI_API_KEY;
-
+    const requestedProvider = String(req.headers['x-extraction-provider'] || 'free-auto');
+    if (!['free-auto', 'groq', 'gemini'].includes(requestedProvider)) {
+      res.status(400).json({ success: false, error: 'Original Script Provider ရွေးချယ်မှု မမှန်ပါ။' });
+      return;
+    }
+    const provider = requestedProvider as 'free-auto' | 'groq' | 'gemini';
+    const apiKey = provider === 'gemini'
+      ? process.env.GEMINI_API_KEY
+      : process.env.GROQ_API_KEY;
     if (!apiKey) {
       res.status(503).json({
         success: false,
-        error: 'Gemini API Key ကို Backend မှာ မတွေ့ပါ။'
+        error: provider === 'gemini'
+          ? 'GEMINI_API_KEY မရှိပါ။ Gemini Provider ကိုရွေးပါ သို့မဟုတ် Free Auto အတွက် GROQ_API_KEY ထည့်ပါ။'
+          : 'GROQ_API_KEY မရှိသေးပါ။ Render Backend Environment မှာ Groq API Key ထည့်ရန်လိုပါတယ်။'
       });
       return;
     }
@@ -1932,6 +2064,7 @@ app.post(
         filePath,
         fileSize,
         mimeType,
+        provider,
         apiKey
       );
 
