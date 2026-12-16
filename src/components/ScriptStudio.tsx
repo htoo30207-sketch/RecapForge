@@ -33,6 +33,7 @@ interface ScriptStudioProps {
   onWorkflowStatusChange?: (status: {
     originalScriptReady: boolean;
     hookReady: boolean;
+    hookText: string;
     mainStoryReady: boolean;
     extracting: boolean;
     generatingRecap: boolean;
