@@ -170,6 +170,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
     useState<VideoEffectsSettings | null>(null);
   const [exportSettings, setExportSettings] =
     useState<ExportSettings | null>(null);
+  const [exportPlatform, setExportPlatform] = useState<ExportSettings['platform']>('youtube');
   const [exportNotice, setExportNotice] = useState('');
   const [exporting, setExporting] = useState(false);
   const [exportDownloadUrl, setExportDownloadUrl] = useState('');
@@ -1085,6 +1086,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                 />
               </section>
               <VideoEffectsPanel
+                platformAspectRatio={exportPlatform === 'tiktok' || exportPlatform === 'shorts' ? '9:16' : '16:9'}
                 videoSrc={importedVideo?.previewUrl}
                 subtitleCues={subtitleCues}
                 subtitleAppearance={subtitleAppearance}
@@ -1104,6 +1106,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
               <ExportStudioPanel
                 isExporting={exporting}
                 onMusicFileChange={setExportMusicFile}
+                onSettingsChange={(settings) => setExportPlatform(settings.platform)}
                 onExport={(settings) => {
                   setExportSettings(settings);
                   void generateVideoExport(settings);
