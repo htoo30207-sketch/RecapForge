@@ -5,7 +5,7 @@ type ProviderStatus = {
   gemini?: { configured?: boolean; voices?: string[] };
 };
 
-const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\\/+$/, '');
+const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
 
 export function useVoiceProviderStatus() {
   const [status, setStatus] = useState<ProviderStatus>({});
