@@ -1,13 +1,39 @@
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 export const MYANMAR_VOICES = [
-  { id: 'my-MM-ThihaNeural', name: 'Thiha', gender: 'Burmese Male', provider: 'Microsoft Edge TTS' },
-  { id: 'my-MM-NilarNeural', name: 'Nilar', gender: 'Burmese Female', provider: 'Microsoft Edge TTS' },
-  { id: 'Charon', name: 'Charon', gender: 'Deep Male', provider: 'Gemini 3.8 Flash TTS' },
-  { id: 'Kore', name: 'Kore', gender: 'Female', provider: 'Gemini 3.8 Flash TTS' },
-  { id: 'Fenrir', name: 'Fenrir', gender: 'Intense Male', provider: 'Gemini 3.8 Flash TTS' },
-  { id: 'Puck', name: 'Puck', gender: 'Energetic Male', provider: 'Gemini 3.8 Flash TTS' },
+  { id: 'my-MM-ThihaNeural', name: 'Thiha', character: 'မြန်မာအမျိုးသား', gender: 'Male', provider: 'Microsoft Edge TTS', providerKey: 'edge' },
+  { id: 'my-MM-NilarNeural', name: 'Nilar', character: 'မြန်မာအမျိုးသမီး', gender: 'Female', provider: 'Microsoft Edge TTS', providerKey: 'edge' },
+  { id: 'Achernar', name: 'Achernar', character: 'Soft', gender: 'Female', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Achird', name: 'Achird', character: 'Friendly', gender: 'Male', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Algenib', name: 'Algenib', character: 'Gravelly', gender: 'Male', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Algieba', name: 'Algieba', character: 'Smooth', gender: 'Male', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Alnilam', name: 'Alnilam', character: 'Firm', gender: 'Male', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Aoede', name: 'Aoede', character: 'Breezy', gender: 'Female', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Autonoe', name: 'Autonoe', character: 'Bright', gender: 'Female', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Callirrhoe', name: 'Callirrhoe', character: 'Easy-going', gender: 'Female', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Charon', name: 'Charon', character: 'Informative', gender: 'Male', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Despina', name: 'Despina', character: 'Smooth', gender: 'Female', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Enceladus', name: 'Enceladus', character: 'Breathy', gender: 'Male', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Erinome', name: 'Erinome', character: 'Clear', gender: 'Female', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Fenrir', name: 'Fenrir', character: 'Excitable', gender: 'Male', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Gacrux', name: 'Gacrux', character: 'Mature', gender: 'Female', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Iapetus', name: 'Iapetus', character: 'Clear', gender: 'Male', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Kore', name: 'Kore', character: 'Firm', gender: 'Female', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Laomedeia', name: 'Laomedeia', character: 'Upbeat', gender: 'Female', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Leda', name: 'Leda', character: 'Youthful', gender: 'Female', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Orus', name: 'Orus', character: 'Firm', gender: 'Male', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Puck', name: 'Puck', character: 'Upbeat', gender: 'Male', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Pulcherrima', name: 'Pulcherrima', character: 'Forward', gender: 'Female', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Rasalgethi', name: 'Rasalgethi', character: 'Informative', gender: 'Male', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Sadachbia', name: 'Sadachbia', character: 'Lively', gender: 'Female', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Sadaltager', name: 'Sadaltager', character: 'Knowledgeable', gender: 'Male', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Schedar', name: 'Schedar', character: 'Even', gender: 'Male', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Sulafat', name: 'Sulafat', character: 'Warm', gender: 'Female', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Umbriel', name: 'Umbriel', character: 'Easy-going', gender: 'Male', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Vindemiatrix', name: 'Vindemiatrix', character: 'Gentle', gender: 'Female', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Zephyr', name: 'Zephyr', character: 'Bright', gender: 'Female', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
+  { id: 'Zubenelgenubi', name: 'Zubenelgenubi', character: 'Casual', gender: 'Male', provider: 'Gemini 3.8 Flash TTS', providerKey: 'gemini' },
 ] as const;
 
 interface TTSVoicePanelProps {
@@ -21,19 +47,43 @@ interface TTSVoicePanelProps {
   isGenerating?: boolean;
   progress?: number;
   initialText?: string;
+  apiUrl?: string;
 }
+
+type VoiceProviderStatus = { edge?: { configured?: boolean }; gemini?: { configured?: boolean; voices?: string[] } };
 
 export default function TTSVoicePanel({
   onGenerate,
   isGenerating = false,
   progress = 0,
   initialText = '',
+  apiUrl = '',
 }: TTSVoicePanelProps) {
   const [voice, setVoice] = useState<string>(MYANMAR_VOICES[0].id);
   const [rate, setRate] = useState(1);
   const [pitch, setPitch] = useState(0);
   const [volume, setVolume] = useState(100);
   const [text, setText] = useState(initialText);
+  const [providerStatus, setProviderStatus] = useState<VoiceProviderStatus>({});
+  const [statusLoaded, setStatusLoaded] = useState(false);
+
+  const edgeAvailable = providerStatus.edge?.configured !== false;
+  const geminiAvailable = providerStatus.gemini?.configured === true;
+  const availableVoices = useMemo(() => MYANMAR_VOICES.filter((item) => item.providerKey === 'edge' ? edgeAvailable : geminiAvailable), [edgeAvailable, geminiAvailable]);
+
+  useEffect(() => {
+    let active = true;
+    fetch(`${apiUrl}/api/voice/status`, { credentials: 'include', headers: { Accept: 'application/json' } })
+      .then(async (response) => { if (!response.ok) throw new Error('Voice status unavailable'); return response.json(); })
+      .then((data) => { if (active) setProviderStatus(data.providers || {}); })
+      .catch(() => { if (active) setProviderStatus({}); })
+      .finally(() => { if (active) setStatusLoaded(true); });
+    return () => { active = false; };
+  }, [apiUrl]);
+
+  useEffect(() => {
+    if (!availableVoices.some((item) => item.id === voice)) setVoice('my-MM-ThihaNeural');
+  }, [availableVoices, voice]);
 
   useEffect(() => {
     setText(initialText);
@@ -45,6 +95,10 @@ export default function TTSVoicePanel({
       return;
     }
 
+    if (voice.startsWith('my-MM-') ? !edgeAvailable : !geminiAvailable) {
+      alert('ဒီ Voice Provider ကို Backend မှာ မဖွင့်ရသေးပါ။');
+      return;
+    }
     await onGenerate({ voice, rate, pitch, volume, text });
   };
 
@@ -84,12 +138,14 @@ export default function TTSVoicePanel({
             onChange={(e) => setVoice(e.target.value)}
             className="w-full rounded-lg border border-white/10 bg-[#09090f] p-3 text-white"
           >
-            {MYANMAR_VOICES.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name} — {item.gender} · {item.provider}
-              </option>
-            ))}
+            <optgroup label="Microsoft Edge TTS — မြန်မာအသံ">
+              {MYANMAR_VOICES.filter((item) => item.providerKey === 'edge').map((item) => <option key={item.id} value={item.id}>{item.name} — {item.character}</option>)}
+            </optgroup>
+            <optgroup label={geminiAvailable ? 'Gemini 3.8 Flash TTS — အသံ ၃၀ မျိုး' : 'Gemini 3.8 Flash TTS — Backend Setup လိုအပ်'}>
+              {MYANMAR_VOICES.filter((item) => item.providerKey === 'gemini').map((item) => <option key={item.id} value={item.id} disabled={!geminiAvailable}>{item.name} — {item.character} · {item.gender}</option>)}
+            </optgroup>
           </select>
+          <p className="mt-2 text-xs text-gray-500">{!statusLoaded ? 'Voice Provider အခြေအနေ စစ်ဆေးနေပါတယ်။' : geminiAvailable ? 'Edge မြန်မာအသံ ၂ မျိုးနှင့် Gemini အသံ ၃၀ မျိုး အသုံးပြုနိုင်ပါတယ်။' : 'Edge မြန်မာအသံ ၂ မျိုး အသုံးပြုနိုင်ပါတယ်။ Gemini အသံ ၃၀ မျိုးဖွင့်ရန် Backend တွင် Google Cloud Service Account နှင့် Project ID လိုအပ်ပါတယ်။'}</p>
         </div>
 
         <div>
@@ -158,7 +214,7 @@ export default function TTSVoicePanel({
         <button
           type="button"
           onClick={handleGenerate}
-          disabled={isGenerating || !text.trim()}
+          disabled={isGenerating || !text.trim() || (voice.startsWith('my-MM-') ? !edgeAvailable : !geminiAvailable)}
           className="w-full rounded-xl bg-violet-600 p-4 font-semibold text-white hover:bg-violet-500 disabled:opacity-50"
         >
           {isGenerating ? 'Generating Voice...' : 'Generate Myanmar Voice'}
