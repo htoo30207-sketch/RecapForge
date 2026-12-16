@@ -890,7 +890,7 @@ export default function ScriptStudio({
 
     try {
       const detectedScenes = await detectScenesAutomatically(
-        video.file,
+        video.previewUrl || video.file,
         video.duration,
         0.22,
         (progress) => {
@@ -1209,8 +1209,8 @@ export default function ScriptStudio({
             <Film size={28} />
             <p>Scene များ မရှိသေးပါ။</p>
             <p>
-              Scene Detector ကိုဖွင့်ပြီး Auto Detect Scenes
-              လုပ်ကာ Save Scenes ကိုနှိပ်ပါ။
+              Original Script ထုတ်ယူတဲ့အခါ Scene များကို အလိုအလျောက်
+              ခွဲခြားပြီး Timestamp အလိုက် Burmese Script ထည့်သိမ်းပေးပါမယ်။
             </p>
           </div>
         ) : (
