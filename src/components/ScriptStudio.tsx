@@ -383,6 +383,12 @@ export default function ScriptStudio({
   const [loading, setLoading] = useState(false);
   const [extracting, setExtracting] = useState(false);
   const [extractionStatus, setExtractionStatus] = useState('');
+  const [hookEnabled, setHookEnabled] = useState(true);
+  const [hookDuration, setHookDuration] = useState(10);
+  const [generatedHookScript, setGeneratedHookScript] = useState('');
+  const [generatedMainStory, setGeneratedMainStory] = useState('');
+  const [generatingRecap, setGeneratingRecap] = useState(false);
+  const [recapModel, setRecapModel] = useState('');
 
   const sceneStorageKey = project
     ? `recapforge-scenes-${project.id}`
@@ -395,6 +401,12 @@ export default function ScriptStudio({
   const originalStorageKey = project
     ? `recapforge-original-script-${project.id}`
     : '';
+
+  useEffect(() => {
+    setGeneratedHookScript('');
+    setGeneratedMainStory('');
+    setRecapModel('');
+  }, [project?.id]);
 
   const validScenes = useMemo(
     () => [...scenes].sort((a, b) => a.start - b.start),
@@ -819,6 +831,60 @@ export default function ScriptStudio({
     }
   }
 
+  async function generateRecapWithGemini() {
+    if (!project || !originalItems.length || generatingRecap || extracting) {
+      setMessage('Gemini Script ထုတ်ရန် Project နဲ့ Original Script ကို အရင်ပြင်ဆင်ပါ။');
+      return;
+    }
+    if (!API_URL) {
+      setMessage('VITE_API_URL မရှိပါ။ Backend URL ကို စစ်ပါ။');
+      return;
+    }
+
+    setGeneratingRecap(true);
+    setMessage('Gemini က Opening Hook နဲ့ Main Story ကို သီးခြားရေးသားနေပါတယ်။');
+    try {
+      const response = await fetch(`${API_URL}/api/ai/generate-recap-script`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          originalItems: originalItems.map((item) => ({
+            id: item.id,
+            text: item.text,
+            startSeconds: item.start,
+            endSeconds: item.end,
+            sourceType: item.sourceType
+          })),
+          style: scriptStyle,
+          voiceTone,
+          hookEnabled,
+          hookDuration
+        }),
+        signal: AbortSignal.timeout(6 * 60 * 1000)
+      });
+      const data = await readResponse(response);
+      if (!response.ok || data.success !== true) {
+        throw new Error(data.error || data.message || `Gemini Script ထုတ်ယူမှု မအောင်မြင်ပါ။ HTTP ${response.status}`);
+      }
+      if (typeof data.mainStory !== 'string' || !data.mainStory.trim()) {
+        throw new Error('Gemini က Main Story အပြည့်အစုံ မပေးနိုင်ပါ။');
+      }
+      if (hookEnabled && (typeof data.hookScript !== 'string' || !data.hookScript.trim())) {
+        throw new Error('Gemini က Opening Hook ကို သီးခြားမထုတ်ပေးနိုင်ပါ။');
+      }
+      setGeneratedHookScript(typeof data.hookScript === 'string' ? data.hookScript : '');
+      setGeneratedMainStory(data.mainStory);
+      setRecapModel(typeof data.model === 'string' ? data.model : '');
+      setMessage(`Gemini က Hook နဲ့ Main Story ကို သီးခြားထုတ်ပေးပြီးပါပြီ။ ${data.sourceItemCount || originalItems.length} Original Items ကို အသုံးပြုထားပါတယ်။`);
+    } catch (error) {
+      console.error('Gemini Hook/Main Story generation failed:', error);
+      setMessage(error instanceof Error ? error.message : 'Gemini Script ထုတ်ယူမှု မအောင်မြင်ပါ။');
+    } finally {
+      setGeneratingRecap(false);
+    }
+  }
+
   async function extractOriginalScript() {
     if (!project || !video || extracting) {
       setMessage('Project နဲ့ Video ကို အရင်ရွေးချယ်ပါ။');
@@ -1045,6 +1111,80 @@ export default function ScriptStudio({
             ))}
           </div>
         )}
+
+        <div className="panel" style={{ marginTop: '22px' }}>
+          <h3><Sparkles size={17} /> Gemini Recap Script Generator</h3>
+          <p className="setting-note">
+            အပေါ်က Original Script ကိုသာ အခြေခံပြီး Opening Hook နဲ့ Main Story ကို Gemini က သီးခြားထုတ်ပေးပါမယ်။ မူရင်းစာသားကို မပြောင်းလဲပါ။
+          </p>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', marginTop: '12px' }}>
+            <div>
+              <strong>Opening Hook</strong>
+              <p className="setting-note">Main Story မတိုင်ခင် အဖွင့် Hook သီးခြားထုတ်ပေးရန်</p>
+            </div>
+            <button type="button" className="primary-button" onClick={() => setHookEnabled((value) => !value)}>
+              {hookEnabled ? 'Hook ON' : 'Hook OFF'}
+            </button>
+          </div>
+          <label className="field-label" style={{ display: 'block', marginTop: '12px' }}>HOOK DURATION</label>
+          <select
+            value={hookDuration}
+            onChange={(event) => setHookDuration(Number(event.target.value))}
+            disabled={!hookEnabled || generatingRecap}
+            style={{ width: '100%', padding: '12px', borderRadius: '10px', background: 'var(--input-bg, transparent)', color: 'inherit', border: '1px solid var(--border-color, #444)' }}
+          >
+            {[5, 8, 10, 12, 15].map((seconds) => <option key={seconds} value={seconds}>{seconds} seconds</option>)}
+          </select>
+          <p className="setting-note" style={{ marginTop: '12px' }}>
+            Script Style: <strong>{scriptStyle}</strong> · Voice Tone: <strong>{voiceTone}</strong>
+          </p>
+          <button
+            className="primary-button"
+            type="button"
+            onClick={generateRecapWithGemini}
+            disabled={!originalItems.length || generatingRecap || extracting}
+            style={{ width: '100%', marginTop: '12px' }}
+          >
+            <Sparkles size={17} /> {generatingRecap ? 'Gemini က Script ရေးနေပါတယ်...' : 'Generate Hook + Main Story with Gemini'}
+          </button>
+          {recapModel && <p className="setting-note">အသုံးပြုထားသော Gemini Model: {recapModel}</p>}
+          <div style={{ marginTop: '16px' }}>
+            <h4>Opening Hook Script</h4>
+            <textarea
+              value={generatedHookScript}
+              onChange={(event) => setGeneratedHookScript(event.target.value)}
+              disabled={!hookEnabled || generatingRecap}
+              rows={5}
+              placeholder={hookEnabled ? 'Gemini ထုတ်ပေးသော Opening Hook ဒီမှာ ပေါ်လာပါမယ်။' : 'Hook ကို OFF လုပ်ထားပါတယ်။'}
+              style={{ width: '100%', boxSizing: 'border-box', padding: '12px', borderRadius: '10px', background: 'var(--input-bg, transparent)', color: 'inherit', border: '1px solid var(--border-color, #444)', font: 'inherit', lineHeight: 1.7 }}
+            />
+            <button
+              className="primary-button"
+              type="button"
+              disabled={!generatedHookScript.trim() || !hookEnabled}
+              onClick={() => void navigator.clipboard.writeText(generatedHookScript).then(() => setMessage('Opening Hook ကို Copy လုပ်ပြီးပါပြီ။')).catch(() => setMessage('Copy မလုပ်နိုင်ပါ။ စာသားကို ကိုယ်တိုင်ရွေးချယ်ပါ။'))}
+              style={{ marginTop: '8px' }}
+            >Copy Opening Hook</button>
+          </div>
+          <div style={{ marginTop: '16px' }}>
+            <h4>Main Story Script</h4>
+            <textarea
+              value={generatedMainStory}
+              onChange={(event) => setGeneratedMainStory(event.target.value)}
+              disabled={generatingRecap}
+              rows={12}
+              placeholder="Gemini ထုတ်ပေးသော Main Story ဒီမှာ ပေါ်လာပါမယ်။"
+              style={{ width: '100%', boxSizing: 'border-box', padding: '12px', borderRadius: '10px', background: 'var(--input-bg, transparent)', color: 'inherit', border: '1px solid var(--border-color, #444)', font: 'inherit', lineHeight: 1.7 }}
+            />
+            <button
+              className="primary-button"
+              type="button"
+              disabled={!generatedMainStory.trim()}
+              onClick={() => void navigator.clipboard.writeText(generatedMainStory).then(() => setMessage('Main Story ကို Copy လုပ်ပြီးပါပြီ။')).catch(() => setMessage('Copy မလုပ်နိုင်ပါ။ စာသားကို ကိုယ်တိုင်ရွေးချယ်ပါ။'))}
+              style={{ marginTop: '8px' }}
+            >Copy Main Story</button>
+          </div>
+        </div>
 
         <div className="panel" style={{ marginTop: '22px' }}>
           <h3>

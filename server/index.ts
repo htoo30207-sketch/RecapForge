@@ -172,6 +172,26 @@ interface GeminiGenerateResponse {
   };
 }
 
+interface GeminiRecapScriptInput {
+  originalItems: Array<{
+    id: string;
+    text: string;
+    startSeconds?: number;
+    endSeconds?: number;
+    sourceType?: string;
+  }>;
+  style: string;
+  voiceTone: string;
+  hookEnabled: boolean;
+  hookDuration: number;
+}
+
+interface GeminiRecapScriptResult {
+  hookScript: string;
+  mainStory: string;
+  model: string;
+}
+
 // ======================================================
 // PERSISTENT PROJECT AND HISTORY STORAGE
 // Configure DATA_DIR to a mounted persistent disk in production.
@@ -462,6 +482,149 @@ function getGeminiResponseText(
   }
 
   return collected.join('\n').trim();
+}
+
+async function generateGeminiRecapScript(
+  input: GeminiRecapScriptInput,
+  apiKey: string
+): Promise<GeminiRecapScriptResult> {
+  const sourceText = input.originalItems.map((item, index) => {
+    const time = typeof item.startSeconds === 'number'
+      ? `[${item.startSeconds.toFixed(2)}s]`
+      : '';
+    const source = item.sourceType ? `(${item.sourceType})` : '';
+    return `${index + 1}. ID=${item.id} ${time} ${source} ${item.text}`.trim();
+  }).join('\n');
+
+  const hookInstruction = input.hookEnabled
+    ? `Create a separate opening hook designed for approximately ${input.hookDuration} seconds of spoken Burmese narration. It must be a compelling teaser based only on verified source facts, create curiosity, and avoid revealing the full resolution. Do not copy the first Main Story sentence. Do not invent a character, event, relationship, motive, power, or outcome.`
+    : 'Opening Hook is disabled. Return hookScript as an empty string.';
+
+  const prompt = [
+    'ROLE: You are a professional Myanmar movie-recap script writer.',
+    'TASK: Turn the supplied verified original source lines into a complete Burmese-language movie recap with a separate opening hook and main story.',
+    '',
+    'SOURCE FIDELITY RULES:',
+    '1. Use only facts explicitly supported by the supplied original script lines.',
+    '2. Do not invent, infer, embellish, or add characters, relationships, events, dialogue, motives, names, powers, places, or outcomes.',
+    '3. Preserve the original event order and every meaningful story beat. Do not skip source content merely to shorten the recap.',
+    '4. Do not repeat the same event or sentence in both the hook and mainStory.',
+    '5. The hook is a short teaser; mainStory must narrate the full supplied story content in order and must not repeat the hook.',
+    '6. If the source text is ambiguous, do not guess. Omit only the uncertain detail while retaining clearly supported facts.',
+    '7. Output natural, fluent, spoken Myanmar Burmese only. Do not output English, Chinese, Korean, speaker labels, markdown, or commentary.',
+    '8. Use the selected Script Style for narration structure and the selected Voice Tone only for delivery mood. Do not let style or tone change facts.',
+    '9. Main Story must be complete, coherent, and suitable for voice narration.',
+    '',
+    `SCRIPT STYLE: ${input.style}`,
+    `VOICE TONE: ${input.voiceTone}`,
+    `HOOK ENABLED: ${input.hookEnabled ? 'YES' : 'NO'}`,
+    `HOOK TARGET DURATION: ${input.hookDuration} seconds`,
+    '',
+    'OPENING HOOK REQUIREMENT:',
+    hookInstruction,
+    '',
+    'MAIN STORY REQUIREMENT:',
+    'Write the complete recap after the hook. Start from the beginning of the source events. Include all important actions, reveals, and transitions represented in the source lines. Keep chronology. Do not compress the whole story into a short summary.',
+    '',
+    'VERIFIED ORIGINAL SCRIPT (the only factual source):',
+    sourceText,
+    '',
+    'OUTPUT: Return valid JSON only with exactly these two string fields:',
+    '{"hookScript":"...","mainStory":"..."}'
+  ].join('\n');
+
+  const primaryModel = process.env.GEMINI_SCRIPT_MODEL ||
+    process.env.GEMINI_VIDEO_MODEL ||
+    'gemini-3.8-flash';
+  const models = [primaryModel, 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite']
+    .filter((model, index, list) => list.indexOf(model) === index);
+  const failures: string[] = [];
+
+  for (const model of models) {
+    console.log(`Trying Gemini recap-script model: ${model}`);
+    let response: globalThis.Response | null = null;
+    try {
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        response = await fetch(`${GEMINI_BASE}/models/${model}:generateContent`, {
+          method: 'POST',
+          headers: {
+            'x-goog-api-key': apiKey,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: {
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: 'OBJECT',
+                properties: {
+                  hookScript: { type: 'STRING' },
+                  mainStory: { type: 'STRING' }
+                },
+                required: ['hookScript', 'mainStory']
+              },
+              maxOutputTokens: 16384,
+              temperature: 0.35
+            }
+          }),
+          signal: AbortSignal.timeout(5 * 60 * 1000)
+        });
+        if (response.ok || ![408, 429, 500, 502, 503, 504].includes(response.status) || attempt === 2) break;
+        const retryAfter = Number(response.headers.get('retry-after'));
+        const delayMs = Number.isFinite(retryAfter) && retryAfter > 0
+          ? Math.min(10000, retryAfter * 1000)
+          : attempt * 2500;
+        console.warn(`Gemini recap model ${model} returned HTTP ${response.status}; retrying after ${delayMs}ms.`);
+        await sleep(delayMs);
+      }
+
+      if (!response) throw new Error('Gemini API response မရရှိပါ။');
+      if (!response.ok) {
+        const details = (await response.text()).slice(0, 300);
+        failures.push(`${model}: HTTP ${response.status} ${details}`);
+        if ([400, 404, 408, 429, 500, 502, 503, 504].includes(response.status)) continue;
+        throw new Error(`Gemini ${model} request rejected: HTTP ${response.status}`);
+      }
+
+      const result = await readJsonResponse<GeminiGenerateResponse>(response);
+      if (result.error?.message) {
+        failures.push(`${model}: ${result.error.message}`);
+        continue;
+      }
+      if (result.promptFeedback?.blockReason) {
+        throw new Error(`Gemini blocked recap generation: ${result.promptFeedback.blockReason}`);
+      }
+      const finishReason = result.candidates?.[0]?.finishReason || 'UNKNOWN';
+      const generatedText = getGeminiResponseText(result);
+      console.log(`Gemini recap model ${model}: finishReason=${finishReason}, outputChars=${generatedText.length}.`);
+      if (finishReason === 'MAX_TOKENS') {
+        failures.push(`${model}: output reached token limit; partial story rejected.`);
+        continue;
+      }
+      const parsed = extractJson(generatedText) as Record<string, unknown>;
+      const hookScript = typeof parsed?.hookScript === 'string' ? parsed.hookScript.trim() : '';
+      const mainStory = typeof parsed?.mainStory === 'string' ? parsed.mainStory.trim() : '';
+      if (!mainStory) {
+        failures.push(`${model}: mainStory was empty.`);
+        continue;
+      }
+      if (input.hookEnabled && !hookScript) {
+        failures.push(`${model}: hookScript was empty although hook was enabled.`);
+        continue;
+      }
+      return {
+        hookScript: input.hookEnabled ? hookScript : '',
+        mainStory,
+        model
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      failures.push(`${model}: ${message}`);
+      console.error(`Gemini recap model ${model} failed: ${message}`);
+    }
+  }
+
+  throw new Error(`Gemini က Hook နဲ့ Main Story ကို အပြည့်အစုံ မထုတ်ပေးနိုင်ပါ။ ${failures.join(' | ').slice(0, 1200)}`);
 }
 
 // ======================================================
@@ -1803,6 +1966,79 @@ app.get(
     });
   }
 );
+
+// ======================================================
+// GEMINI RECAP SCRIPT GENERATION (SEPARATE HOOK + MAIN STORY)
+// ======================================================
+
+app.post('/api/ai/generate-recap-script', async (req: Request, res: Response) => {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    res.status(503).json({ success: false, error: 'Gemini API Key ကို Backend မှာ မတွေ့ပါ။' });
+    return;
+  }
+
+  const body = req.body as Partial<GeminiRecapScriptInput> | undefined;
+  const allowedHookDurations = [5, 8, 10, 12, 15];
+  if (!body || !Array.isArray(body.originalItems) || body.originalItems.length === 0 ||
+      body.originalItems.length > 2000) {
+    res.status(400).json({ success: false, error: 'Original Script စာကြောင်းများ မရှိပါ သို့မဟုတ် အရေအတွက် မမှန်ပါ။' });
+    return;
+  }
+  if (typeof body.hookEnabled !== 'boolean' ||
+      !Number.isInteger(body.hookDuration) ||
+      !allowedHookDurations.includes(body.hookDuration as number)) {
+    res.status(400).json({ success: false, error: 'Hook ON/OFF သို့မဟုတ် ကြာချိန် မမှန်ပါ။' });
+    return;
+  }
+
+  const items = body.originalItems.filter((item) =>
+    item && typeof item.id === 'string' && typeof item.text === 'string' && item.text.trim()
+  ).map((item) => ({
+    id: item.id.slice(0, 100),
+    text: item.text.trim(),
+    startSeconds: typeof item.startSeconds === 'number' && Number.isFinite(item.startSeconds)
+      ? item.startSeconds : undefined,
+    endSeconds: typeof item.endSeconds === 'number' && Number.isFinite(item.endSeconds)
+      ? item.endSeconds : undefined,
+    sourceType: typeof item.sourceType === 'string' ? item.sourceType.slice(0, 40) : undefined
+  }));
+
+  const totalSourceChars = items.reduce((total, item) => total + item.text.length, 0);
+  if (!items.length || totalSourceChars > 120000) {
+    res.status(413).json({ success: false, error: 'Original Script အလွန်ရှည်နေပါတယ်။ အပိုင်းခွဲပြီး ထုတ်ယူပါ။' });
+    return;
+  }
+
+  const input: GeminiRecapScriptInput = {
+    originalItems: items,
+    style: typeof body.style === 'string' ? body.style.slice(0, 120) : 'Direct Narration Style',
+    voiceTone: typeof body.voiceTone === 'string' ? body.voiceTone.slice(0, 80) : 'Natural',
+    hookEnabled: body.hookEnabled,
+    hookDuration: body.hookDuration as number
+  };
+
+  try {
+    console.log(`Starting Gemini recap generation: items=${items.length}, sourceChars=${totalSourceChars}, hook=${input.hookEnabled}, duration=${input.hookDuration}s.`);
+    const generated = await generateGeminiRecapScript(input, apiKey);
+    console.log(`Gemini recap generation completed with ${generated.model}: hookChars=${generated.hookScript.length}, mainChars=${generated.mainStory.length}.`);
+    res.json({
+      success: true,
+      hookScript: generated.hookScript,
+      mainStory: generated.mainStory,
+      model: generated.model,
+      sourceItemCount: items.length,
+      hookEnabled: input.hookEnabled,
+      hookDuration: input.hookDuration
+    });
+  } catch (error) {
+    console.error('Gemini recap generation failed:', error);
+    res.status(502).json({
+      success: false,
+      error: error instanceof Error ? error.message : 'Gemini Recap Script ထုတ်ယူမှု မအောင်မြင်ပါ။'
+    });
+  }
+});
 
 // ======================================================
 // DISABLE OLD IMAGE-BASED SCRIPT GENERATION
