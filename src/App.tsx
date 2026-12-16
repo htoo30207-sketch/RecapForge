@@ -351,14 +351,18 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
 
       let subtitleToken = '';
       if (settings.includeSubtitles) {
-        if (!subtitleCues.some((cue) => cue.text.trim() && cue.end > cue.start)) {
+        const exportableSubtitleCues = subtitleCues.filter((cue) =>
+          cue.text.trim() && Number.isFinite(cue.start) && Number.isFinite(cue.end) &&
+          cue.start >= 0 && cue.end > cue.start
+        );
+        if (exportableSubtitleCues.length === 0) {
           throw new Error('Subtitle Burn-in ဖွင့်ထားပါတယ်။ Subtitle Editor မှာ စာသားနဲ့ Timing ပါတဲ့ Subtitle အရင်ထည့်ပါ။');
         }
         const subtitleResponse = await fetch(`${apiUrl}/api/projects/${encodeURIComponent(activeVideoProject.id)}/export-subtitles`, {
           method: 'POST',
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ cues: subtitleCues, appearance: subtitleAppearance })
+          body: JSON.stringify({ cues: exportableSubtitleCues, appearance: subtitleAppearance })
         });
         if (!subtitleResponse.ok) {
           const data = await subtitleResponse.json().catch(() => ({}));
