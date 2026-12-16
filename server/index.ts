@@ -3303,7 +3303,7 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     const watermarkPosition = String(req.headers['x-effect-watermark-position'] || 'bottom-right');
     const watermarkOpacity = readNumber('x-effect-watermark-opacity', 70, 0, 100) / 100;
 
-    const videoFilters: string[] = [];
+    const videoFilters: string[] = ['setpts=PTS-STARTPTS'];
     if (rotation === 90) videoFilters.push('transpose=1');
     else if (rotation === 180) videoFilters.push('hflip', 'vflip');
     else if (rotation === 270) videoFilters.push('transpose=2');
@@ -3333,18 +3333,19 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
       const shadow = !style.background && style.outline ? 1 : 0;
       const fontSize = Math.max(12, Math.round(style.fontSize * 0.85));
       const escapedFontDir = MEDIA_FONT_DIR.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
-      videoFilters.push(`subtitles='${subtitlePath}':fontsdir='${escapedFontDir}':force_style='Fontname=Noto Sans Myanmar,FontSize=${fontSize},PrimaryColour=${assColor},OutlineColour=&H00000000,BackColour=&H80000000,BorderStyle=${borderStyle},Outline=${outline},Shadow=${shadow},Alignment=${alignment},MarginV=18'`);
+      videoFilters.push(`subtitles='${subtitlePath}':fontsdir='${escapedFontDir}':force_style='Fontname=Noto Sans Myanmar,FontSize=${fontSize},PrimaryColour=${assColor},OutlineColour=&H00000000,BackColour=&H80000000,BorderStyle=${borderStyle},Outline=${outline},Shadow=${shadow},Alignment=${alignment},MarginV=${Math.round(targetHeight * 0.025)}'`);
     }
     if (watermarkEnabled && watermarkText) {
       watermarkTextPath = join(tmpdir(), `recapforge-watermark-${jobId}.txt`);
       await writeFile(watermarkTextPath, watermarkText, 'utf8');
       const escapedTextPath = watermarkTextPath.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
+      const watermarkMargin = Math.max(16, Math.round(targetWidth * 0.025));
       const position = ({
-        'top-left': 'x=32:y=32',
-        'top-right': 'x=w-tw-32:y=32',
-        'bottom-left': 'x=32:y=h-th-32',
-        'bottom-right': 'x=w-tw-32:y=h-th-32'
-      } as Record<string, string>)[watermarkPosition] || 'x=w-tw-32:y=h-th-32';
+        'top-left': `x=${watermarkMargin}:y=${watermarkMargin}`,
+        'top-right': `x=w-tw-${watermarkMargin}:y=${watermarkMargin}`,
+        'bottom-left': `x=${watermarkMargin}:y=h-th-${watermarkMargin}`,
+        'bottom-right': `x=w-tw-${watermarkMargin}:y=h-th-${watermarkMargin}`
+      } as Record<string, string>)[watermarkPosition] || `x=w-tw-${watermarkMargin}:y=h-th-${watermarkMargin}`;
       const escapedFontPath = MEDIA_FONT_PATH.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
       videoFilters.push(`drawtext=textfile='${escapedTextPath}':fontfile='${escapedFontPath}':fontcolor=white@${watermarkOpacity.toFixed(2)}:fontsize=h*0.035:${position}:shadowcolor=black@0.65:shadowx=2:shadowy=2`);
     }
@@ -3361,39 +3362,57 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     const audioInputs: string[] = [];
     const audioFilters: string[] = [];
     let nextAudioInput = 1;
+
+    // Put added tracks on one 48 kHz timeline and reset generated audio to zero.
+    // This removes MP3 encoder-delay drift against the video and burned subtitles.
+    if (sourceHasAudio) {
+      audioFilters.push('[0:a:0]aresample=48000:async=1:first_pts=0,volume=0.22[original_base]');
+    }
     if (voiceEntry) {
       audioInputs.push('-i', voiceEntry.filePath);
-      audioFilters.push(`[${nextAudioInput}:a:0]volume=1.0[voice]`);
+      audioFilters.push(`[${nextAudioInput}:a:0]aresample=48000:async=1:first_pts=0,asetpts=PTS-STARTPTS,loudnorm=I=-16:TP=-1.5:LRA=11[voice]`);
       nextAudioInput += 1;
     }
     if (musicEntry) {
       audioInputs.push('-stream_loop', '-1', '-i', musicEntry.filePath);
-      audioFilters.push(`[${nextAudioInput}:a:0]volume=${musicVolume.toFixed(2)}[music]`);
-      if (voiceEntry) {
-        // Narration is used by both the sidechain detector and final mix.
-        // Split it explicitly so the filtergraph has no multiply-consumed output.
-        audioFilters.push('[voice]asplit=2[voice_sc][voice_mix]');
-        audioFilters.push('[music][voice_sc]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=500[ducked]');
+      audioFilters.push(`[${nextAudioInput}:a:0]aresample=48000:async=1:first_pts=0,asetpts=PTS-STARTPTS,volume=${musicVolume.toFixed(2)}[music]`);
+      nextAudioInput += 1;
+    }
+
+    const mixLabels: string[] = [];
+    let voiceMixLabel = '[voice]';
+    if (voiceEntry) {
+      const voiceSplitLabels: string[] = [];
+      if (musicEntry) voiceSplitLabels.push('[voice_music_sc]');
+      if (sourceHasAudio) voiceSplitLabels.push('[voice_source_sc]');
+      if (voiceSplitLabels.length) {
+        voiceSplitLabels.push('[voice_mix]');
+        audioFilters.push(`[voice]asplit=${voiceSplitLabels.length}${voiceSplitLabels.join('')}`);
+        voiceMixLabel = '[voice_mix]';
+      }
+      if (musicEntry) {
+        audioFilters.push('[music][voice_music_sc]sidechaincompress=threshold=0.02:ratio=8:attack=25:release=650[ducked_music]');
+      }
+      if (sourceHasAudio) {
+        audioFilters.push('[original_base][voice_source_sc]sidechaincompress=threshold=0.025:ratio=5:attack=25:release=700[ducked_original]');
       }
     }
-    const mixLabels: string[] = [];
-    if (sourceHasAudio) {
-      audioFilters.unshift('[0:a:0]volume=0.25[original]');
-      mixLabels.push('[original]');
-    }
-    if (voiceEntry) mixLabels.push(musicEntry ? '[voice_mix]' : '[voice]');
-    if (musicEntry) mixLabels.push(voiceEntry ? '[ducked]' : '[music]');
+
+    if (sourceHasAudio) mixLabels.push(voiceEntry ? '[ducked_original]' : '[original_base]');
+    if (voiceEntry) mixLabels.push(voiceMixLabel);
+    if (musicEntry) mixLabels.push(voiceEntry ? '[ducked_music]' : '[music]');
     if (mixLabels.length > 1) {
-      audioFilters.push(`${mixLabels.join('')}amix=inputs=${mixLabels.length}:duration=longest:dropout_transition=2[aout]`);
+      audioFilters.push(`${mixLabels.join('')}amix=inputs=${mixLabels.length}:duration=longest:dropout_transition=2:normalize=0,alimiter=limit=0.95[aout]`);
     }
     const audioMixFilter = audioFilters.join(';');
     const hasAdditionalAudio = Boolean(voiceEntry || musicEntry);
     const logoInputIndex = 1 + (voiceEntry ? 1 : 0) + (musicEntry ? 1 : 0);
     const hasLogo = Boolean(logoEntry);
-    const logoX = logoPosition.endsWith('left') ? '24' : 'W-w-24';
-    const logoY = logoPosition.startsWith('top') ? '24' : 'H-h-24';
+    const logoMargin = Math.max(16, Math.round(targetWidth * 0.025));
+    const logoX = logoPosition.endsWith('left') ? String(logoMargin) : `W-w-${logoMargin}`;
+    const logoY = logoPosition.startsWith('top') ? String(logoMargin) : `H-h-${logoMargin}`;
     const logoFilter = hasLogo
-      ? `[0:v]${filter}[base];[${logoInputIndex}:v:0]scale=w='min(iw, min(${targetWidth}*0.22, ${targetHeight}*0.22*dar))':h='min(ih, min(${targetHeight}*0.22, ${targetWidth}*0.22/dar))':force_original_aspect_ratio=decrease,format=rgba,colorchannelmixer=aa=${logoOpacity.toFixed(2)}[logo];[base][logo]overlay=${logoX}:${logoY}:format=auto[vout]`
+      ? `[0:v]${filter}[base];[${logoInputIndex}:v:0]scale=w='min(iw, min(${targetWidth}*0.20, ${targetHeight}*0.20*dar))':h='min(ih, min(${targetHeight}*0.20, ${targetWidth}*0.20/dar))':force_original_aspect_ratio=decrease,format=rgba,colorchannelmixer=aa=${logoOpacity.toFixed(2)}[logo];[base][logo]overlay=${logoX}:${logoY}:format=auto:eof_action=repeat[vout]`
       : '';
     const complexFilters = [logoFilter, audioMixFilter].filter(Boolean).join(';');
     const args = [
