@@ -482,84 +482,86 @@ export default function ScriptStudio({
       return;
     }
 
+    let cancelled = false;
     setLoading(true);
     setProjectDataReady(false);
 
-    try {
-      const savedScenes = getProjectStorageItem(
-        `recapforge-scenes-${project.id}`
-      );
-
-      const restoredScripts = readSavedScripts(
-        `recapforge-scripts-${project.id}`
-      );
-
-      const restoredOriginal = readOriginalItems(
-        `recapforge-original-script-${project.id}`
-      );
-
-      let restoredTranslations: Record<string, string> = {};
+    void (async () => {
       try {
-        const savedTranslations = getProjectStorageItem(
-          `recapforge-translations-${project.id}`
-        );
-        const parsedTranslations = savedTranslations ? JSON.parse(savedTranslations) : {};
-        if (parsedTranslations && typeof parsedTranslations === 'object' && !Array.isArray(parsedTranslations)) {
-          restoredTranslations = Object.entries(parsedTranslations).reduce<Record<string, string>>(
-            (valid, [id, text]) => {
-              if (typeof id === 'string' && typeof text === 'string') {
-                valid[id] = text;
-              }
+        const projectId = project.id;
+        const [savedScenes, savedScripts, savedOriginal, savedTranslations, savedHook] = await Promise.all([
+          getPersistentProjectStorageItem(`recapforge-scenes-${projectId}`),
+          getPersistentProjectStorageItem(`recapforge-scripts-${projectId}`),
+          getPersistentProjectStorageItem(`recapforge-original-script-${projectId}`),
+          getPersistentProjectStorageItem(`recapforge-translations-${projectId}`),
+          getPersistentProjectStorageItem(`recapforge-recap-script-${projectId}`)
+        ]);
+        if (cancelled) return;
+
+        const restoredScripts: Record<string, string> = {};
+        try {
+          const parsed = savedScripts ? JSON.parse(savedScripts) : [];
+          if (Array.isArray(parsed)) parsed.forEach((item: SceneScript) => {
+            if (item && typeof item.sceneId === 'string' && typeof item.text === 'string') restoredScripts[item.sceneId] = item.text;
+          });
+        } catch { console.warn('Saved scene scripts could not be parsed.'); }
+
+        let restoredOriginal: OriginalScriptItem[] = [];
+        try {
+          const parsed = savedOriginal ? JSON.parse(savedOriginal) : [];
+          if (Array.isArray(parsed)) restoredOriginal = parsed.filter((item) =>
+            item && typeof item.id === 'string' && typeof item.text === 'string');
+        } catch { console.warn('Saved original script could not be parsed.'); }
+
+        let restoredTranslations: Record<string, string> = {};
+        try {
+          const parsed = savedTranslations ? JSON.parse(savedTranslations) : {};
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            restoredTranslations = Object.entries(parsed).reduce<Record<string, string>>((valid, [id, value]) => {
+              if (typeof value === 'string') valid[id] = value;
               return valid;
-            },
-            {}
-          );
-        }
-      } catch {
-        console.error('Saved Burmese translations could not be parsed.');
-      }
-      setImportedTranslations(restoredTranslations);
+            }, {});
+          }
+        } catch { console.warn('Saved Burmese translations could not be parsed.'); }
 
-      if (savedScenes) {
-        const payload = JSON.parse(savedScenes) as SavedScenePayload;
+        let restoredScenes: SceneItem[] = [];
+        let restoredVideoName = '';
+        try {
+          const parsed = savedScenes ? JSON.parse(savedScenes) as SavedScenePayload : null;
+          if (parsed && Array.isArray(parsed.scenes)) {
+            restoredScenes = parsed.scenes.filter((scene) =>
+              scene && typeof scene.id === 'string' &&
+              Number.isFinite(scene.start) && Number.isFinite(scene.end) && scene.end > scene.start);
+            restoredVideoName = typeof parsed.videoName === 'string' ? parsed.videoName : '';
+          }
+        } catch { console.warn('Saved scenes could not be parsed.'); }
 
-        const restoredScenes = Array.isArray(payload.scenes)
-          ? payload.scenes.filter(
-              (scene) =>
-                scene &&
-                typeof scene.id === 'string' &&
-                Number.isFinite(scene.start) &&
-                Number.isFinite(scene.end) &&
-                scene.end > scene.start
-            )
-          : [];
+        let restoredHook = '';
+        try {
+          const parsed = savedHook ? JSON.parse(savedHook) : null;
+          restoredHook = typeof parsed?.hookScript === 'string' ? parsed.hookScript : '';
+        } catch { console.warn('Saved Opening Hook could not be parsed.'); }
 
+        if (cancelled) return;
         setScenes(restoredScenes);
-        setVideoName(
-          typeof payload.videoName === 'string'
-            ? payload.videoName
-            : ''
-        );
-        setMessage(`${restoredScenes.length} Scenes ကို ရရှိပြီးပါပြီ။`);
-      } else {
-        setScenes([]);
-        setVideoName('');
-        setMessage('Original Script ထုတ်ယူတဲ့အခါ Scene တွေကို အလိုအလျောက် ခွဲပေးပါမယ်။');
+        setVideoName(restoredVideoName);
+        setScripts(restoredScripts);
+        setOriginalItems(restoredOriginal);
+        setImportedTranslations(restoredTranslations);
+        setGeneratedHookScript(restoredHook);
+        setMessage(`Backup မှ Scene ${restoredScenes.length} ခု၊ Original Script ${restoredOriginal.length} ခု၊ Translation ${Object.keys(restoredTranslations).length} ခု နှင့် Hook ${restoredHook ? 'ရှိ' : 'မရှိ'} ကို ပြန်ဖတ်ပြီးပါပြီ။`);
+      } catch (error) {
+        console.error('Script Studio restore failed:', error);
+        if (!cancelled) setMessage('သိမ်းထားတဲ့ Data ကို ပြန်ဖတ်ရာမှာ အမှားဖြစ်နေပါတယ်။');
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+          setProjectDataReady(true);
+        }
       }
+    })();
 
-      setScripts(restoredScripts);
-      setOriginalItems(restoredOriginal);
-    } catch (error) {
-      console.error('Script Studio loading failed:', error);
-      setScenes([]);
-      setScripts({});
-      setOriginalItems([]);
-      setImportedTranslations({});
-      setMessage('သိမ်းထားတဲ့ Data ကို ဖတ်မရပါ။');
-    } finally {
-      setLoading(false);
-      setProjectDataReady(true);
-    }
+    return () => { cancelled = true; };
   }, [project?.id]);
 
   useEffect(() => {
