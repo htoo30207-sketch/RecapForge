@@ -622,12 +622,18 @@ async function generateFreeProviderRecapScript(
   }).join('\n');
 
   const hookInstruction = input.hookEnabled
-    ? 'Create a separate opening hook for approximately ' + input.hookDuration + ' seconds of spoken Burmese narration. Use only verified source facts. Do not reveal the full resolution, copy the first Main Story sentence, or invent facts.'
+    ? 'Write a separate cold-open hook for approximately ' + input.hookDuration + ' seconds of spoken Burmese narration. Use 1 to 3 short, natural spoken sentences, aiming for roughly ' + Math.round(input.hookDuration * 15) + ' Burmese characters. Choose the strongest verified danger, surprise, dilemma, or unusual event from the source, even if it occurs later in the story. Start immediately with a specific story fact, then stop before the explanation or resolution so viewers want to know what happens next. Use only verified facts. Do not copy the first Main Story sentence, repeat the same event wording, invent stakes, exaggerate, or reveal the ending.'
     : 'Opening Hook is disabled. Return hookScript as an empty string.';
 
   const prompt = [
     'ROLE: Professional Myanmar movie-recap script writer.',
     'TASK: Turn the supplied verified original source lines into a complete spoken Burmese recap with separate opening hook and main story.',
+    'HOOK CRAFT RULES:',
+    '1. The Hook is a cold-open teaser, not a plot summary and not the chronological beginning of the Main Story.',
+    '2. The first line must be immediately specific and interesting. Avoid generic openers such as ဒီဇာတ်ကားထဲမှာ, တစ်နေ့မှာ, or အံ့သြစရာကောင်းတာက.',
+    '3. Build curiosity from a verified danger, surprise, difficult choice, or unanswered situation. Do not use unsupported clickbait or vague rhetorical questions.',
+    '4. End the Hook before the reveal. Main Story must then begin at the actual chronological start and cover the complete story without repeating the Hook.',
+    '5. Use lively, natural spoken Myanmar Burmese. Avoid stiff formal particles and filler phrases. Keep the selected Script Style and Voice Tone separate.',
     'SOURCE FIDELITY RULES:',
     '1. Use only facts explicitly supported by the supplied original script lines.',
     '2. Do not invent or infer characters, relationships, events, dialogue, motives, names, powers, places, or outcomes.',
