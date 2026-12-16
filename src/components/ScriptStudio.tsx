@@ -1187,7 +1187,7 @@ export default function ScriptStudio({
           <p>Script Style: <strong>{scriptStyle}</strong></p>
           <p>Voice Tone: <strong>{voiceTone}</strong></p>
 
-          <p className="setting-note">Cloudflare Workers AI က Original Script ကို မြန်မာဘာသာပြန်ပြီး Timestamp အလိုက် Scene ထဲ အလိုအလျောက် ထည့်သိမ်းပါမယ်။</p>
+          <p className="setting-note">ChatGPT API ကို အဓိကအသုံးပြုပြီး Original Script ကို မြန်မာဘာသာပြန်ကာ Timestamp အလိုက် Scene ထဲ အလိုအလျောက် ထည့်သိမ်းပါမယ်။ API Key မရှိသေးလျှင် လက်ရှိ Cloudflare AI ကို fallback အဖြစ် ဆက်သုံးပါမယ်။</p>
 
           {translating && (
             <div className="setting-note" role="status" aria-live="polite" style={{ marginTop: '12px', padding: '12px', border: '1px solid var(--border-color, #444)', borderRadius: '10px' }}>
@@ -1199,7 +1199,7 @@ export default function ScriptStudio({
             </div>
           )}
           <p className="setting-note">
-            Original Script ရရှိပြီးတာနဲ့ Render Backend ရှိ Cloudflare Workers AI ကို အလိုအလျောက်အသုံးပြုပြီး မူရင်း ID၊ Timestamp နှင့် Original Script ကို မပြောင်းလဲဘဲ မြန်မာဘာသာပြန်ပါမယ်။ မအောင်မြင်တဲ့အပိုင်းကို ပြန်စနိုင်ပါတယ်။
+            Original Script ရရှိပြီးတာနဲ့ Render Backend ရှိ OPENAI_API_KEY ကို အသုံးပြုပြီး ChatGPT API ဖြင့် မူရင်း ID၊ Timestamp နှင့် Original Script ကို မပြောင်းလဲဘဲ မြန်မာဘာသာပြန်ပါမယ်။ OPENAI_API_KEY မထည့်ရသေးလျှင် Cloudflare AI fallback ကို သုံးပါမယ်။ မအောင်မြင်တဲ့အပိုင်းကို ပြန်စနိုင်ပါတယ်။
           </p>
           {originalItems.length > 0 && originalItems.some((item) => !importedTranslations[item.id]?.trim()) && (
             <button
