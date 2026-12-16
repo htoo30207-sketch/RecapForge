@@ -1,6 +1,7 @@
 
 import { useState } from 'react';
 import { MYANMAR_VOICES } from '../../../voice/TTSVoicePanel';
+import { useVoiceProviderStatus } from '../../../voice/useVoiceProviderStatus';
 
 export type RecapSettings = {
   scriptStyle: string;
@@ -47,6 +48,7 @@ export default function RecapSettingsPanel({
   initialSettings = {},
   onSave,
 }: Props) {
+  const { loaded: voiceStatusLoaded, isVoiceAvailable } = useVoiceProviderStatus();
   const [settings, setSettings] = useState<RecapSettings>({
     ...defaults,
     ...initialSettings,
@@ -117,11 +119,12 @@ export default function RecapSettingsPanel({
           className="w-full rounded-xl border border-white/10 bg-[#20202d] p-3 text-white"
         >
           {MYANMAR_VOICES.map((voice) => (
-            <option key={voice.id} value={voice.id}>
-              {voice.name} — {voice.character} · {voice.provider}
+            <option key={voice.id} value={voice.id} disabled={!isVoiceAvailable(voice.id)}>
+              {voice.name} — {voice.character} · {voice.provider}{isVoiceAvailable(voice.id) ? '' : ' (Setup လိုအပ်)'}
             </option>
           ))}
         </select>
+        {!voiceStatusLoaded && <p className="text-xs text-gray-500">Voice Provider အခြေအနေ စစ်ဆေးနေပါတယ်။</p>}
       </div>
 
       <div className="rounded-xl border border-white/10 p-4">
