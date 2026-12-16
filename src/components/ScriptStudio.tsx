@@ -1132,14 +1132,10 @@ export default function ScriptStudio({
         )}
 
         <div className="panel" style={{ marginTop: '22px' }}>
-          <h3><Sparkles size={17} /> Opening Hook — Manual Translation</h3>
-          <p className="setting-note">Hook ကို ChatGPT မှာ ကိုယ်တိုင်ဘာသာပြန်ပြီး ဒီအကွက်ထဲ Paste လုပ်ပါ။ ဒီ App က Hook သို့မဟုတ် Main Story ကို AI နဲ့ Generate မလုပ်တော့ပါ။ ထည့်ထားတဲ့ Hook ကို Project နဲ့အတူ အလိုအလျောက် သိမ်းပေးပါမယ်။</p>
-          <textarea value={generatedHookScript} onChange={(event) => updateHookDraft(event.target.value)} rows={5}
-            placeholder="ChatGPT မှာ ဘာသာပြန်ထားတဲ့ မြန်မာ Hook ကို ဒီမှာ Paste လုပ်ပါ..."
-            style={{ width: '100%', boxSizing: 'border-box', padding: '12px', borderRadius: '10px', background: 'var(--input-bg, transparent)', color: 'inherit', border: '1px solid var(--border-color, #444)', font: 'inherit', lineHeight: 1.7 }} />
-          <button className="primary-button" type="button" disabled={!generatedHookScript.trim()}
-            onClick={() => void navigator.clipboard.writeText(generatedHookScript).then(() => setMessage('Hook ကို Copy လုပ်ပြီးပါပြီ။')).catch(() => setMessage('Copy မလုပ်နိုင်ပါ။ စာသားကို ကိုယ်တိုင်ရွေးချယ်ပါ။'))}
-            style={{ marginTop: '8px' }}>Copy Hook</button>
+          <h3><Sparkles size={17} /> Opening Hook — Automatic</h3>
+          {hookGenerating ? <p className="setting-note">Cloudflare AI က Opening Hook ကို ထုတ်လုပ်နေပါတယ်...</p> :
+            generatedHookScript.trim() ? <p style={{ whiteSpace: 'pre-wrap', lineHeight: 1.8 }}>{generatedHookScript}</p> :
+            <p className="setting-note">ဘာသာပြန်ပြီးတာနဲ့ Hook ကို အလိုအလျောက် ထုတ်လုပ်ပြီး Project ထဲ သိမ်းပါမယ်။</p>}
         </div>
 
         <div className="panel" style={{ marginTop: '22px' }}>
@@ -1151,10 +1147,7 @@ export default function ScriptStudio({
           <p>Script Style: <strong>{scriptStyle}</strong></p>
           <p>Voice Tone: <strong>{voiceTone}</strong></p>
 
-          <p className="setting-note">
-            ChatGPT မှ ဘာသာပြန်ထားတဲ့ Hook ကို အပေါ်ကအကွက်မှာ ထည့်ပါ။
-            Original Script အတွက် Burmese Translation ကို ဒီနေရာမှာ သီးခြား Import လုပ်ပါ။
-          </p>
+          <p className="setting-note">Cloudflare Workers AI က Original Script ကို မြန်မာဘာသာပြန်ပြီး Timestamp အလိုက် Scene ထဲ အလိုအလျောက် ထည့်သိမ်းပါမယ်။</p>
 
           {translating && (
             <div className="setting-note" role="status" aria-live="polite" style={{ marginTop: '12px', padding: '12px', border: '1px solid var(--border-color, #444)', borderRadius: '10px' }}>
@@ -1168,79 +1161,7 @@ export default function ScriptStudio({
           <p className="setting-note">
             Original Script ရရှိပြီးတာနဲ့ Render Backend ရှိ Cloudflare Workers AI ကို အလိုအလျောက်အသုံးပြုပြီး မူရင်း ID၊ Timestamp နှင့် Original Script ကို မပြောင်းလဲဘဲ မြန်မာဘာသာပြန်ပါမယ်။ မအောင်မြင်တဲ့အပိုင်းကို ပြန်စနိုင်ပါတယ်။
           </p>
-          <button
-            className="primary-button"
-            type="button"
-            onClick={copyChatGPTTranslationPrompt}
-            disabled={originalItems.length === 0}
-            style={{ width: '100%', marginTop: '12px' }}
-          >
-            <Sparkles size={17} />
-            Manual ChatGPT Translation Prompt (Fallback)
-          </button>
-        </div>
-
-        <div className="panel" style={{ marginTop: '16px' }}>
-          <h3>Manual Import Burmese JSON (Fallback)</h3>
-          <p className="setting-note">
-            ChatGPT က ပြန်ပေးတဲ့ {"{"}translations: [...]{"}"} JSON ကို ဒီမှာ Paste လုပ်ပြီး Import နှိပ်ပါ။
-            Chunk တစ်ခုချင်း Import လုပ်နိုင်ပါတယ်။ မူရင်း ID မဟုတ်တာ၊ ID ထပ်တာနဲ့ စာသားဗလာဖြစ်တာကိုသာ ပယ်ချပါမယ်။
-          </p>
-          <textarea
-            value={translationJson}
-            onChange={(event) => setTranslationJson(event.target.value)}
-            placeholder={'{"translations":[{"id":"original-1","text":"မြန်မာဘာသာပြန်"}]}'}
-            rows={7}
-            spellCheck={false}
-            style={{
-              width: '100%',
-              boxSizing: 'border-box',
-              padding: '12px',
-              borderRadius: '10px',
-              border: '1px solid var(--border-color, #444)',
-              background: 'var(--input-bg, transparent)',
-              color: 'inherit',
-              font: 'inherit',
-              lineHeight: 1.6,
-            }}
-          />
-          <button
-            className="primary-button"
-            type="button"
-            onClick={importChatGPTTranslations}
-            disabled={!originalItems.length || !translationJson.trim() || extracting || translating}
-            style={{ width: '100%', marginTop: '10px' }}
-          >
-            Import Burmese Translations
-          </button>
-          <button
-            className="primary-button"
-            type="button"
-            onClick={applyTimestampMatchedTranslationsToScenes}
-            disabled={!Object.keys(importedTranslations).length || !validScenes.length || extracting || translating}
-            style={{ width: '100%', marginTop: '10px' }}
-          >
-            Apply timestamp-matched translations to Scene Scripts
-          </button>
-          <p className="setting-note">
-            Original Script စာသားတစ်ကြောင်းလုံး၏ Timestamp ကို Scene တစ်ခုတည်းအတွင်း အပြည့်အဝပါဝင်မှသာ ချိတ်ဆက်ပါမယ်။ အစဉ်လိုက်မခန့်မှန်းဘဲ ရှိပြီးသား Script ကိုလည်း မအစားထိုးပါ။
-          </p>
-          <p className="setting-note">
-            {Object.keys(importedTranslations).length} / {originalItems.length} ဘာသာပြန်စာသား သိမ်းထားသည်။
-            Original Script ကို မပြောင်းလဲပါ။
-          </p>
-          {Object.keys(importedTranslations).length > 0 && (
-            <div className="scene-list">
-              {originalItems.filter((item) => importedTranslations[item.id]).map((item) => (
-                <div className="panel" key={item.id} style={{ marginBottom: '10px' }}>
-                  <strong>Original ID: {item.id}</strong>
-                  <p style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
-                    {importedTranslations[item.id]}
-                  </p>
-                </div>
-              ))}
-            </div>
-          )}
+          
         </div>
 
         <div className="section-heading" style={{ marginTop: '20px' }}>
@@ -1307,7 +1228,7 @@ export default function ScriptStudio({
                     onChange={(event) =>
                       updateScript(scene.id, event.target.value)
                     }
-                    placeholder={`Scene ${index + 1} အတွက် ChatGPT ဘာသာပြန်ထားတဲ့ မြန်မာ Script ကို ထည့်ပါ...`}
+                    placeholder={`Scene ${index + 1} အတွက် အလိုအလျောက် ဘာသာပြန်ထားသော မြန်မာ Script...`}
                     rows={5}
                     disabled={extracting}
                     style={{
@@ -1331,15 +1252,7 @@ export default function ScriptStudio({
               ))}
             </div>
 
-            <button
-              className="primary-button"
-              onClick={saveScripts}
-              disabled={extracting}
-              style={{ width: '100%' }}
-            >
-              <Save size={17} />
-              Save All Burmese Scripts
-            </button>
+            
           </>
         )}
 
