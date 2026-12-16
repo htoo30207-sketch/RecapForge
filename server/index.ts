@@ -2,7 +2,7 @@
 import express, { Request, Response } from 'express';
 import { EdgeTTS } from 'node-edge-tts';
 import cors from 'cors';
-import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHmac, createSign, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   createWriteStream,
   createReadStream,
@@ -12,7 +12,7 @@ import {
   renameSync,
   writeFileSync
 } from 'node:fs';
-import { unlink, stat, writeFile } from 'node:fs/promises';
+import { unlink, stat, writeFile, truncate } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -55,9 +55,7 @@ app.use(cors({
       isRecapForgePagesOrigin(origin) ||
       origin === 'http://localhost:5173' ||
       origin === 'http://127.0.0.1:5173';
-    if (!allowed) {
-      console.warn('Blocked cross-origin request:', origin);
-    }
+    if (!allowed) console.warn('Blocked cross-origin request:', origin);
     callback(null, allowed);
   },
   credentials: true,
@@ -71,7 +69,7 @@ app.use(cors({
     'X-Effect-Flip-Vertical', 'X-Effect-Zoom', 'X-Effect-Position-X',
     'X-Effect-Position-Y', 'X-Effect-Watermark-Enabled',
     'X-Effect-Watermark-Text', 'X-Effect-Watermark-Position',
-    'X-Effect-Watermark-Opacity'],
+    'X-Effect-Watermark-Opacity', 'Content-Range'],
   exposedHeaders: ['Content-Disposition', 'Content-Length', 'Content-Type']
 }));
 
@@ -133,11 +131,17 @@ interface ExtractionJob {
   fileName: string;
   createdAt: string;
   updatedAt: string;
+  progress: number;
+  progressStage: string;
   error?: string;
   result?: {
     items: OriginalScriptItem[];
     model: string;
     totalItems: number;
+    totalChunks?: number;
+    processedChunks?: number;
+    videoDurationSeconds?: number;
+    completenessCheck?: string;
   };
 }
 
@@ -166,6 +170,26 @@ interface GeminiGenerateResponse {
   error?: {
     message?: string;
   };
+}
+
+interface GeminiRecapScriptInput {
+  originalItems: Array<{
+    id: string;
+    text: string;
+    startSeconds?: number;
+    endSeconds?: number;
+    sourceType?: string;
+  }>;
+  style: string;
+  voiceTone: string;
+  hookEnabled: boolean;
+  hookDuration: number;
+}
+
+interface GeminiRecapScriptResult {
+  hookScript: string;
+  mainStory: string;
+  model: string;
 }
 
 // ======================================================
@@ -249,6 +273,112 @@ function validStatus(value: unknown): value is ProjectStatus {
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
+ 
+// Use 60-second chunks to reduce repeated Gemini upload and processing overhead.
+// Keep overlap so dialogue/subtitles crossing a chunk boundary are not lost.
+const EXTRACTION_CHUNK_SECONDS = 60;
+const EXTRACTION_CHUNK_OVERLAP_SECONDS = 1.5;
+
+async function runMediaCommand(command: string, args: string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => { stdout += chunk; });
+    child.stderr.on('data', (chunk: string) => { stderr += chunk; });
+    child.once('error', reject);
+    child.once('close', (code) => {
+      if (code === 0) resolve(stdout.trim());
+      else reject(new Error(
+        `${command} failed (${code}): ${stderr.slice(-1200) || 'No diagnostic output'}`
+      ));
+    });
+  });
+}
+
+async function getVideoDurationSeconds(filePath: string): Promise<number> {
+  const output = await runMediaCommand('ffprobe', [
+    '-v', 'error',
+    '-show_entries', 'format=duration',
+    '-of', 'default=noprint_wrappers=1:nokey=1',
+    filePath
+  ]);
+  const duration = Number(output);
+  if (!Number.isFinite(duration) || duration <= 0) {
+    throw new Error('Video ကြာချိန်ကို ffprobe ဖြင့် မဖတ်နိုင်ပါ။');
+  }
+  return duration;
+}
+
+async function createExtractionChunk(
+  sourcePath: string,
+  outputPath: string,
+  startSeconds: number,
+  durationSeconds: number
+): Promise<number> {
+  await runMediaCommand('ffmpeg', [
+    '-hide_banner', '-loglevel', 'error', '-y',
+    '-ss', startSeconds.toFixed(3),
+    '-i', sourcePath,
+    '-t', durationSeconds.toFixed(3),
+    '-map', '0:v:0',
+    '-map', '0:a?',
+    '-sn', '-dn',
+    '-c:v', 'libx264',
+    '-preset', 'ultrafast',
+    '-crf', '27',
+    '-pix_fmt', 'yuv420p',
+    '-c:a', 'aac',
+    '-b:a', '96k',
+    '-movflags', '+faststart',
+    outputPath
+  ]);
+  const info = await stat(outputPath);
+  if (!info.size) throw new Error('Video အပိုင်းဖိုင် အလွတ်ဖြစ်နေပါတယ်။');
+  return info.size;
+}
+
+function mergeVerifiedOriginalItems(
+  items: OriginalScriptItem[]
+): OriginalScriptItem[] {
+  const sorted = [...items].sort(
+    (a, b) => a.startSeconds - b.startSeconds || a.endSeconds - b.endSeconds
+  );
+  const merged: OriginalScriptItem[] = [];
+  for (const item of sorted) {
+    const normalized = item.originalText
+      .normalize('NFKC')
+      .replace(/\\s+/gu, '')
+      .replace(/[，。！？、,.!?：:；;]/gu, '');
+    const duplicateIndex = merged.findIndex((existing) => {
+      if (existing.sourceType !== item.sourceType) return false;
+      const existingText = existing.originalText
+        .normalize('NFKC')
+        .replace(/\\s+/gu, '')
+        .replace(/[，。！？、,.!?：:；;]/gu, '');
+      const overlaps = item.startSeconds < existing.endSeconds - 0.05 &&
+        existing.startSeconds < item.endSeconds - 0.05;
+      return normalized === existingText && overlaps;
+    });
+    if (duplicateIndex < 0) {
+      merged.push(item);
+      continue;
+    }
+    const existing = merged[duplicateIndex];
+    // Prefer the line with the stronger timing span while keeping the earliest timestamp.
+    if (item.endSeconds - item.startSeconds > existing.endSeconds - existing.startSeconds) {
+      merged[duplicateIndex] = {
+        ...item,
+        startSeconds: Math.min(existing.startSeconds, item.startSeconds),
+        endSeconds: Math.max(existing.endSeconds, item.endSeconds)
+      };
+    }
+  }
+  return merged.sort((a, b) => a.startSeconds - b.startSeconds);
+}
+
 
 function safeFileName(value: string): string {
   return value
@@ -354,12 +484,188 @@ function getGeminiResponseText(
   return collected.join('\n').trim();
 }
 
+type RecapProvider = 'groq' | 'openrouter' | 'gemini';
+
+async function generateFreeProviderRecapScript(
+  input: GeminiRecapScriptInput,
+  requestedProvider: string
+): Promise<GeminiRecapScriptResult> {
+  const sourceText = input.originalItems.map((item, index) => {
+    const time = typeof item.startSeconds === 'number' ? '[' + item.startSeconds.toFixed(2) + 's]' : '';
+    const source = item.sourceType ? '(' + item.sourceType + ')' : '';
+    return (index + 1) + '. ID=' + item.id + ' ' + time + ' ' + source + ' ' + item.text;
+  }).join('\n');
+
+  const hookInstruction = input.hookEnabled
+    ? 'Create a separate opening hook for approximately ' + input.hookDuration + ' seconds of spoken Burmese narration. Use only verified source facts. Do not reveal the full resolution, copy the first Main Story sentence, or invent facts.'
+    : 'Opening Hook is disabled. Return hookScript as an empty string.';
+
+  const prompt = [
+    'ROLE: Professional Myanmar movie-recap script writer.',
+    'TASK: Turn the supplied verified original source lines into a complete spoken Burmese recap with separate opening hook and main story.',
+    'SOURCE FIDELITY RULES:',
+    '1. Use only facts explicitly supported by the supplied original script lines.',
+    '2. Do not invent or infer characters, relationships, events, dialogue, motives, names, powers, places, or outcomes.',
+    '3. Preserve event order and every meaningful story beat. Do not skip content merely to shorten the recap.',
+    '4. Do not repeat the same event or sentence in both hook and mainStory.',
+    '5. Main Story must narrate the full supplied story content in order and must not repeat the hook.',
+    '6. If source text is ambiguous, do not guess. Retain only clearly supported facts.',
+    '7. Output natural, fluent, spoken Myanmar Burmese only. No English, Chinese, Korean, speaker labels, markdown, or commentary.',
+    '8. Use Script Style for narration structure and Voice Tone only for delivery mood. Never change facts.',
+    '9. Main Story must be complete, coherent, and suitable for voice narration.',
+    'SCRIPT STYLE: ' + input.style,
+    'VOICE TONE: ' + input.voiceTone,
+    'HOOK ENABLED: ' + (input.hookEnabled ? 'YES' : 'NO'),
+    'HOOK TARGET DURATION: ' + input.hookDuration + ' seconds',
+    'OPENING HOOK REQUIREMENT: ' + hookInstruction,
+    'MAIN STORY REQUIREMENT: Start from the beginning. Include all important actions, reveals, and transitions in chronological order. Do not compress the whole story into a short summary.',
+    'VERIFIED ORIGINAL SCRIPT (the only factual source):',
+    sourceText,
+    'Return valid JSON only with exactly two string fields: {"hookScript":"...","mainStory":"..."}'
+  ].join('\n');
+
+  const providers: Array<{ name: RecapProvider; key: string | undefined; url: string; model: string }> = [];
+  const normalized = requestedProvider === 'free-auto' ? 'free-auto' : requestedProvider;
+  if (normalized === 'free-auto' || normalized === 'groq') {
+    providers.push({
+      name: 'groq',
+      key: process.env.GROQ_API_KEY,
+      url: 'https://api.groq.com/openai/v1/chat/completions',
+      model: process.env.GROQ_SCRIPT_MODEL || 'openai/gpt-oss-120b'
+    });
+  }
+  if (normalized === 'free-auto' || normalized === 'openrouter') {
+    providers.push({
+      name: 'openrouter',
+      key: process.env.OPENROUTER_API_KEY,
+      url: 'https://openrouter.ai/api/v1/chat/completions',
+      model: process.env.OPENROUTER_SCRIPT_MODEL || 'openrouter/free'
+    });
+  }
+  if (normalized === 'gemini') {
+    providers.push({
+      name: 'gemini',
+      key: process.env.GEMINI_API_KEY,
+      url: '',
+      model: process.env.GEMINI_SCRIPT_MODEL || process.env.GEMINI_VIDEO_MODEL || 'gemini-3.8-flash'
+    });
+  }
+
+  const available = providers.filter((provider) => Boolean(provider.key));
+  if (!available.length) {
+    throw new Error(
+      normalized === 'free-auto'
+        ? 'Free AI API Key မရှိသေးပါ။ Backend မှာ GROQ_API_KEY သို့မဟုတ် OPENROUTER_API_KEY ထည့်ရန်လိုပါတယ်။'
+        : normalized === 'groq'
+          ? 'GROQ_API_KEY မရှိသေးပါ။ Groq အခမဲ့ API Key ကို Backend မှာ ထည့်ပါ။'
+          : normalized === 'openrouter'
+            ? 'OPENROUTER_API_KEY မရှိသေးပါ။ OpenRouter Free API Key ကို Backend မှာ ထည့်ပါ။'
+            : 'GEMINI_API_KEY မရှိသေးပါ။'
+    );
+  }
+
+  const failures: string[] = [];
+  for (const provider of available) {
+    try {
+      console.log('Starting recap generation provider=' + provider.name + ' model=' + provider.model);
+      let response: globalThis.Response;
+      if (provider.name === 'gemini') {
+        response = await fetch(GEMINI_BASE + '/models/' + provider.model + ':generateContent', {
+          method: 'POST',
+          headers: { 'x-goog-api-key': provider.key as string, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: {
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: 'OBJECT',
+                properties: { hookScript: { type: 'STRING' }, mainStory: { type: 'STRING' } },
+                required: ['hookScript', 'mainStory']
+              },
+              maxOutputTokens: 16384,
+              temperature: 0.35
+            }
+          }),
+          signal: AbortSignal.timeout(5 * 60 * 1000)
+        });
+      } else {
+        response = await fetch(provider.url, {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer ' + provider.key,
+            'Content-Type': 'application/json',
+            ...(provider.name === 'openrouter' ? { 'HTTP-Referer': 'https://recapforge.pages.dev', 'X-Title': 'RecapForge' } : {})
+          },
+          body: JSON.stringify({
+            model: provider.model,
+            messages: [
+              { role: 'system', content: 'You are a professional Burmese movie recap writer. Follow the supplied source-fidelity rules exactly.' },
+              { role: 'user', content: prompt }
+            ],
+            temperature: 0.35,
+            max_tokens: 16384,
+            response_format: { type: 'json_object' }
+          }),
+          signal: AbortSignal.timeout(5 * 60 * 1000)
+        });
+      }
+
+      if (!response.ok) {
+        const details = (await response.text()).slice(0, 350);
+        failures.push(provider.name + '/' + provider.model + ': HTTP ' + response.status + ' ' + details);
+        console.warn('Recap provider failed: ' + failures[failures.length - 1]);
+        continue;
+      }
+
+      let generatedText = '';
+      if (provider.name === 'gemini') {
+        const result = await readJsonResponse<GeminiGenerateResponse>(response);
+        if (result.error?.message) throw new Error(result.error.message);
+        if (result.promptFeedback?.blockReason) throw new Error('Gemini blocked recap generation: ' + result.promptFeedback.blockReason);
+        if (result.candidates?.[0]?.finishReason === 'MAX_TOKENS') throw new Error('Output reached token limit; partial story rejected.');
+        generatedText = getGeminiResponseText(result);
+      } else {
+        const result = await readJsonResponse<{
+          choices?: Array<{ finish_reason?: string; message?: { content?: string | Array<{ type?: string; text?: string }> } }>;
+          error?: { message?: string };
+        }>(response);
+        if (result.error?.message) throw new Error(result.error.message);
+        const choice = result.choices?.[0];
+        if (!choice) throw new Error('Provider returned no completion choice.');
+        if (choice.finish_reason === 'length') throw new Error('Output reached token limit; partial story rejected.');
+        const content = choice.message?.content;
+        generatedText = typeof content === 'string'
+          ? content
+          : Array.isArray(content)
+            ? content.map((part) => part.text || '').join('\n')
+            : '';
+      }
+
+      const parsed = extractJson(generatedText) as Record<string, unknown>;
+      const hookScript = typeof parsed?.hookScript === 'string' ? parsed.hookScript.trim() : '';
+      const mainStory = typeof parsed?.mainStory === 'string' ? parsed.mainStory.trim() : '';
+      if (!mainStory) throw new Error('mainStory was empty; incomplete result rejected.');
+      if (input.hookEnabled && !hookScript) throw new Error('hookScript was empty although hook was enabled.');
+      console.log('Recap generation completed provider=' + provider.name + ' model=' + provider.model +
+        ' outputChars=' + generatedText.length);
+      return { hookScript: input.hookEnabled ? hookScript : '', mainStory, model: provider.name + '/' + provider.model };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      failures.push(provider.name + '/' + provider.model + ': ' + message);
+      console.error('Recap provider ' + provider.name + ' failed: ' + message);
+    }
+  }
+
+  throw new Error('Free AI providers များမှ Script အပြည့်အစုံ မရရှိပါ။ ' + failures.join(' | ').slice(0, 1200));
+}
+
 // ======================================================
 // STRICT ORIGINAL SCRIPT VALIDATION
 // ======================================================
 
 function validateOriginalScript(
-  generatedText: string
+  generatedText: string,
+  timeOffsetSeconds = 0
 ): OriginalScriptItem[] {
   const parsed = extractJson(generatedText) as
     | Record<string, unknown>
@@ -436,8 +742,8 @@ function validateOriginalScript(
 
     accepted.push({
       id: randomUUID(),
-      startSeconds: start,
-      endSeconds: end,
+      startSeconds: start + timeOffsetSeconds,
+      endSeconds: end + timeOffsetSeconds,
       sourceType,
       originalText: text,
       verified: true
@@ -634,6 +940,12 @@ async function startGeminiExtraction(
     '2. Clearly readable subtitles.',
     '3. Clearly readable on-screen text that is part of the source.',
     '',
+    'FULL SEGMENT COVERAGE:',
+    'Inspect the entire uploaded video segment from its first frame/audio sample to its final frame/audio sample.',
+    'Do not stop after finding the first few lines. Continue scanning the whole segment and enumerate every distinct complete line that is clearly audible or readable.',
+    'Check spoken dialogue and visible subtitles throughout the entire segment, including brief lines and lines near the beginning or end.',
+    'Timestamps must be relative to this uploaded segment, with the first moment at 0 seconds.',
+    '',
     'STRICT ACCURACY RULES:',
     '1. Preserve the original language and original wording exactly.',
     '2. Do not translate any text.',
@@ -684,41 +996,87 @@ async function startGeminiExtraction(
     );
 
     try {
-      const response = await fetch(
-        `${GEMINI_BASE}/models/${model}:generateContent`,
-        {
-          method: 'POST',
-          headers: {
-            'x-goog-api-key': apiKey,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({
-            contents: [
-              {
-                role: 'user',
-                parts: [
-                  {
-                    fileData: {
-                      mimeType: file.mimeType || mimeType,
-                      fileUri: file.uri
+      let response: globalThis.Response | null = null;
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        response = await fetch(
+          `${GEMINI_BASE}/models/${model}:generateContent`,
+          {
+            method: 'POST',
+            headers: {
+              'x-goog-api-key': apiKey,
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+              contents: [
+                {
+                  role: 'user',
+                  parts: [
+                    {
+                      fileData: {
+                        mimeType: file.mimeType || mimeType,
+                        fileUri: file.uri
+                      }
+                    },
+                    {
+                      text: prompt
+                    }
+                  ]
+                }
+              ],
+              generationConfig: {
+                responseMimeType: 'application/json',
+                responseSchema: {
+                  type: 'OBJECT',
+                  properties: {
+                    items: {
+                      type: 'ARRAY',
+                      items: {
+                        type: 'OBJECT',
+                        properties: {
+                          startSeconds: { type: 'NUMBER' },
+                          endSeconds: { type: 'NUMBER' },
+                          sourceType: {
+                            type: 'STRING',
+                            enum: ['spoken_dialogue', 'subtitle', 'on_screen_text']
+                          },
+                          originalText: { type: 'STRING' },
+                          confidence: { type: 'NUMBER' }
+                        },
+                        required: ['startSeconds', 'endSeconds', 'sourceType', 'originalText', 'confidence']
+                      }
                     }
                   },
-                  {
-                    text: prompt
-                  }
-                ]
+                  required: ['items']
+                },
+                maxOutputTokens: 8192,
+                temperature: 0
               }
-            ],
-            generationConfig: {
-              responseMimeType: 'application/json',
-              temperature: 0
-            }
-          }),
-          signal: AbortSignal.timeout(
-            30 * 60 * 1000
-          )
+            }),
+            signal: AbortSignal.timeout(30 * 60 * 1000)
+          }
+        );
+
+        if (
+          response.ok ||
+          ![408, 429, 500, 502, 503, 504].includes(response.status) ||
+          attempt === 2
+        ) {
+          break;
         }
-      );
+
+        const retryAfter = Number(response.headers.get('retry-after'));
+        const delayMs = Number.isFinite(retryAfter) && retryAfter > 0
+          ? Math.min(10000, retryAfter * 1000)
+          : attempt * 3000;
+        console.warn(
+          `Gemini ${model} returned HTTP ${response.status}; retrying once after ${delayMs}ms.`
+        );
+        await sleep(delayMs);
+      }
+
+      if (!response) {
+        throw new Error('Gemini API response မရရှိပါ။');
+      }
 
       if (!response.ok) {
         const message = await response.text();
@@ -778,6 +1136,15 @@ async function startGeminiExtraction(
 
       const generatedText =
         getGeminiResponseText(result);
+      const finishReason = result.candidates?.[0]?.finishReason || 'UNKNOWN';
+      console.log(
+        `Gemini ${model} response metadata: finishReason=${finishReason}, outputChars=${generatedText.length}.`
+      );
+
+      if (finishReason === 'MAX_TOKENS') {
+        failures.push(`${model}: output reached the token limit; partial script rejected.`);
+        continue;
+      }
 
       if (!generatedText) {
         failures.push(
@@ -853,6 +1220,153 @@ async function deleteGeminiFile(
 }
 
 // ======================================================
+// FREE ORIGINAL SCRIPT EXTRACTION (Groq Whisper + Vision)
+// ======================================================
+
+async function startFreeOriginalExtraction(
+  chunkPath: string,
+  clipStart: number,
+  clipDuration: number,
+  apiKey: string
+): Promise<{ items: OriginalScriptItem[]; model: string }> {
+  const audioPath = join(tmpdir(), 'recapforge-audio-' + randomUUID() + '.mp3');
+  const framePrefix = join(tmpdir(), 'recapforge-frame-' + randomUUID());
+  const localItems: OriginalScriptItem[] = [];
+  const models: string[] = [];
+  try {
+    let audioBytes = Buffer.alloc(0);
+    try {
+      const audioStream = await runMediaCommand('ffprobe', [
+        '-v', 'error', '-select_streams', 'a:0',
+        '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', chunkPath
+      ]);
+      if (audioStream.trim()) {
+        await runMediaCommand('ffmpeg', [
+          '-hide_banner', '-loglevel', 'error', '-y', '-i', chunkPath,
+          '-vn', '-ac', '1', '-ar', '16000', '-b:a', '64k', audioPath
+        ]);
+        audioBytes = readFileSync(audioPath);
+      }
+    } catch (audioError) {
+      console.warn('Groq audio extraction skipped; continuing with visual text OCR:',
+        audioError instanceof Error ? audioError.message : String(audioError));
+    }
+    if (audioBytes.length > 0) {
+      const form = new FormData();
+      form.append('file', new Blob([new Uint8Array(audioBytes)], { type: 'audio/mpeg' }), 'audio.mp3');
+      form.append('model', process.env.GROQ_TRANSCRIPTION_MODEL || 'whisper-large-v3-turbo');
+      form.append('response_format', 'verbose_json');
+      form.append('timestamp_granularities[]', 'segment');
+      form.append('temperature', '0');
+      const transcriptionResponse = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+        method: 'POST', headers: { Authorization: 'Bearer ' + apiKey }, body: form,
+        signal: AbortSignal.timeout(5 * 60 * 1000)
+      });
+      if (!transcriptionResponse.ok) {
+        throw new Error('Groq အသံမှစာသားပြောင်းမှု HTTP ' + transcriptionResponse.status + ': ' +
+          (await transcriptionResponse.text()).slice(0, 350));
+      }
+      const transcription = await transcriptionResponse.json() as {
+        segments?: Array<{ start?: number; end?: number; text?: string; avg_logprob?: number; no_speech_prob?: number }>;
+        text?: string;
+      };
+      models.push(process.env.GROQ_TRANSCRIPTION_MODEL || 'whisper-large-v3-turbo');
+      for (const segment of transcription.segments || []) {
+        const text = typeof segment.text === 'string' ? segment.text.trim() : '';
+        const start = Number(segment.start);
+        const end = Number(segment.end);
+        const logProbability = Number(segment.avg_logprob);
+        const noSpeechProbability = Number(segment.no_speech_prob);
+        if (!text || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
+        // Be conservative: only accept segments with strong model confidence signals.
+        if (!Number.isFinite(logProbability) || logProbability < -0.25 ||
+            (Number.isFinite(noSpeechProbability) && noSpeechProbability > 0.08)) continue;
+        localItems.push({
+          id: randomUUID(), startSeconds: start + clipStart, endSeconds: end + clipStart,
+          sourceType: 'spoken_dialogue', originalText: text, verified: true
+        });
+      }
+    }
+
+    const frameInterval = 4;
+    const frameCount = Math.ceil(clipDuration / frameInterval);
+    await runMediaCommand('ffmpeg', [
+      '-hide_banner', '-loglevel', 'error', '-y', '-i', chunkPath,
+      '-vf', 'fps=1/' + frameInterval + ',scale=768:-1',
+      '-frames:v', String(frameCount), '-q:v', '5', framePrefix + '-%03d.jpg'
+    ]);
+    const visionModel = process.env.GROQ_VISION_MODEL || 'meta-llama/llama-4-scout-17b-16e-instruct';
+    for (let batchStart = 0; batchStart < frameCount; batchStart += 5) {
+      const content: Array<Record<string, unknown>> = [{
+        type: 'text',
+        text: [
+          'Read ONLY exact, fully legible original text visible in these video frames. Each image is labeled with its timestamp in seconds relative to the start of the uploaded clip.',
+          'Return JSON only: {"items":[{"startSeconds":0,"endSeconds":2,"sourceType":"subtitle","originalText":"exact text","confidence":0.99}]}',
+          'Do not translate, summarize, infer, repair, or guess. Omit every partially hidden, blurry, clipped, or uncertain line. Prefer subtitle for dialogue captions and on_screen_text for other visible source text. Do not describe the scene. Return {"items":[]} if none are clearly readable.'
+        ].join('\\n')
+      }];
+      for (let i = batchStart; i < Math.min(frameCount, batchStart + 5); i++) {
+        const framePath = framePrefix + '-' + String(i + 1).padStart(3, '0') + '.jpg';
+        if (!existsSync(framePath)) continue;
+        const frameBytes = readFileSync(framePath);
+        const timestamp = Math.min(clipDuration, i * frameInterval);
+        content.push({ type: 'text', text: 'FRAME_TIMESTAMP_SECONDS=' + timestamp.toFixed(2) });
+        content.push({
+          type: 'image_url',
+          image_url: { url: 'data:image/jpeg;base64,' + frameBytes.toString('base64') }
+        });
+      }
+      if (content.length <= 1) continue;
+      const visionResponse = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: visionModel,
+          messages: [{ role: 'user', content }],
+          temperature: 0,
+          max_tokens: 3000,
+          response_format: { type: 'json_object' }
+        }),
+        signal: AbortSignal.timeout(3 * 60 * 1000)
+      });
+      if (!visionResponse.ok) {
+        throw new Error('Groq Vision OCR HTTP ' + visionResponse.status + ': ' +
+          (await visionResponse.text()).slice(0, 350));
+      }
+      const visionData = await visionResponse.json() as {
+        choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
+      };
+      const output = visionData.choices?.[0]?.message?.content || '';
+      if (visionData.choices?.[0]?.finish_reason === 'length') {
+        throw new Error('Groq Vision OCR output token limit ရောက်သွားပါတယ်။');
+      }
+      const parsed = extractJson(output) as { items?: Array<Record<string, unknown>> };
+      for (const item of Array.isArray(parsed.items) ? parsed.items : []) {
+        const text = typeof item.originalText === 'string' ? item.originalText.trim() : '';
+        const start = Number(item.startSeconds);
+        const end = Number(item.endSeconds);
+        const confidence = Number(item.confidence);
+        const sourceType = item.sourceType;
+        if (!text || !Number.isFinite(start) || !Number.isFinite(end) ||
+            end <= start || confidence < 0.95 || confidence > 1 ||
+            (sourceType !== 'subtitle' && sourceType !== 'on_screen_text')) continue;
+        localItems.push({
+          id: randomUUID(), startSeconds: start + clipStart, endSeconds: end + clipStart,
+          sourceType, originalText: text, verified: true
+        });
+      }
+    }
+    models.push(visionModel);
+    return { items: localItems, model: models.join(' + ') };
+  } finally {
+    await unlink(audioPath).catch(() => undefined);
+    for (let i = 1; i <= Math.ceil(clipDuration / 4); i++) {
+      await unlink(framePrefix + '-' + String(i).padStart(3, '0') + '.jpg').catch(() => undefined);
+    }
+  }
+}
+
+// ======================================================
 // COMPLETE EXTRACTION JOB
 // ======================================================
 
@@ -861,69 +1375,142 @@ async function processExtractionJob(
   filePath: string,
   fileSize: number,
   mimeType: string,
+  provider: 'free-auto' | 'groq' | 'gemini',
   apiKey: string
 ): Promise<void> {
-  let uploadedFile: GeminiFile | null = null;
+  const temporaryChunks: string[] = [];
+  const allVerifiedItems: OriginalScriptItem[] = [];
+  const modelCounts = new Map<string, number>();
 
   try {
     job.status = 'processing';
+    job.progress = 5;
+    job.progressStage = 'Video ကြာချိန်နဲ့ အပိုင်းခွဲမှုကို စစ်ဆေးနေပါတယ်။';
     job.updatedAt = new Date().toISOString();
 
-    console.log(
-      `Uploading original video for extraction: ${job.fileName}`
-    );
-
-    // Upload once only.
-    uploadedFile = await uploadVideoToGemini(
-      filePath,
-      fileSize,
-      job.fileName,
-      mimeType,
-      apiKey
-    );
-
-    if (!uploadedFile.name) {
-      throw new Error(
-        'Gemini uploaded file name မရရှိပါ။'
-      );
-    }
-
-    const activeFile = await waitForGeminiFile(
-      uploadedFile.name,
-      apiKey
-    );
-
-    if (!activeFile.uri) {
-      throw new Error(
-        'Gemini ACTIVE file URI မရရှိပါ။'
-      );
+    const durationSeconds = await getVideoDurationSeconds(filePath);
+    const totalChunks = Math.ceil(durationSeconds / EXTRACTION_CHUNK_SECONDS);
+    if (totalChunks > 500) {
+      throw new Error('Video အလွန်ရှည်နေပါတယ်။ အပိုင်း ၅၀၀ ထက်ကျော်လို့ လက်ရှိအခမဲ့ Server က မလုပ်ဆောင်နိုင်ပါ။');
     }
 
     console.log(
-      'Gemini video ready. Starting automatic model fallback.'
+      `Starting complete original-script extraction: ${job.fileName}, duration=${durationSeconds.toFixed(2)}s, chunks=${totalChunks}, uploadBytes=${fileSize}.`
     );
 
-    const extraction = await startGeminiExtraction(
-      activeFile,
-      mimeType,
-      apiKey
-    );
+    for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+      const coreStart = chunkIndex * EXTRACTION_CHUNK_SECONDS;
+      const clipStart = Math.max(
+        0,
+        coreStart - (chunkIndex > 0 ? EXTRACTION_CHUNK_OVERLAP_SECONDS : 0)
+      );
+      const coreEnd = Math.min(
+        durationSeconds,
+        (chunkIndex + 1) * EXTRACTION_CHUNK_SECONDS
+      );
+      const clipEnd = Math.min(
+        durationSeconds,
+        coreEnd + (chunkIndex < totalChunks - 1 ? EXTRACTION_CHUNK_OVERLAP_SECONDS : 0)
+      );
+      const clipDuration = clipEnd - clipStart;
+      const chunkPath = join(
+        tmpdir(),
+        `recapforge-${job.id}-part-${String(chunkIndex + 1).padStart(4, '0')}.mp4`
+      );
+      temporaryChunks.push(chunkPath);
 
-    const items = validateOriginalScript(
-      extraction.generatedText
-    );
+      const progressBefore = 8 + Math.floor((chunkIndex / totalChunks) * 78);
+      job.progress = progressBefore;
+      job.progressStage = `Video အပိုင်း ${chunkIndex + 1}/${totalChunks} ကို ပြင်ဆင်နေပါတယ်။`;
+      job.updatedAt = new Date().toISOString();
+
+      const chunkSize = await createExtractionChunk(
+        filePath,
+        chunkPath,
+        clipStart,
+        clipDuration
+      );
+
+      const chunkName = `${job.fileName}-part-${chunkIndex + 1}.mp4`;
+      console.log(
+        `Extraction chunk ${chunkIndex + 1}/${totalChunks}: provider=${provider}, start=${clipStart.toFixed(2)}s, duration=${clipDuration.toFixed(2)}s, bytes=${chunkSize}.`
+      );
+
+      try {
+        job.progress = Math.min(
+          88,
+          10 + Math.floor(((chunkIndex + 0.5) / totalChunks) * 78)
+        );
+        job.progressStage = provider === 'gemini'
+          ? `Gemini က Video အပိုင်း ${chunkIndex + 1}/${totalChunks} ကို စစ်ဆေးနေပါတယ်။`
+          : `Groq က အသံနဲ့ ဖတ်ရှုနိုင်တဲ့ စာသားကို အပိုင်း ${chunkIndex + 1}/${totalChunks} စစ်ဆေးနေပါတယ်။`;
+        job.updatedAt = new Date().toISOString();
+
+        let chunkItems: OriginalScriptItem[];
+        let usedModel: string;
+        if (provider === 'gemini') {
+          let uploadedChunk: GeminiFile | null = null;
+          try {
+            uploadedChunk = await uploadVideoToGemini(chunkPath, chunkSize, chunkName, 'video/mp4', apiKey);
+            if (!uploadedChunk.name) throw new Error('Gemini upload file name မရရှိပါ။');
+            const activeChunk = await waitForGeminiFile(uploadedChunk.name, apiKey);
+            if (!activeChunk.uri) throw new Error('Gemini upload URI မရရှိပါ။');
+            const extraction = await startGeminiExtraction(activeChunk, 'video/mp4', apiKey);
+            chunkItems = validateOriginalScript(extraction.generatedText, clipStart);
+            usedModel = extraction.model;
+          } finally {
+            if (uploadedChunk?.name) await deleteGeminiFile(uploadedChunk.name, apiKey);
+          }
+        } else {
+          const extraction = await startFreeOriginalExtraction(chunkPath, clipStart, clipDuration, apiKey);
+          chunkItems = extraction.items;
+          usedModel = extraction.model;
+        }
+        allVerifiedItems.push(...chunkItems);
+        modelCounts.set(usedModel, (modelCounts.get(usedModel) || 0) + 1);
+        console.log(`Original extraction chunk ${chunkIndex + 1}/${totalChunks} completed: ${chunkItems.length} verified lines using ${usedModel}.`);
+      } finally {
+        await unlink(chunkPath).catch(() => undefined);
+      }
+
+      job.progress = Math.min(
+        90,
+        10 + Math.floor(((chunkIndex + 1) / totalChunks) * 80)
+      );
+      job.progressStage = `Video အပိုင်း ${chunkIndex + 1}/${totalChunks} ပြီးပါပြီ။ နောက်အပိုင်းကို ဆက်စစ်နေပါတယ်။`;
+      job.updatedAt = new Date().toISOString();
+    }
+
+    job.progress = 94;
+    job.progressStage = 'အပိုင်းအားလုံးမှ ရလာတဲ့ Script တွေကို အချိန်အစဉ်လိုက် စုစည်းပြီး ထပ်နေမှုကို စစ်ဆေးနေပါတယ်။';
+    job.updatedAt = new Date().toISOString();
+
+    const items = mergeVerifiedOriginalItems(allVerifiedItems);
+    if (!items.length) {
+      throw new Error('Video အပိုင်းအားလုံးကို စစ်ပြီးပါပြီ။ ဒါပေမဲ့ အတည်ပြုနိုင်တဲ့ မူရင်းစာသား မတွေ့ပါ။');
+    }
+
+    const modelsUsed = [...modelCounts.entries()]
+      .map(([model, count]) => `${model} (${count} အပိုင်း)`)
+      .join(', ');
 
     job.result = {
       items,
-      model: extraction.model,
-      totalItems: items.length
+      model: modelsUsed || 'unknown',
+      totalItems: items.length,
+      totalChunks,
+      processedChunks: totalChunks,
+      videoDurationSeconds: Number(durationSeconds.toFixed(3)),
+      completenessCheck: 'all-video-chunks-processed'
     };
 
     job.status = 'completed';
+    job.progress = 100;
+    job.progressStage = `Video အပိုင်း ${totalChunks} ခုလုံး စစ်ပြီးပါပြီ။ အတည်ပြုစာသား ${items.length} ကြောင်း ရရှိပါတယ်။`;
     job.updatedAt = new Date().toISOString();
 
     console.log(
-      `Original extraction completed: ${items.length} verified lines using ${extraction.model}.`
+      `Original extraction completed: provider=${provider}, ${items.length} verified lines across ${totalChunks} chunks using ${modelsUsed}.`
     );
   } catch (error) {
     const message =
@@ -937,20 +1524,17 @@ async function processExtractionJob(
     );
 
     job.status = 'failed';
+    job.progressStage = 'အမှားဖြစ်သွားပါတယ်။';
     job.error = message;
     job.updatedAt = new Date().toISOString();
   } finally {
-    if (uploadedFile?.name) {
-      await deleteGeminiFile(
-        uploadedFile.name,
-        apiKey
-      );
+    for (const chunkPath of temporaryChunks) {
+      await unlink(chunkPath).catch(() => undefined);
     }
-
     try {
       await unlink(filePath);
     } catch {
-      // Temporary file may already be removed.
+      // Temporary upload may already be removed.
     }
   }
 }
@@ -975,11 +1559,14 @@ app.get('/api/health', (_req: Request, res: Response) => {
 app.get('/api/ai/status', (_req: Request, res: Response) => {
   res.json({
     success: true,
-    provider: 'Google Gemini',
-    configured: Boolean(process.env.GEMINI_API_KEY),
-    model:
-      process.env.GEMINI_VIDEO_MODEL ||
-      'gemini-3.8-flash',
+    provider: process.env.GROQ_API_KEY ? 'Groq Free AI' : 'Google Gemini',
+    configured: Boolean(process.env.GROQ_API_KEY || process.env.GEMINI_API_KEY),
+    extractionProviders: {
+      freeAuto: Boolean(process.env.GROQ_API_KEY),
+      groq: Boolean(process.env.GROQ_API_KEY),
+      gemini: Boolean(process.env.GEMINI_API_KEY)
+    },
+    model: process.env.GROQ_TRANSCRIPTION_MODEL || 'whisper-large-v3-turbo',
     fallbackModels: [
       'gemini-3.7-flash',
       'gemini-3.6-flash',
@@ -987,10 +1574,13 @@ app.get('/api/ai/status', (_req: Request, res: Response) => {
     ],
     capabilities: [
       'original-video-text-extraction',
+      'full-video-duration-coverage',
+      'chunked-30-second-extraction',
+      'overlapping-segment-boundary-check',
+      'timestamp-offset-preservation',
       'verified-source-lines',
       'uncertain-content-exclusion',
-      'automatic-gemini-model-fallback',
-      'single-video-upload'
+      'automatic-gemini-model-fallback'
     ]
   });
 });
@@ -1172,118 +1762,206 @@ app.use('/api', (req: Request, res: Response, next) => {
 // It is not the paid Azure Speech API and has no guaranteed free-tier SLA.
 // ======================================================
 
-const ALLOWED_MYANMAR_VOICES = new Set([
+const EDGE_MYANMAR_VOICES = new Set([
   'my-MM-ThihaNeural',
-  'my-MM-NilarNeural',
-  // Giuseppe is a multilingual voice previously verified for Burmese narration.
-  'it-IT-GiuseppeMultilingualNeural'
+  'my-MM-NilarNeural'
 ]);
+const GEMINI_TTS_VOICES = new Set(['Charon', 'Kore', 'Fenrir', 'Puck']);
+const GEMINI_TTS_MODEL = 'gemini-3.8-flash-tts';
+let googleTtsAccessToken = '';
+let googleTtsAccessTokenExpiresAt = 0;
 
 function splitTtsText(text: string, maxChunkLength = 2000): string[] {
   const sentences = text.match(/[^။!?]+[။!?]?/gu) || [text];
   const chunks: string[] = [];
   let current = '';
-
   for (const sentence of sentences) {
     const trimmed = sentence.trim();
     if (!trimmed) continue;
-
     if (Array.from(trimmed).length > maxChunkLength) {
-      if (current) {
-        chunks.push(current);
-        current = '';
-      }
+      if (current) { chunks.push(current); current = ''; }
       const chars = Array.from(trimmed);
-      for (let offset = 0; offset < chars.length; offset += maxChunkLength) {
-        chunks.push(chars.slice(offset, offset + maxChunkLength).join(''));
-      }
+      for (let offset = 0; offset < chars.length; offset += maxChunkLength) chunks.push(chars.slice(offset, offset + maxChunkLength).join(''));
       continue;
     }
-
     if (Array.from(current + (current ? ' ' : '') + trimmed).length > maxChunkLength) {
       if (current) chunks.push(current);
       current = trimmed;
-    } else {
-      current += (current ? ' ' : '') + trimmed;
-    }
+    } else current += (current ? ' ' : '') + trimmed;
   }
-
   if (current) chunks.push(current);
   return chunks;
 }
 
+function getGoogleServiceAccount(): { client_email: string; private_key: string; project_id?: string; token_uri?: string } {
+  const raw = process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim();
+  if (!raw) throw new Error('Gemini TTS မဖွင့်ရသေးပါ။ Render မှာ GOOGLE_SERVICE_ACCOUNT_JSON ကို သတ်မှတ်ပါ။');
+  let parsed: any;
+  try { parsed = JSON.parse(raw.startsWith('{') ? raw : Buffer.from(raw, 'base64').toString('utf8')); }
+  catch { throw new Error('GOOGLE_SERVICE_ACCOUNT_JSON ပုံစံမမှန်ပါ။ Service Account JSON ကို စစ်ပါ။'); }
+  if (typeof parsed.client_email !== 'string' || typeof parsed.private_key !== 'string') throw new Error('Google Service Account JSON မှ client_email သို့မဟုတ် private_key မတွေ့ပါ။');
+  return parsed;
+}
+
+function base64UrlJson(value: unknown): string {
+  return Buffer.from(JSON.stringify(value)).toString('base64url');
+}
+
+async function getGoogleTtsAccessToken(account: ReturnType<typeof getGoogleServiceAccount>): Promise<string> {
+  if (googleTtsAccessToken && Date.now() < googleTtsAccessTokenExpiresAt - 60_000) return googleTtsAccessToken;
+  const now = Math.floor(Date.now() / 1000);
+  const tokenUri = account.token_uri || 'https://oauth2.googleapis.com/token';
+  const unsigned = base64UrlJson({ alg: 'RS256', typ: 'JWT' }) + '.' + base64UrlJson({
+    iss: account.client_email, scope: 'https://www.googleapis.com/auth/cloud-platform',
+    aud: tokenUri, iat: now, exp: now + 3600
+  });
+  const signer = createSign('RSA-SHA256');
+  signer.update(unsigned);
+  signer.end();
+  const assertion = unsigned + '.' + signer.sign(account.private_key).toString('base64url');
+  const tokenResponse = await fetch(tokenUri, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion })
+  });
+  const tokenData: any = await tokenResponse.json().catch(() => ({}));
+  if (!tokenResponse.ok || typeof tokenData.access_token !== 'string') throw new Error('Google OAuth token မရပါ။ ' + String(tokenData.error_description || tokenData.error || tokenResponse.status).slice(0, 240));
+  googleTtsAccessToken = tokenData.access_token;
+  googleTtsAccessTokenExpiresAt = Date.now() + Number(tokenData.expires_in || 3600) * 1000;
+  return googleTtsAccessToken;
+}
+
+async function generateGeminiTtsWav(text: string, voice: string, rate: number, pitch: number, volume: number): Promise<Buffer> {
+  const account = getGoogleServiceAccount();
+  const project = process.env.GOOGLE_CLOUD_PROJECT?.trim() || account.project_id;
+  if (!project) throw new Error('Render မှာ GOOGLE_CLOUD_PROJECT ကို သတ်မှတ်ပါ။');
+  const location = (process.env.GOOGLE_TTS_LOCATION || 'us').trim();
+  if (!['global', 'us', 'eu'].includes(location)) throw new Error('GOOGLE_TTS_LOCATION ကို global, us သို့မဟုတ် eu ထဲမှ ရွေးပါ။');
+  const host = location === 'global' ? 'aiplatform.googleapis.com' : 'aiplatform.' + location + '.rep.googleapis.com';
+  const token = await getGoogleTtsAccessToken(account);
+  const pace = rate === 1 ? 'natural speaking pace' : 'speaking pace approximately ' + rate.toFixed(2) + ' times normal';
+  const pitchText = pitch === 0 ? 'natural pitch' : pitch < 0 ? 'slightly lower pitch (' + pitch + ' semitones)' : 'slightly higher pitch (' + pitch + ' semitones)';
+  const style = 'Speak clearly in natural spoken Burmese (Myanmar language), with ' + pace + ', ' + pitchText + ', and ' + volume + '% vocal intensity. Read the Burmese text exactly; do not translate, summarize, or add words.';
+  const response = await fetch('https://' + host + '/v1/projects/' + encodeURIComponent(project) + '/locations/' + location + '/publishers/google/models/' + GEMINI_TTS_MODEL + ':generateContent', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text, speechMetadata: { style } }] }],
+      generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { voice } } }
+    })
+  });
+  const data: any = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error('Gemini TTS API အမှား: ' + String(data?.error?.message || ('Vertex AI returned HTTP ' + response.status)).slice(0, 400));
+  const audioPart = data?.candidates?.[0]?.content?.parts?.find((part: any) => typeof part?.inlineData?.data === 'string');
+  if (!audioPart?.inlineData?.data) throw new Error('Gemini TTS မှ WAV အသံဒေတာ မရရှိပါ။');
+  return Buffer.from(audioPart.inlineData.data, 'base64');
+}
+
+function extractPcmFromWav(wav: Buffer): Buffer {
+  if (wav.toString('ascii', 0, 4) !== 'RIFF' || wav.toString('ascii', 8, 12) !== 'WAVE') throw new Error('Gemini TTS မှ WAV ဖိုင်ပုံစံ မမှန်ပါ။');
+  let offset = 12, format = 0, channels = 0, sampleRate = 0, bitsPerSample = 0;
+  while (offset + 8 <= wav.length) {
+    const id = wav.toString('ascii', offset, offset + 4);
+    const size = wav.readUInt32LE(offset + 4);
+    const body = offset + 8;
+    if (body + size > wav.length) throw new Error('Gemini TTS WAV chunk အရွယ်အစား မမှန်ပါ။');
+    if (id === 'fmt ' && size >= 16) {
+      format = wav.readUInt16LE(body); channels = wav.readUInt16LE(body + 2);
+      sampleRate = wav.readUInt32LE(body + 4); bitsPerSample = wav.readUInt16LE(body + 14);
+    } else if (id === 'data') {
+      if (format !== 1 || channels !== 1 || sampleRate !== 24000 || bitsPerSample !== 16) throw new Error('Gemini TTS WAV format မျှော်မှန်းထားသည့် 24kHz mono PCM မဟုတ်ပါ။');
+      return wav.subarray(body, body + size);
+    }
+    offset = body + size + (size % 2);
+  }
+  throw new Error('Gemini TTS WAV ထဲမှာ PCM data မတွေ့ပါ။');
+}
+
+function buildPcmWav(pcm: Buffer): Buffer {
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0); header.writeUInt32LE(36 + pcm.length, 4); header.write('WAVE', 8);
+  header.write('fmt ', 12); header.writeUInt32LE(16, 16); header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22); header.writeUInt32LE(24000, 24); header.writeUInt32LE(48000, 28);
+  header.writeUInt16LE(2, 32); header.writeUInt16LE(16, 34); header.write('data', 36);
+  header.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([header, pcm]);
+}
+
+async function convertWavToMp3(wav: Buffer): Promise<Buffer> {
+  const ffmpeg = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'wav', '-i', 'pipe:0', '-vn', '-codec:a', 'libmp3lame', '-b:a', '192k', '-f', 'mp3', 'pipe:1'], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const output: Buffer[] = [], errors: Buffer[] = [];
+  ffmpeg.stdout.on('data', (chunk: Buffer) => output.push(Buffer.from(chunk)));
+  ffmpeg.stderr.on('data', (chunk: Buffer) => errors.push(Buffer.from(chunk)));
+  const finished = new Promise<void>((resolve, reject) => {
+    ffmpeg.once('error', reject);
+    ffmpeg.once('close', (code) => code === 0 ? resolve() : reject(new Error(Buffer.concat(errors).toString('utf8').slice(0, 300) || ('FFmpeg exited with ' + code))));
+  });
+  ffmpeg.stdin.end(wav);
+  await finished;
+  const mp3 = Buffer.concat(output);
+  if (!mp3.length) throw new Error('FFmpeg မှ MP3 ဖိုင် မထုတ်ပေးနိုင်ပါ။');
+  return mp3;
+}
+
+app.get('/api/voice/status', (_req: Request, res: Response) => {
+  let accountProject = '';
+  try { accountProject = getGoogleServiceAccount().project_id || ''; } catch { /* configuration is not ready */ }
+  res.json({
+    success: true,
+    providers: {
+      edge: { configured: true, voices: [...EDGE_MYANMAR_VOICES] },
+      gemini: {
+        configured: Boolean(process.env.GOOGLE_SERVICE_ACCOUNT_JSON && (process.env.GOOGLE_CLOUD_PROJECT || accountProject)),
+        model: GEMINI_TTS_MODEL, location: process.env.GOOGLE_TTS_LOCATION || 'us',
+        voices: [...GEMINI_TTS_VOICES]
+      }
+    }
+  });
+});
+
 app.post('/api/voice/generate', async (req: Request, res: Response) => {
   const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
   const voice = typeof req.body?.voice === 'string' ? req.body.voice : '';
-  const rate = Number(req.body?.rate ?? 1);
-  const pitch = Number(req.body?.pitch ?? 0);
-  const volume = Number(req.body?.volume ?? 100);
-
-  if (!text) {
-    res.status(400).json({ success: false, error: 'အသံထုတ်ရန် မြန်မာစာသား ထည့်ပါ။' });
-    return;
+  const rate = Number(req.body?.rate ?? 1), pitch = Number(req.body?.pitch ?? 0), volume = Number(req.body?.volume ?? 100);
+  if (!text) { res.status(400).json({ success: false, error: 'အသံထုတ်ရန် မြန်မာစာသား ထည့်ပါ။' }); return; }
+  if (Array.from(text).length > 12000) { res.status(413).json({ success: false, error: 'စာသားအရှည် ၁၂,၀၀၀ လုံးထက် မကျော်ရပါ။ အပိုင်းခွဲပြီး ထုတ်ပါ။' }); return; }
+  if (!EDGE_MYANMAR_VOICES.has(voice) && !GEMINI_TTS_VOICES.has(voice)) { res.status(400).json({ success: false, error: 'ရွေးချယ်ထားသော Voice ကို မထောက်ပံ့ပါ။' }); return; }
+  if (!Number.isFinite(rate) || rate < 0.75 || rate > 1.5 || !Number.isFinite(pitch) || pitch < -20 || pitch > 20 || !Number.isFinite(volume) || volume < 0 || volume > 100) {
+    res.status(400).json({ success: false, error: 'Voice Rate, Pitch သို့မဟုတ် Volume တန်ဖိုး မမှန်ပါ။' }); return;
   }
-  if (Array.from(text).length > 12000) {
-    res.status(413).json({ success: false, error: 'စာသားအရှည် ၁၂,၀၀၀ လုံးထက် မကျော်ရပါ။ အပိုင်းခွဲပြီး ထုတ်ပါ။' });
-    return;
-  }
-  if (!ALLOWED_MYANMAR_VOICES.has(voice)) {
-    res.status(400).json({ success: false, error: 'ရွေးချယ်ထားသော မြန်မာအသံကို မထောက်ပံ့ပါ။' });
-    return;
-  }
-  if (!Number.isFinite(rate) || rate < 0.75 || rate > 1.5 ||
-      !Number.isFinite(pitch) || pitch < -20 || pitch > 20 ||
-      !Number.isFinite(volume) || volume < 0 || volume > 100) {
-    res.status(400).json({ success: false, error: 'Voice Rate, Pitch သို့မဟုတ် Volume တန်ဖိုး မမှန်ပါ။' });
-    return;
-  }
-
   try {
+    if (GEMINI_TTS_VOICES.has(voice)) {
+      const pcmParts: Buffer[] = [];
+      for (const chunk of splitTtsText(text, 1600)) pcmParts.push(extractPcmFromWav(await generateGeminiTtsWav(chunk, voice, rate, pitch, volume)));
+      const mp3 = await convertWavToMp3(buildPcmWav(Buffer.concat(pcmParts)));
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Content-Disposition', 'attachment; filename="recapforge-' + voice.toLowerCase() + '-gemini.mp3"');
+      res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-TTS-Provider', 'gemini-vertex-ai');
+      res.send(mp3); return;
+    }
+    // Original Microsoft Edge TTS path retained for Thiha and Nilar.
     const chunks = splitTtsText(text);
     const prosody = {
-      rate: `${Math.round((rate - 1) * 100) >= 0 ? '+' : ''}${Math.round((rate - 1) * 100)}%`,
-      pitch: `${pitch >= 0 ? '+' : ''}${pitch}Hz`,
-      volume: String(volume)
+      rate: (Math.round((rate - 1) * 100) >= 0 ? '+' : '') + Math.round((rate - 1) * 100) + '%',
+      pitch: (pitch >= 0 ? '+' : '') + pitch + 'Hz', volume: String(volume)
     };
-
     res.setHeader('Content-Type', 'audio/mpeg');
-    res.setHeader('Content-Disposition', `inline; filename="recapforge-${voice === 'my-MM-ThihaNeural' ? 'thiha' : 'nilar'}.mp3"`);
-    res.setHeader('Cache-Control', 'no-store');
-
+    res.setHeader('Content-Disposition', 'inline; filename="recapforge-' + (voice === 'my-MM-ThihaNeural' ? 'thiha' : 'nilar') + '.mp3"');
+    res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-TTS-Provider', 'microsoft-edge');
     for (const chunk of chunks) {
-      const tts = new EdgeTTS({
-        voice,
-        lang: 'my-MM',
-        outputFormat: 'audio-24khz-48kbitrate-mono-mp3',
-        rate: prosody.rate,
-        pitch: prosody.pitch,
-        volume: prosody.volume,
-        timeout: 120000
-      });
-
+      const tts = new EdgeTTS({ voice, lang: 'my-MM', outputFormat: 'audio-24khz-48kbitrate-mono-mp3', rate: prosody.rate, pitch: prosody.pitch, volume: prosody.volume, timeout: 120000 });
       for await (const part of tts.streamAudio(chunk)) {
         if (Buffer.isBuffer(part)) {
-          if (!res.write(part)) {
-            await new Promise<void>((resolve) => res.once('drain', resolve));
-          }
+          if (!res.write(part)) await new Promise<void>((resolve) => res.once('drain', resolve));
         }
       }
     }
-
     res.end();
   } catch (error) {
     console.error('Myanmar TTS generation failed:', error);
-    if (!res.headersSent) {
-      res.status(502).json({
-        success: false,
-        error: 'Microsoft Edge Read Aloud မှ အသံမရရှိပါ။ ခဏစောင့်ပြီး ပြန်စမ်းပါ။ Service က အချိန်ပိုင်း ပိတ်ထားခြင်း သို့မဟုတ် ကန့်သတ်ထားခြင်း ဖြစ်နိုင်ပါတယ်။'
-      });
-    } else {
-      res.destroy(error instanceof Error ? error : undefined);
-    }
+    if (!res.headersSent) res.status(502).json({ success: false, error: error instanceof Error ? error.message : 'TTS generation failed.' });
+    else res.destroy(error instanceof Error ? error : undefined);
   }
 });
-
 
 // ORIGINAL VIDEO TEXT EXTRACTION
 // ======================================================
@@ -1291,12 +1969,21 @@ app.post('/api/voice/generate', async (req: Request, res: Response) => {
 app.post(
   '/api/ai/extract-original-script',
   async (req: Request, res: Response) => {
-    const apiKey = process.env.GEMINI_API_KEY;
-
+    const requestedProvider = String(req.headers['x-extraction-provider'] || 'free-auto');
+    if (!['free-auto', 'groq', 'gemini'].includes(requestedProvider)) {
+      res.status(400).json({ success: false, error: 'Original Script Provider ရွေးချယ်မှု မမှန်ပါ။' });
+      return;
+    }
+    const provider = requestedProvider as 'free-auto' | 'groq' | 'gemini';
+    const apiKey = provider === 'gemini'
+      ? process.env.GEMINI_API_KEY
+      : process.env.GROQ_API_KEY;
     if (!apiKey) {
       res.status(503).json({
         success: false,
-        error: 'Gemini API Key ကို Backend မှာ မတွေ့ပါ။'
+        error: provider === 'gemini'
+          ? 'GEMINI_API_KEY မရှိပါ။ Gemini Provider ကိုရွေးပါ သို့မဟုတ် Free Auto အတွက် GROQ_API_KEY ထည့်ပါ။'
+          : 'GROQ_API_KEY မရှိသေးပါ။ Render Backend Environment မှာ Groq API Key ထည့်ရန်လိုပါတယ်။'
       });
       return;
     }
@@ -1375,6 +2062,8 @@ app.post(
       const job: ExtractionJob = {
         id: jobId,
         status: 'uploading',
+        progress: 5,
+        progressStage: 'Gemini ဆီ Video ပို့ရန် ပြင်ဆင်နေပါတယ်။',
         fileName,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
@@ -1387,6 +2076,7 @@ app.post(
         filePath,
         fileSize,
         mimeType,
+        provider,
         apiKey
       );
 
@@ -1443,6 +2133,8 @@ app.get(
       success: true,
       jobId: job.id,
       status: job.status,
+      progress: job.progress,
+      progressStage: job.progressStage,
       fileName: job.fileName,
       createdAt: job.createdAt,
       updatedAt: job.updatedAt,
@@ -1451,6 +2143,78 @@ app.get(
     });
   }
 );
+
+// ======================================================
+// GEMINI RECAP SCRIPT GENERATION (SEPARATE HOOK + MAIN STORY)
+// ======================================================
+
+app.post('/api/ai/generate-recap-script', async (req: Request, res: Response) => {
+  const provider = typeof req.body?.provider === 'string' ? req.body.provider : 'free-auto';
+  if (!['free-auto', 'groq', 'openrouter', 'gemini'].includes(provider)) {
+    res.status(400).json({ success: false, error: 'AI Provider ရွေးချယ်မှု မမှန်ပါ။' });
+    return;
+  }
+
+  const body = req.body as Partial<GeminiRecapScriptInput> | undefined;
+  const allowedHookDurations = [5, 8, 10, 12, 15];
+  if (!body || !Array.isArray(body.originalItems) || body.originalItems.length === 0 ||
+      body.originalItems.length > 2000) {
+    res.status(400).json({ success: false, error: 'Original Script စာကြောင်းများ မရှိပါ သို့မဟုတ် အရေအတွက် မမှန်ပါ။' });
+    return;
+  }
+  if (typeof body.hookEnabled !== 'boolean' ||
+      !Number.isInteger(body.hookDuration) ||
+      !allowedHookDurations.includes(body.hookDuration as number)) {
+    res.status(400).json({ success: false, error: 'Hook ON/OFF သို့မဟုတ် ကြာချိန် မမှန်ပါ။' });
+    return;
+  }
+
+  const items = body.originalItems.filter((item) =>
+    item && typeof item.id === 'string' && typeof item.text === 'string' && item.text.trim()
+  ).map((item) => ({
+    id: item.id.slice(0, 100),
+    text: item.text.trim(),
+    startSeconds: typeof item.startSeconds === 'number' && Number.isFinite(item.startSeconds)
+      ? item.startSeconds : undefined,
+    endSeconds: typeof item.endSeconds === 'number' && Number.isFinite(item.endSeconds)
+      ? item.endSeconds : undefined,
+    sourceType: typeof item.sourceType === 'string' ? item.sourceType.slice(0, 40) : undefined
+  }));
+
+  const totalSourceChars = items.reduce((total, item) => total + item.text.length, 0);
+  if (!items.length || totalSourceChars > 120000) {
+    res.status(413).json({ success: false, error: 'Original Script အလွန်ရှည်နေပါတယ်။ အပိုင်းခွဲပြီး ထုတ်ယူပါ။' });
+    return;
+  }
+
+  const input: GeminiRecapScriptInput = {
+    originalItems: items,
+    style: typeof body.style === 'string' ? body.style.slice(0, 120) : 'Direct Narration Style',
+    voiceTone: typeof body.voiceTone === 'string' ? body.voiceTone.slice(0, 80) : 'Natural',
+    hookEnabled: body.hookEnabled,
+    hookDuration: body.hookDuration as number
+  };
+
+  try {
+    console.log(`Starting recap generation: provider=${provider}, items=${items.length}, sourceChars=${totalSourceChars}, hook=${input.hookEnabled}, duration=${input.hookDuration}s.`);
+    const generated = await generateFreeProviderRecapScript(input, provider);
+    res.json({
+      success: true,
+      hookScript: generated.hookScript,
+      mainStory: generated.mainStory,
+      model: generated.model,
+      sourceItemCount: items.length,
+      hookEnabled: input.hookEnabled,
+      hookDuration: input.hookDuration
+    });
+  } catch (error) {
+    console.error('Recap script generation failed:', error);
+    res.status(502).json({
+      success: false,
+      error: error instanceof Error ? error.message : 'Recap Script ထုတ်ယူမှု မအောင်မြင်ပါ။'
+    });
+  }
+});
 
 // ======================================================
 // DISABLE OLD IMAGE-BASED SCRIPT GENERATION
@@ -1556,6 +2320,58 @@ app.post('/api/projects/:id/export-subtitles', async (req: Request, res: Respons
 const pendingExportVoices = new Map<string, { projectId: string; filePath: string; createdAt: number }>();
 const pendingExportMusic = new Map<string, { projectId: string; filePath: string; createdAt: number }>();
 const pendingExportLogos = new Map<string, { projectId: string; filePath: string; createdAt: number; contentType: string }>();
+type PendingExportDownload = {
+  projectId: string;
+  filePath: string;
+  fileName: string;
+  contentType: string;
+  size: number;
+  createdAt: number;
+};
+const pendingExportDownloads = new Map<string, PendingExportDownload>();
+type PendingExportUpload = {
+  projectId: string;
+  filePath: string;
+  fileName: string;
+  contentType: string;
+  totalBytes: number;
+  receivedBytes: number;
+  createdAt: number;
+  complete: boolean;
+  uploading: boolean;
+  lastChunkStart?: number;
+  lastChunkEnd?: number;
+};
+const pendingExportUploads = new Map<string, PendingExportUpload>();
+const EXPORT_UPLOAD_TTL_MS = 2 * 60 * 60 * 1000;
+const EXPORT_UPLOAD_CHUNK_SIZE = 8 * 1024 * 1024;
+
+function cleanupExpiredExportUploads(now = Date.now()): void {
+  for (const [token, entry] of pendingExportUploads) {
+    if (!entry.uploading && now - entry.createdAt > EXPORT_UPLOAD_TTL_MS) {
+      pendingExportUploads.delete(token);
+      void unlink(entry.filePath).catch(() => undefined);
+    }
+  }
+}
+
+const exportUploadCleanupTimer = setInterval(cleanupExpiredExportUploads, 15 * 60 * 1000);
+exportUploadCleanupTimer.unref();
+
+const EXPORT_DOWNLOAD_TTL_MS = 2 * 60 * 60 * 1000;
+
+function cleanupExpiredExportDownloads(now = Date.now()): void {
+  for (const [token, entry] of pendingExportDownloads) {
+    if (now - entry.createdAt > EXPORT_DOWNLOAD_TTL_MS) {
+      pendingExportDownloads.delete(token);
+      void unlink(entry.filePath).catch(() => undefined);
+    }
+  }
+}
+
+const exportDownloadCleanupTimer = setInterval(cleanupExpiredExportDownloads, 15 * 60 * 1000);
+exportDownloadCleanupTimer.unref();
+
 const MAX_EXPORT_VOICE_SIZE = 100 * 1024 * 1024;
 
 app.post('/api/projects/:id/export-voice', async (req: Request, res: Response) => {
@@ -1771,10 +2587,199 @@ app.post('/api/projects/:id/export-logo', async (req: Request, res: Response) =>
   }
 });
 
+// ======================================================
+// CHUNKED SOURCE VIDEO UPLOAD
+// Each request stays below Cloudflare's 100MB Free-plan body limit.
+// ======================================================
+
+app.post('/api/projects/:id/export-upload', async (req: Request, res: Response) => {
+  const project = findProject(String(req.params.id));
+  if (!project) {
+    res.status(404).json({ success: false, error: 'Project ကို မတွေ့ပါ။' });
+    return;
+  }
+
+  const fileName = String(req.body?.fileName || '').trim().slice(0, 255);
+  const contentType = String(req.body?.contentType || '').split(';')[0].trim().toLowerCase();
+  const totalBytes = Number(req.body?.size);
+  const extension = fileName.split('.').pop()?.toLowerCase() || '';
+  const mimeByExtension: Record<string, string> = {
+    mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime',
+    mkv: 'video/x-matroska', mpeg: 'video/mpeg', mpg: 'video/mpeg',
+    avi: 'video/x-msvideo', flv: 'video/x-flv', wmv: 'video/x-ms-wmv',
+    '3gp': 'video/3gpp'
+  };
+  const mimeType = getVideoMimeType(contentType) || mimeByExtension[extension];
+
+  if (!fileName || !mimeType || !Number.isSafeInteger(totalBytes) || totalBytes <= 0 || totalBytes > MAX_VIDEO_SIZE) {
+    res.status(400).json({ success: false, error: 'Video ဖိုင်အမည်၊ Format သို့မဟုတ် အရွယ်အစား မမှန်ပါ။ အများဆုံး 2GB အထိသာ ခွင့်ပြုပါတယ်။' });
+    return;
+  }
+
+  try {
+    await runFfmpeg(['-hide_banner', '-version']);
+    await checkFfprobeAvailable();
+  } catch (error) {
+    console.error('Chunked export upload preflight failed:', error);
+    res.status(503).json({ success: false, error: 'Backend မှာ FFmpeg/FFprobe အဆင်သင့်မဖြစ်သေးပါ။' });
+    return;
+  }
+
+  cleanupExpiredExportUploads();
+  const uploadId = randomUUID();
+  const filePath = join(tmpdir(), `recapforge-upload-${uploadId}-input`);
+  pendingExportUploads.set(uploadId, {
+    projectId: project.id,
+    filePath,
+    fileName,
+    contentType: mimeType,
+    totalBytes,
+    receivedBytes: 0,
+    createdAt: Date.now(),
+    complete: false,
+    uploading: false
+  });
+
+  res.status(201).json({
+    success: true,
+    uploadId,
+    chunkSizeBytes: EXPORT_UPLOAD_CHUNK_SIZE,
+    totalBytes
+  });
+});
+
+app.put('/api/projects/:id/export-upload/:uploadId', async (req: Request, res: Response) => {
+  cleanupExpiredExportUploads();
+  const projectId = String(req.params.id);
+  const uploadId = String(req.params.uploadId);
+  const entry = pendingExportUploads.get(uploadId);
+
+  if (!entry || entry.projectId !== projectId) {
+    res.status(404).json({ success: false, error: 'Video Upload Session မတွေ့ပါ။ Upload ကို ပြန်စပါ။' });
+    return;
+  }
+  if (entry.uploading) {
+    res.status(409).json({ success: false, error: 'Video အပိုင်းတစ်ခု Upload လုပ်နေဆဲ ဖြစ်ပါတယ်။' });
+    return;
+  }
+
+  const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(String(req.headers['content-range'] || '').trim());
+  if (!range) {
+    res.status(400).json({ success: false, error: 'Video Upload Content-Range မမှန်ပါ။' });
+    return;
+  }
+
+  const start = Number(range[1]);
+  const end = Number(range[2]);
+  const total = Number(range[3]);
+  const expectedChunkBytes = end - start + 1;
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || total !== entry.totalBytes ||
+      end < start || end >= total ||
+      expectedChunkBytes <= 0 || expectedChunkBytes > EXPORT_UPLOAD_CHUNK_SIZE) {
+    res.status(416).json({ success: false, error: 'Video Upload အပိုင်းအစ အစီအစဉ် မမှန်ပါ။ ပြန်စတင်ပါ။' });
+    return;
+  }
+
+  // A mobile connection can drop after the server stored a chunk but before
+  // the browser received its acknowledgement. Accept an exact retry safely.
+  if (start < entry.receivedBytes) {
+    if (entry.lastChunkStart === start && entry.lastChunkEnd === end && end + 1 === entry.receivedBytes) {
+      res.json({
+        success: true,
+        receivedBytes: entry.receivedBytes,
+        totalBytes: entry.totalBytes,
+        complete: entry.complete,
+        duplicate: true
+      });
+    } else {
+      res.status(416).json({ success: false, error: 'Video Upload အပိုင်းအစ အစီအစဉ် မမှန်ပါ။ ပြန်စတင်ပါ။' });
+    }
+    return;
+  }
+  if (start !== entry.receivedBytes) {
+    if (entry.complete) {
+      res.status(409).json({ success: false, error: 'Video Upload ပြီးဆုံးပြီးသား ဖြစ်ပါတယ်။ Export ကို ဆက်လုပ်ပါ။' });
+      return;
+    }
+    res.status(416).json({ success: false, error: 'Video Upload အပိုင်းအစ အစီအစဉ် မမှန်ပါ။ ပြန်စတင်ပါ။' });
+    return;
+  }
+  if (entry.complete) {
+    res.status(409).json({ success: false, error: 'Video Upload ပြီးဆုံးပြီးသား ဖြစ်ပါတယ်။ Export ကို ဆက်လုပ်ပါ။' });
+    return;
+  }
+
+  entry.uploading = true;
+  const chunkPath = join(tmpdir(), `recapforge-upload-${uploadId}-${start}.part`);
+  let chunkBytes = 0;
+  try {
+    const sizeGuard = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        chunkBytes += chunk.length;
+        if (chunkBytes > expectedChunkBytes) {
+          callback(new Error('Video Upload အပိုင်းအရွယ်အစား သတ်မှတ်ချက်ထက် ကျော်နေပါတယ်။'));
+          return;
+        }
+        callback(null, chunk);
+      }
+    });
+    await pipeline(req, sizeGuard, createWriteStream(chunkPath));
+    if (chunkBytes !== expectedChunkBytes) {
+      throw new Error('Video Upload အပိုင်းအပြည့် မရောက်သေးပါ။ ပြန် Upload လုပ်ပါ။');
+    }
+
+    await pipeline(
+      createReadStream(chunkPath),
+      createWriteStream(entry.filePath, { flags: start === 0 ? 'w' : 'a' })
+    );
+    entry.lastChunkStart = start;
+    entry.lastChunkEnd = end;
+    entry.receivedBytes += chunkBytes;
+    entry.createdAt = Date.now();
+    entry.complete = entry.receivedBytes === entry.totalBytes;
+    res.json({
+      success: true,
+      receivedBytes: entry.receivedBytes,
+      totalBytes: entry.totalBytes,
+      complete: entry.complete
+    });
+  } catch (error) {
+    // Keep the upload session so the phone can retry the interrupted chunk.
+    // Roll back any partial append before allowing another request at this offset.
+    await truncate(entry.filePath, entry.receivedBytes).catch(() => undefined);
+    entry.createdAt = Date.now();
+    const message = error instanceof Error ? error.message : 'Video Upload မအောင်မြင်ပါ။';
+    console.error(`Chunked video upload failed: upload=${uploadId}, received=${entry.receivedBytes}`, error);
+    if (!res.headersSent && !res.destroyed) {
+      res.status(message.includes('ကျော်နေပါတယ်') ? 413 : 400).json({
+        success: false,
+        retryable: !message.includes('ကျော်နေပါတယ်'),
+        receivedBytes: entry.receivedBytes,
+        error: message
+      });
+    }
+  } finally {
+    entry.uploading = false;
+    await unlink(chunkPath).catch(() => undefined);
+  }
+});
+
 app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
   const project = findProject(String(req.params.id));
   if (!project) {
     res.status(404).json({ success: false, error: 'Project ကို မတွေ့ပါ။' });
+    return;
+  }
+
+  const uploadToken = String(req.body?.uploadId || '');
+  const uploadEntry = uploadToken ? pendingExportUploads.get(uploadToken) : undefined;
+  if (uploadToken && (!uploadEntry || uploadEntry.projectId !== project.id || !uploadEntry.complete ||
+      uploadEntry.receivedBytes !== uploadEntry.totalBytes || uploadEntry.uploading)) {
+    res.status(400).json({ success: false, error: 'မူရင်း Video Upload မပြည့်စုံသေးပါ။ Video ကို ပြန် Upload လုပ်ပါ။' });
+    return;
+  }
+  if (!uploadToken && String(req.headers['content-type'] || '').includes('application/json')) {
+    res.status(400).json({ success: false, error: 'Export အတွက် Video Upload ID မရရှိပါ။' });
     return;
   }
 
@@ -1855,6 +2860,10 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
       pendingExportLogos.delete(logoToken);
       await unlink(logoEntry.filePath).catch(() => undefined);
     }
+    if (uploadEntry) {
+      pendingExportUploads.delete(uploadToken);
+      await unlink(uploadEntry.filePath).catch(() => undefined);
+    }
     res.status(503).json({
       success: false,
       error: 'ဒီ Server မှာ FFmpeg သို့မဟုတ် FFprobe မတပ်ဆင်ရသေးပါ။ Video ကို Upload မလုပ်မီ Hosting Server နှစ်ခုလုံးကို install လုပ်ပေးရန် လိုအပ်ပါတယ်။'
@@ -1863,24 +2872,33 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
   }
 
   const jobId = randomUUID();
-  const inputPath = join(tmpdir(), `recapforge-export-${jobId}-input`);
+  const inputPath = uploadEntry?.filePath || join(tmpdir(), `recapforge-export-${jobId}-input`);
   const outputPath = join(tmpdir(), `recapforge-export-${jobId}.${extension}`);
   let watermarkTextPath = '';
-  let receivedBytes = 0;
+  let receivedBytes = uploadEntry?.receivedBytes || 0;
+  let keepOutputFile = false;
 
   try {
-    const sizeGuard = new Transform({
-      transform(chunk: Buffer, _encoding, callback) {
-        receivedBytes += chunk.length;
-        if (receivedBytes > MAX_VIDEO_SIZE) {
-          callback(new Error('Video ဖိုင်အရွယ်အစား 2GB ထက် ကျော်နေပါတယ်။'));
-          return;
-        }
-        callback(null, chunk);
+    if (uploadEntry) {
+      const uploadedStats = await stat(inputPath);
+      if (!uploadedStats.isFile() || uploadedStats.size !== uploadEntry.totalBytes) {
+        throw new Error('Upload လုပ်ထားသော Video ဖိုင် အပြည့်အစုံ မရရှိပါ။ ပြန် Upload လုပ်ပါ။');
       }
-    });
-    await pipeline(req, sizeGuard, createWriteStream(inputPath));
-    if (receivedBytes <= 0) throw new Error('Export လုပ်ရန် Video ဖိုင် မရရှိပါ။');
+      pendingExportUploads.delete(uploadToken);
+    } else {
+      const sizeGuard = new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          receivedBytes += chunk.length;
+          if (receivedBytes > MAX_VIDEO_SIZE) {
+            callback(new Error('Video ဖိုင်အရွယ်အစား 2GB ထက် ကျော်နေပါတယ်။'));
+            return;
+          }
+          callback(null, chunk);
+        }
+      });
+      await pipeline(req, sizeGuard, createWriteStream(inputPath));
+      if (receivedBytes <= 0) throw new Error('Export လုပ်ရန် Video ဖိုင် မရရှိပါ။');
+    }
 
     const height = resolution === '720p' ? 720 : 1080;
     const width = height * (platform === 'tiktok' || platform === 'shorts' ? 9 / 16 : 16 / 9);
@@ -2026,7 +3044,6 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     const outputStats = await stat(outputPath);
     if (!outputStats.size) throw new Error('FFmpeg က ဗလာဖိုင် ထုတ်ပေးထားပါတယ်။');
 
-    // Do not report success until FFprobe confirms a readable video container and video stream.
     const probe = await inspectCommand('ffprobe', [
       '-v', 'error',
       '-show_entries', 'format=format_name,duration,size',
@@ -2034,18 +3051,10 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
       '-of', 'json',
       outputPath
     ]);
-    if (!probe.available) {
-      throw new Error(`MP4 ဖိုင်ကို FFprobe ဖြင့် အတည်မပြုနိုင်ပါ: ${probe.output || 'FFprobe failed'}`);
-    }
-    let verifiedOutput: {
-      format?: { format_name?: string; duration?: string };
-      streams?: Array<{ codec_type?: string; codec_name?: string; width?: number; height?: number }>;
-    };
-    try {
-      verifiedOutput = JSON.parse(probe.output);
-    } catch {
-      throw new Error('FFprobe က Export ဖိုင်အချက်အလက်ကို ဖတ်မရပါ။');
-    }
+    if (!probe.available) throw new Error(`Export MP4 ကို FFprobe ဖြင့် အတည်မပြုနိုင်ပါ: ${probe.output || 'FFprobe failed'}`);
+    let verifiedOutput: { format?: { format_name?: string; duration?: string }; streams?: Array<{ codec_type?: string }> };
+    try { verifiedOutput = JSON.parse(probe.output); }
+    catch { throw new Error('FFprobe က Export ဖိုင်အချက်အလက်ကို ဖတ်မရပါ။'); }
     const formatNames = String(verifiedOutput.format?.format_name || '').split(',');
     const hasVideo = (verifiedOutput.streams || []).some((stream) => stream.codec_type === 'video');
     const durationSeconds = Number(verifiedOutput.format?.duration || 0);
@@ -2056,11 +3065,29 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     }
     console.log(`Video export verified: job=${jobId}, bytes=${outputStats.size}, duration=${durationSeconds.toFixed(2)}s, container=${formatNames.join(',')}`);
 
-    res.setHeader('Content-Type', format === 'mp4' ? 'video/mp4' : 'video/webm');
-    res.setHeader('Content-Length', String(outputStats.size));
-    res.setHeader('Content-Disposition', `attachment; filename="recapforge-${safeFileName(project.name)}.${extension}"`);
-    res.setHeader('Cache-Control', 'no-store');
-    await pipeline(createReadStream(outputPath), res);
+    cleanupExpiredExportDownloads();
+    const downloadToken = randomUUID();
+    const downloadFileName = `recapforge-${safeFileName(project.name)}.${extension}`;
+    const contentType = format === 'mp4' ? 'video/mp4' : 'video/webm';
+    pendingExportDownloads.set(downloadToken, {
+      projectId: project.id,
+      filePath: outputPath,
+      fileName: downloadFileName,
+      contentType,
+      size: outputStats.size,
+      createdAt: Date.now()
+    });
+    keepOutputFile = true;
+    console.log(`Video export ready for download: job=${jobId}, token=${downloadToken}, bytes=${outputStats.size}`);
+    res.status(201).json({
+      success: true,
+      downloadToken,
+      downloadUrl: `/api/projects/${encodeURIComponent(project.id)}/export-download/${downloadToken}`,
+      fileName: downloadFileName,
+      contentType,
+      bytes: outputStats.size,
+      durationSeconds
+    });
   } catch (error) {
     console.error(`FFmpeg export failed: job=${jobId}`, error);
     if (!res.headersSent) {
@@ -2071,7 +3098,8 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
       res.destroy(error instanceof Error ? error : undefined);
     }
   } finally {
-    await Promise.all([inputPath, outputPath, watermarkTextPath].filter(Boolean).map((path) => unlink(path).catch(() => undefined)));
+    await Promise.all([inputPath, watermarkTextPath].filter(Boolean).map((path) => unlink(path).catch(() => undefined)));
+    if (!keepOutputFile) await unlink(outputPath).catch(() => undefined);
     if (subtitleEntry) {
       pendingExportSubtitles.delete(subtitleToken);
       await unlink(subtitleEntry.filePath).catch(() => undefined);
@@ -2087,6 +3115,100 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     if (logoEntry) {
       pendingExportLogos.delete(logoToken);
       await unlink(logoEntry.filePath).catch(() => undefined);
+    }
+  }
+});
+
+// ======================================================
+// STREAM VERIFIED EXPORT FILES TO THE BROWSER
+// Supports normal downloads, HEAD checks, and resumable byte-range requests.
+// ======================================================
+
+app.get('/api/projects/:id/export-download/:token', async (req: Request, res: Response) => {
+  cleanupExpiredExportDownloads();
+  const projectId = String(req.params.id);
+  const token = String(req.params.token);
+  const entry = pendingExportDownloads.get(token);
+
+  if (!entry || entry.projectId !== projectId) {
+    res.status(404).json({ success: false, error: 'Download ဖိုင် သက်တမ်းကုန်သွားပါပြီ။ Video ကို ပြန် Export လုပ်ပါ။' });
+    return;
+  }
+  // Extend the retention window when a download or resume request starts.
+  entry.createdAt = Date.now();
+
+  try {
+    const currentStats = await stat(entry.filePath);
+    if (!currentStats.isFile() || currentStats.size !== entry.size || currentStats.size <= 0) {
+      throw new Error('Export file is missing or incomplete.');
+    }
+  } catch {
+    pendingExportDownloads.delete(token);
+    await unlink(entry.filePath).catch(() => undefined);
+    res.status(410).json({ success: false, error: 'Download ဖိုင်ကို Server မှာ မတွေ့တော့ပါ။ Video ကို ပြန် Export လုပ်ပါ။' });
+    return;
+  }
+
+  let start = 0;
+  let end = entry.size - 1;
+  let statusCode = 200;
+  const rangeHeader = req.headers.range;
+
+  if (rangeHeader) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+    if (!match || (!match[1] && !match[2])) {
+      res.setHeader('Content-Range', `bytes */${entry.size}`);
+      res.status(416).end();
+      return;
+    }
+
+    if (!match[1]) {
+      const suffixLength = Number(match[2]);
+      if (!Number.isSafeInteger(suffixLength) || suffixLength <= 0) {
+        res.setHeader('Content-Range', `bytes */${entry.size}`);
+        res.status(416).end();
+        return;
+      }
+      start = Math.max(0, entry.size - suffixLength);
+    } else {
+      start = Number(match[1]);
+      if (match[2]) end = Math.min(entry.size - 1, Number(match[2]));
+    }
+
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
+        start < 0 || start >= entry.size || end < start) {
+      res.setHeader('Content-Range', `bytes */${entry.size}`);
+      res.status(416).end();
+      return;
+    }
+    statusCode = 206;
+  }
+
+  res.setHeader('Content-Type', entry.contentType);
+  res.setHeader('Content-Length', String(end - start + 1));
+  res.setHeader('Content-Disposition', `attachment; filename="${entry.fileName}"`);
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (statusCode === 206) {
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${entry.size}`);
+  }
+  res.status(statusCode);
+
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+
+  try {
+    await pipeline(createReadStream(entry.filePath, { start, end }), res);
+    console.log(`Export download completed: token=${token}, bytes=${end - start + 1}, range=${statusCode === 206}`);
+  } catch (error) {
+    console.error(`Export download stream failed: token=${token}`, error);
+    if (!res.headersSent) {
+      res.status(500).json({ success: false, error: 'MP4 Download ပို့မရပါ။ ပြန်ကြိုးစားပါ။' });
+    } else {
+      res.destroy(error instanceof Error ? error : undefined);
     }
   }
 });
