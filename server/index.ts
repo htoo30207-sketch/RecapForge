@@ -668,7 +668,7 @@ async function generateFreeProviderRecapScript(
   const fallbackCloudflareModel = '@cf/meta/llama-3.1-8b-instruct-fp8-fast';
   const cloudflareEndpoint = (model: string) =>
     'https://api.cloudflare.com/client/v4/accounts/' + encodeURIComponent(cloudflareAccountId) +
-    '/ai/run/' + encodeURIComponent(model);
+    '/ai/run/' + model;
   const available: Array<{ name: RecapProvider; key: string | undefined; url: string; model: string }> = [
     {
       name: 'cloudflare',
