@@ -22,7 +22,7 @@ interface SceneDetectorProps {
   project: RecapProject | null;
 }
 
-interface SceneItem {
+export interface SceneItem {
   id: string;
   start: number;
   end: number;
@@ -190,7 +190,7 @@ function compareFrames(
   );
 }
 
-async function detectScenesAutomatically(
+export async function detectScenesAutomatically(
   file: File,
   duration: number,
   threshold: number,
