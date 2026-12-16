@@ -360,7 +360,7 @@ app.post('/api/media/preview-transcode', async (req: Request, res: Response) => 
 
   const jobId = randomUUID();
   const inputPath = uploadEntry?.filePath || join(tmpdir(), `recapforge-preview-${jobId}.source`);
-  const outputPath = join(tmpdir(), `recapforge-preview-${jobId}.mp4');
+  const outputPath = join(tmpdir(), `recapforge-preview-${jobId}.mp4`);
   let inputBytes = 0;
 
   try {
