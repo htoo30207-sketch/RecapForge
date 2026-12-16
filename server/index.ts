@@ -52,7 +52,7 @@ function isRecapForgeVercelOrigin(origin: string): boolean {
   try {
     const parsed = new URL(origin);
     return parsed.protocol === 'https:' &&
-      /^recap-forge-[a-z0-9-]+-movie-recup\\.vercel\\.app$/i.test(parsed.hostname);
+      /^recap-forge-[a-z0-9-]+-movie-recup\.vercel\.app$/i.test(parsed.hostname);
   } catch {
     return false;
   }
