@@ -88,10 +88,7 @@ export function getProjectStorageItem(key: string): string | null {
 
   try {
     const saved = window.localStorage.getItem(key);
-    if (saved !== null) {
-      void writeIndexedDb(key, saved);
-      return saved;
-    }
+    if (saved !== null) return saved;
   } catch {
     // Fall back to IndexedDB/session storage when local storage is blocked.
   }
@@ -100,7 +97,6 @@ export function getProjectStorageItem(key: string): string | null {
     const legacy = window.sessionStorage.getItem(key);
     if (legacy !== null) {
       try { window.localStorage.setItem(key, legacy); } catch { /* Keep session copy. */ }
-      void writeIndexedDb(key, legacy);
       return legacy;
     }
   } catch {
