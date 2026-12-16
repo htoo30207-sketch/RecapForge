@@ -1709,8 +1709,7 @@ app.get('/api/ai/status', (_req: Request, res: Response) => {
       (process.env.CLOUDFLARE_API_TOKEN ? 'Cloudflare Workers AI' : 'Google Gemini'),
     configured: Boolean(process.env.GROQ_API_KEY || process.env.CLOUDFLARE_API_TOKEN || process.env.GEMINI_API_KEY),
     extractionProviders: {
-      freeAuto: Boolean(process.env.GROQ_API_KEY ||
-        (process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_API_TOKEN)),
+      freeAuto: Boolean(process.env.GROQ_API_KEY || process.env.GEMINI_API_KEY),
       groq: Boolean(process.env.GROQ_API_KEY),
       cloudflareWorkersAi: Boolean(process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_API_TOKEN),
       gemini: Boolean(process.env.GEMINI_API_KEY)
@@ -2132,22 +2131,19 @@ app.post(
       ? process.env.GEMINI_API_KEY
       : process.env.GROQ_API_KEY;
 
-    if (provider === 'free-auto' && !isValidProviderApiKey(apiKey) && cloudflareConfigured) {
-      apiKey = '';
-      console.log('Free Auto extraction: Cloudflare Workers AI is configured as the vision fallback.');
-    } else if (provider === 'free-auto' && !isValidProviderApiKey(apiKey) &&
+    if (provider === 'free-auto' && !isValidProviderApiKey(apiKey) &&
         isValidProviderApiKey(process.env.GEMINI_API_KEY)) {
       console.warn('Free Auto extraction: Groq credential unavailable; falling back to Gemini.');
       provider = 'gemini';
       apiKey = process.env.GEMINI_API_KEY;
     }
 
-    if (!apiKey && !(provider === 'free-auto' && cloudflareConfigured)) {
+    if (!apiKey) {
       res.status(503).json({
         success: false,
         error: provider === 'gemini'
           ? 'GEMINI_API_KEY မရှိပါ။'
-          : 'GROQ_API_KEY မရှိပါ။ Free Auto အတွက် GROQ_API_KEY သို့မဟုတ် CLOUDFLARE_ACCOUNT_ID နှင့် CLOUDFLARE_API_TOKEN ထည့်ပါ။'
+          : 'GROQ_API_KEY မရှိပါ။ Free Auto အတွက် Groq Key လိုအပ်ပြီး Cloudflare ကို Vision OCR fallback အဖြစ် ထည့်နိုင်ပါတယ်။'
       });
       return;
     }
