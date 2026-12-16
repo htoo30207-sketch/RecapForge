@@ -2703,24 +2703,36 @@ app.post('/api/ai/translate-original-script', async (req: Request, res: Response
   // mutates opaque IDs or emits malformed objects for multi-item JSON.
   // Return a positional string array; the server restores trusted IDs.
   const prompt = [
-    'ROLE: Professional Myanmar movie-recap translator for natural spoken dubbing.',
-    'TASK: Translate every supplied source line separately into natural spoken Myanmar Burmese.',
-    'STRICT RULES:',
-    '1. Return exactly one Burmese translation string for each input line, in the same order.',
-    '2. Never output IDs, indexes, timestamps, source text, or extra fields.',
-    '3. Translate faithfully. Never summarize, combine, split, omit, or add events.',
-    '4. Do not invent names, relationships, genders, motives, dialogue, locations, powers, or facts.',
-    '5. If a source line is unclear, translate only the clearly supported meaning. Never guess.',
-    '6. Use natural spoken Myanmar SOV wording suitable for professional dubbing and Microsoft my-MM-ThihaNeural.',
-    '7. Script Style guides wording only. Voice Tone guides delivery mood only. Neither may change source facts.',
-    '8. Output Myanmar script only inside each translation string. No Latin, Chinese, Korean, speaker labels, markdown, notes, or commentary.',
-    '9. Do not add quotation marks, brackets, emoji, or explanations to the translation.',
+    'ROLE: You are an expert native Myanmar Burmese localization editor and professional movie-recap dubbing translator.',
+    'GOAL: Produce accurate, fluent Myanmar speech that sounds as if a skilled Myanmar narrator naturally told the story. Translate meaning, not source-language word order.',
+    'OUTPUT CONTRACT:',
+    '1. Return exactly one translation string for each input line, in precisely the same order.',
+    '2. Return only a JSON object with one property named translations, whose value is an array of strings. Do not return IDs, indexes, timestamps, source text, or explanations.',
+    '3. Never merge, split, reorder, omit, summarize, or duplicate input lines. Keep each line independently understandable without adding facts.',
+    'FACTUAL ACCURACY:',
+    '4. Preserve every explicit action, cause, result, negation, condition, quantity, rank, title, relationship, and time reference.',
+    '5. Never guess a character gender, relationship, identity, motive, location, power, name, or event that the source does not clearly establish.',
+    '6. If a source phrase is ambiguous or partially unreadable, translate only its clearly supported meaning. Do not fill gaps from imagination or genre knowledge.',
+    '7. Preserve names consistently. Phonetically render foreign names and titles in Myanmar script; do not leave Latin, Chinese, Japanese, or Korean characters in the translation.',
+    '8. Apply this glossary only when the exact source term appears: 月星 = ယွဲ့ရှင်း; 明义 = မင်ယိ; 多宝阁 = ရတနာမဏ္ဍပ်; 阁主 = မဏ္ဍပ်သခင်ကြီး; 紫霄拍卖行 = ဇီရှောင်လေလံအိမ်; 宗师级传承 = မဟာသိုင်းဆရာကြီးအဆင့် အမွေအနှစ်. Do not force these terms into unrelated lines.',
+    'NATURAL MYANMAR SPEECH:',
+    '9. Use natural spoken Myanmar sentence structure and fluent subject-object-verb order. Rewrite stiff literal translations into idiomatic spoken Burmese while preserving the exact meaning.',
+    '10. Prefer concise, clear narration. Avoid formal/literary endings and constructions such as သည်, ၏, ၍, မူ၍, ထို့နောက် when a natural spoken alternative works.',
+    '11. Avoid repetitive padding such as သူက ... ပြောလိုက်တယ်, သူက ... လိုက်တယ်, and repeated identical sentence openings. Use pronouns only when the person is clear; do not invent names to replace them.',
+    '12. Do not add dramatic exaggeration, rhetorical questions, filler phrases, extra explanations, or emotional reactions absent from the source.',
+    '13. Use Myanmar numerals for numbers where needed. Do not use ASCII digits or Latin-letter abbreviations. Spell out foreign abbreviations naturally in Myanmar script.',
+    '14. Do not add quotation marks, brackets, speaker labels, emoji, ellipses, em dashes, or decorative symbols.',
+    'STYLE AND VOICE:',
+    '15. Script Style affects narration phrasing only. Direct Narration should be clear and straightforward; Storytelling may be engaging but not invented or overdramatic; Epic Fantasy may sound grand while remaining natural spoken Burmese.',
+    '16. Voice Tone affects delivery mood only. It must never change facts, wording accuracy, or character intent. Keep Script Style and Voice Tone separate.',
+    '17. Write for Microsoft Edge TTS voice my-MM-ThihaNeural (Thiha): natural breath groups, smooth rhythm, and sentences that are easy to speak aloud.',
+    '18. Before returning, silently proofread every translation against its source for missing details, reversed meaning, awkward Burmese, repeated wording, and foreign-script characters. Correct issues before output.',
     'SCRIPT STYLE: ' + style,
     'VOICE TONE: ' + tone,
-    'INPUT LINES IN ORDER:',
+    'SOURCE LINES (translate each array element once, in order):',
     JSON.stringify(items.map((item) => item.text)),
-    'Return one valid JSON object only, with exactly this shape: {"translations":["မြန်မာဘာသာပြန်စာသား ၁","မြန်မာဘာသာပြန်စာသား ၂"]}. The array length and order must exactly match the input lines.'
-  ].join('\n');
+    'Return JSON only: {"translations":["မြန်မာဘာသာပြန်စာသား ၁","မြန်မာဘာသာပြန်စာသား ၂"]}. The translations array length must exactly equal the number of source lines.'
+  ].join('\\n');
 
   const primaryModel = process.env.CLOUDFLARE_TRANSLATION_MODEL ||
     process.env.CLOUDFLARE_SCRIPT_MODEL ||
@@ -2738,7 +2750,7 @@ app.post('/api/ai/translate-original-script', async (req: Request, res: Response
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           messages: [
-            { role: 'system', content: 'You are a precise professional Myanmar Burmese translator. Return only the requested positional JSON string array.' },
+            { role: 'system', content: 'You are a native-level Myanmar Burmese localization editor. Accuracy, natural spoken phrasing, strict source fidelity, and exact positional JSON output are mandatory. Follow every translation rule in the user message.' },
             { role: 'user', content: prompt }
           ],
           max_tokens: Math.min(4000, Math.max(800, Math.ceil(sourceChars * 5))),
@@ -2775,8 +2787,15 @@ app.post('/api/ai/translate-original-script', async (req: Request, res: Response
         entry && typeof entry === 'object' && typeof (entry as any).text === 'string'
           ? (entry as any).text.trim() : ''
       );
-      if (translatedTexts.length !== items.length || translatedTexts.some((value) => !value)) {
-        throw new Error('AI ဘာသာပြန်အဖြေမှာ စာကြောင်းအရေအတွက် မကိုက်ညီခြင်း သို့မဟုတ် စာသားပျောက်ဆုံးခြင်းရှိပါတယ်။ ဒီအပိုင်းကို မသိမ်းပါ။');
+      const hasForeignScript = translatedTexts.some((value) =>
+        /[A-Za-z\\u3400-\\u9FFF\\uAC00-\\uD7AF]/u.test(value)
+      );
+      const missingMyanmarScript = translatedTexts.some((value) =>
+        !/[\\u1000-\\u109F\\uA9E0-\\uA9FF\\uAA60-\\uAA7F]/u.test(value)
+      );
+      if (translatedTexts.length !== items.length || translatedTexts.some((value) => !value) ||
+          hasForeignScript || missingMyanmarScript) {
+        throw new Error('AI ဘာသာပြန်အဖြေမှာ စာကြောင်းအရေအတွက်မကိုက်ခြင်း၊ စာသားပျောက်ဆုံးခြင်း သို့မဟုတ် မြန်မာစာမဟုတ်သော အက္ခရာပါဝင်ခြင်းရှိပါတယ်။ ဒီအပိုင်းကို မသိမ်းပါ။');
       }
 
       const translations = items.map((item, index) => ({
