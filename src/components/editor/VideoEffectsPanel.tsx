@@ -23,6 +23,7 @@ export interface VideoEffectsSettings {
 }
 
 interface VideoEffectsPanelProps {
+  initialSettings?: Partial<VideoEffectsSettings>;
   onSettingsChange?: (settings: VideoEffectsSettings) => void;
   onLogoFileChange?: (file: File | null) => void;
   videoSrc?: string;
@@ -55,6 +56,7 @@ const defaultSettings: VideoEffectsSettings = {
 };
 
 export default function VideoEffectsPanel({
+  initialSettings = {},
   onSettingsChange,
   onLogoFileChange,
   videoSrc,
@@ -76,7 +78,7 @@ export default function VideoEffectsPanel({
     };
   }, [logoPreviewUrl]);
   const [settings, setSettings] =
-    useState<VideoEffectsSettings>(defaultSettings);
+    useState<VideoEffectsSettings>(() => ({ ...defaultSettings, ...initialSettings }));
 
   const update = <K extends keyof VideoEffectsSettings>(
     key: K,
