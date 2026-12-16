@@ -143,31 +143,36 @@ function openVoiceAssetDatabase(): Promise<IDBDatabase> {
 
 async function saveVoiceAsset(projectId: string, blob: Blob, fileName: string): Promise<void> {
   const database = await openVoiceAssetDatabase();
-  await new Promise<void>((resolve, reject) => {
-    const transaction = database.transaction(VOICE_ASSET_STORE, 'readwrite');
-    transaction.objectStore(VOICE_ASSET_STORE).put({
-      projectId,
-      blob,
-      fileName,
-      updatedAt: Date.now(),
-    } satisfies SavedVoiceAsset);
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error || new Error('Voice Audio ကို သိမ်းမရပါ။'));
-    transaction.onabort = () => reject(transaction.error || new Error('Voice Audio သိမ်းဆည်းမှု ပျက်သွားပါတယ်။'));
-  });
-  database.close();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(VOICE_ASSET_STORE, 'readwrite');
+      transaction.objectStore(VOICE_ASSET_STORE).put({
+        projectId,
+        blob,
+        fileName,
+        updatedAt: Date.now(),
+      } satisfies SavedVoiceAsset);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error || new Error('Voice Audio ကို သိမ်းမရပါ။'));
+      transaction.onabort = () => reject(transaction.error || new Error('Voice Audio သိမ်းဆည်းမှု ပျက်သွားပါတယ်။'));
+    });
+  } finally {
+    database.close();
+  }
 }
 
 async function loadVoiceAsset(projectId: string): Promise<SavedVoiceAsset | null> {
   const database = await openVoiceAssetDatabase();
-  const result = await new Promise<SavedVoiceAsset | null>((resolve, reject) => {
-    const transaction = database.transaction(VOICE_ASSET_STORE, 'readonly');
-    const request = transaction.objectStore(VOICE_ASSET_STORE).get(projectId);
-    request.onsuccess = () => resolve((request.result as SavedVoiceAsset | undefined) || null);
-    request.onerror = () => reject(request.error || new Error('Saved Voice Audio ကို ဖတ်မရပါ။'));
-  });
-  database.close();
-  return result;
+  try {
+    return await new Promise<SavedVoiceAsset | null>((resolve, reject) => {
+      const transaction = database.transaction(VOICE_ASSET_STORE, 'readonly');
+      const request = transaction.objectStore(VOICE_ASSET_STORE).get(projectId);
+      request.onsuccess = () => resolve((request.result as SavedVoiceAsset | undefined) || null);
+      request.onerror = () => reject(request.error || new Error('Saved Voice Audio ကို ဖတ်မရပါ။'));
+    });
+  } finally {
+    database.close();
+  }
 }
 
 function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string }) {
