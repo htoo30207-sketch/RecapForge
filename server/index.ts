@@ -2590,23 +2590,27 @@ app.post('/api/ai/translate-original-script', async (req: Request, res: Response
   const tone = typeof req.body?.voiceTone === 'string'
     ? req.body.voiceTone.slice(0, 80) : 'Deep';
 
+  // Do not ask the model to reproduce application IDs. Llama frequently
+  // mutates opaque IDs or emits malformed objects for multi-item JSON.
+  // Return a positional string array; the server restores trusted IDs.
   const prompt = [
     'ROLE: Professional Myanmar movie-recap translator for natural spoken dubbing.',
-    'TASK: Translate every supplied source item separately into natural spoken Myanmar Burmese.',
+    'TASK: Translate every supplied source line separately into natural spoken Myanmar Burmese.',
     'STRICT RULES:',
-    '1. Return exactly one translation for every input ID, preserving the exact ID and input order.',
-    '2. Translate faithfully. Never summarize, combine, split, omit, or add events.',
-    '3. Do not invent names, relationships, genders, motives, dialogue, locations, powers, or facts.',
-    '4. If a source line is unclear, translate only the clearly supported meaning. Never guess.',
-    '5. Use natural spoken Myanmar SOV wording suitable for professional dubbing and Microsoft my-MM-ThihaNeural.',
-    '6. Script Style guides wording only. Voice Tone guides delivery mood only. Neither may change source facts.',
-    '7. Output Myanmar script only. No Latin, Chinese, Korean, speaker labels, markdown, notes, or commentary.',
-    '8. Do not add quotation marks, brackets, emoji, or explanations.',
+    '1. Return exactly one Burmese translation string for each input line, in the same order.',
+    '2. Never output IDs, indexes, timestamps, source text, or extra fields.',
+    '3. Translate faithfully. Never summarize, combine, split, omit, or add events.',
+    '4. Do not invent names, relationships, genders, motives, dialogue, locations, powers, or facts.',
+    '5. If a source line is unclear, translate only the clearly supported meaning. Never guess.',
+    '6. Use natural spoken Myanmar SOV wording suitable for professional dubbing and Microsoft my-MM-ThihaNeural.',
+    '7. Script Style guides wording only. Voice Tone guides delivery mood only. Neither may change source facts.',
+    '8. Output Myanmar script only inside each translation string. No Latin, Chinese, Korean, speaker labels, markdown, notes, or commentary.',
+    '9. Do not add quotation marks, brackets, emoji, or explanations to the translation.',
     'SCRIPT STYLE: ' + style,
     'VOICE TONE: ' + tone,
-    'INPUT JSON:',
-    JSON.stringify({ items }),
-    'Return valid JSON only: {"translations":[{"id":"same input ID","text":"Myanmar translation"}]}'
+    'INPUT LINES IN ORDER:',
+    JSON.stringify(items.map((item) => item.text)),
+    'Return one valid JSON object only, with exactly this shape: {"translations":["မြန်မာဘာသာပြန်စာသား ၁","မြန်မာဘာသာပြန်စာသား ၂"]}. The array length and order must exactly match the input lines.'
   ].join('\n');
 
   const primaryModel = process.env.CLOUDFLARE_TRANSLATION_MODEL ||
@@ -2625,11 +2629,11 @@ app.post('/api/ai/translate-original-script', async (req: Request, res: Response
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           messages: [
-            { role: 'system', content: 'You are a precise professional Myanmar Burmese translator. Never alter source facts or IDs.' },
+            { role: 'system', content: 'You are a precise professional Myanmar Burmese translator. Return only the requested positional JSON string array.' },
             { role: 'user', content: prompt }
           ],
-          max_tokens: Math.min(6000, Math.max(1000, Math.ceil(sourceChars * 4))),
-          temperature: 0.15,
+          max_tokens: Math.min(4000, Math.max(800, Math.ceil(sourceChars * 5))),
+          temperature: 0.1,
           response_format: { type: 'json_object' }
         }),
         signal: AbortSignal.timeout(180000)
@@ -2656,19 +2660,23 @@ app.post('/api/ai/translate-original-script', async (req: Request, res: Response
       if (!generatedText.trim()) throw new Error('Cloudflare Workers AI က ဘာသာပြန်အဖြေ မပေးပါ။');
 
       const parsed = extractJson(generatedText) as { translations?: unknown };
-      if (!Array.isArray(parsed?.translations)) throw new Error('AI မှ translations JSON မရရှိပါ။');
-      const returned = parsed.translations.map((entry: any) => ({
-        id: typeof entry?.id === 'string' ? entry.id : '',
-        text: typeof entry?.text === 'string' ? entry.text.trim() : ''
-      }));
-      const expectedIds = items.map((item) => item.id);
-      if (returned.length !== expectedIds.length ||
-          returned.some((entry, index) => entry.id !== expectedIds[index] || !entry.text) ||
-          new Set(returned.map((entry) => entry.id)).size !== returned.length) {
-        throw new Error('AI ဘာသာပြန်အဖြေမှာ ID မကိုက်ညီခြင်း သို့မဟုတ် စာသားပျောက်ဆုံးခြင်းရှိပါတယ်။ ဒီအပိုင်းကို မသိမ်းပါ။');
+      if (!Array.isArray(parsed?.translations)) throw new Error('AI မှ translations JSON array မရရှိပါ။');
+      const translatedTexts = parsed.translations.map((entry: unknown) =>
+        typeof entry === 'string' ? entry.trim() :
+        entry && typeof entry === 'object' && typeof (entry as any).text === 'string'
+          ? (entry as any).text.trim() : ''
+      );
+      if (translatedTexts.length !== items.length || translatedTexts.some((value) => !value)) {
+        throw new Error('AI ဘာသာပြန်အဖြေမှာ စာကြောင်းအရေအတွက် မကိုက်ညီခြင်း သို့မဟုတ် စာသားပျောက်ဆုံးခြင်းရှိပါတယ်။ ဒီအပိုင်းကို မသိမ်းပါ။');
       }
 
-      res.json({ success: true, provider: 'cloudflare-workers-ai', model, translations: returned });
+      const translations = items.map((item, index) => ({
+        id: item.id,
+        text: translatedTexts[index]
+      }));
+      console.log('Cloudflare Burmese translation completed: model=' + model +
+        ', items=' + translations.length + ', sourceChars=' + sourceChars);
+      res.json({ success: true, provider: 'cloudflare-workers-ai', model, translations });
       return;
     } catch (error) {
       failures.push(model + ': ' + (error instanceof Error ? error.message : 'unknown error'));
