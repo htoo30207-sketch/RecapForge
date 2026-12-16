@@ -283,7 +283,9 @@ export default function ProjectManager({
     try {
       imported = await importVideo(file);
       setVideoImportProgress(60);
-      setVideoImportStage('Video အချက်အလက်နဲ့ Preview ကို ပြင်ဆင်ပြီးပါပြီ။');
+      setVideoImportStage(imported.previewWasTranscoded
+        ? 'Android Chrome အတွက် MP4 H.264 + AAC Preview ကို အလိုအလျောက်ပြောင်းပြီးပါပြီ။'
+        : 'မူရင်း Video ကို Preview အတွက် အသင့်ပြင်ပြီးပါပြီ။');
 
       setVideoImportProgress(85);
       setVideoImportStage('Project ထဲမှာ Video အချက်အလက်ကို သိမ်းနေပါတယ်။');
