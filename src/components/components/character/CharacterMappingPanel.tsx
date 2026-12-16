@@ -1,12 +1,13 @@
 
 import { useState } from 'react';
+import { MYANMAR_VOICES } from '../../voice/TTSVoicePanel';
 
 export interface CharacterMapping {
   id: string;
   originalName: string;
   burmeseName: string;
   gender: 'male' | 'female' | 'unknown';
-  voice: 'my-MM-ThihaNeural' | 'my-MM-NilarNeural';
+  voice: string;
   notes: string;
 }
 
@@ -189,12 +190,11 @@ export default function CharacterMappingPanel({
                   }
                   className="w-full rounded-lg border border-white/10 bg-[#191925] p-3 text-sm outline-none"
                 >
-                  <option value="my-MM-ThihaNeural">
-                    Thiha - Male Voice
-                  </option>
-                  <option value="my-MM-NilarNeural">
-                    Nilar - Female Voice
-                  </option>
+                  {MYANMAR_VOICES.map((voice) => (
+                    <option key={voice.id} value={voice.id}>
+                      {voice.name} — {voice.character} · {voice.provider}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
