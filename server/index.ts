@@ -2732,7 +2732,7 @@ app.post('/api/ai/translate-original-script', async (req: Request, res: Response
     'SOURCE LINES (translate each array element once, in order):',
     JSON.stringify(items.map((item) => item.text)),
     'Return JSON only: {"translations":["မြန်မာဘာသာပြန်စာသား ၁","မြန်မာဘာသာပြန်စာသား ၂"]}. The translations array length must exactly equal the number of source lines.'
-  ].join('\\n');
+  ].join('\n');
 
   const primaryModel = process.env.CLOUDFLARE_TRANSLATION_MODEL ||
     process.env.CLOUDFLARE_SCRIPT_MODEL ||
@@ -2788,10 +2788,10 @@ app.post('/api/ai/translate-original-script', async (req: Request, res: Response
           ? (entry as any).text.trim() : ''
       );
       const hasForeignScript = translatedTexts.some((value) =>
-        /[A-Za-z\\u3400-\\u9FFF\\uAC00-\\uD7AF]/u.test(value)
+        /[A-Za-z\u3400-\u9FFF\uAC00-\uD7AF]/u.test(value)
       );
       const missingMyanmarScript = translatedTexts.some((value) =>
-        !/[\\u1000-\\u109F\\uA9E0-\\uA9FF\\uAA60-\\uAA7F]/u.test(value)
+        !/[\u1000-\u109F\uA9E0-\uA9FF\uAA60-\uAA7F]/u.test(value)
       );
       if (translatedTexts.length !== items.length || translatedTexts.some((value) => !value) ||
           hasForeignScript || missingMyanmarScript) {
