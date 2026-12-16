@@ -100,8 +100,9 @@ export default function TTSVoicePanel({
   }, [apiUrl]);
 
   useEffect(() => {
+    if (!statusLoaded) return;
     if (!availableVoices.some((item) => item.id === voice)) changeVoice('my-MM-ThihaNeural');
-  }, [availableVoices, voice]);
+  }, [availableVoices, statusLoaded, voice]);
 
   useEffect(() => {
     setText(initialText);
