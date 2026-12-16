@@ -491,7 +491,7 @@ function getGeminiResponseText(
   return collected.join('\n').trim();
 }
 
-type RecapProvider = 'groq' | 'openrouter' | 'gemini' | 'cloudflare';
+type RecapProvider = 'cloudflare';
 
 // Provider credentials must be a single printable ASCII token. Never silently
 // rewrite secrets: pasted bullets, spaces, or notes can break Fetch headers.
@@ -540,74 +540,21 @@ async function generateFreeProviderRecapScript(
     'Return valid JSON only with exactly two string fields: {"hookScript":"...","mainStory":"..."}'
   ].join('\n');
 
-  const providers: Array<{ name: RecapProvider; key: string | undefined; url: string; model: string }> = [];
-  const normalized = requestedProvider === 'free-auto' ? 'free-auto' : requestedProvider;
-  if (normalized === 'free-auto' || normalized === 'groq') {
-    providers.push({
-      name: 'groq',
-      key: process.env.GROQ_API_KEY,
-      url: 'https://api.groq.com/openai/v1/chat/completions',
-      model: process.env.GROQ_SCRIPT_MODEL || 'openai/gpt-oss-120b'
-    });
+  const normalized = requestedProvider;
+  if (normalized !== 'cloudflare') {
+    throw new Error('Hook နှင့် Main Story အတွက် Cloudflare Workers AI ကိုသာ အသုံးပြုနိုင်ပါတယ်။');
   }
-  if (normalized === 'free-auto' || normalized === 'openrouter') {
-    providers.push({
-      name: 'openrouter',
-      key: process.env.OPENROUTER_API_KEY,
-      url: 'https://openrouter.ai/api/v1/chat/completions',
-      model: process.env.OPENROUTER_SCRIPT_MODEL || 'openrouter/free'
-    });
-  }
-  // Last-resort text fallback only: existing providers keep priority.
   const cloudflareAccountId = process.env.CLOUDFLARE_ACCOUNT_ID || '';
   const cloudflareToken = process.env.CLOUDFLARE_API_TOKEN;
-  if ((normalized === 'free-auto' || normalized === 'cloudflare') && /^[a-f0-9]{32}$/i.test(cloudflareAccountId) && isValidProviderApiKey(cloudflareToken)) {
-    providers.push({
-      name: 'cloudflare',
-      key: cloudflareToken,
-      url: 'https://api.cloudflare.com/client/v4/accounts/' + encodeURIComponent(cloudflareAccountId) + '/ai/run/@cf/meta/llama-3.3-70b-instruct-fp8-fast',
-      model: process.env.CLOUDFLARE_SCRIPT_MODEL || '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
-    });
+  if (!/^[a-f0-9]{32}$/i.test(cloudflareAccountId) || !isValidProviderApiKey(cloudflareToken)) {
+    throw new Error('Cloudflare Workers AI အတွက် CLOUDFLARE_ACCOUNT_ID နှင့် CLOUDFLARE_API_TOKEN ကို Render Environment မှာ စစ်ဆေးပါ။');
   }
-  if (normalized === 'gemini') {
-    providers.push({
-      name: 'gemini',
-      key: process.env.GEMINI_API_KEY,
-      url: '',
-      model: process.env.GEMINI_SCRIPT_MODEL || process.env.GEMINI_VIDEO_MODEL || 'gemini-3.8-flash'
-    });
-  }
-
-  const configured = providers.filter((provider) => Boolean(provider.key));
-  const invalidCredential = configured.find((provider) => !isValidProviderApiKey(provider.key));
-  if (invalidCredential && normalized !== 'free-auto') {
-    throw new Error(
-      invalidCredential.name.toUpperCase() +
-      '_API_KEY ပုံစံမမှန်ပါ။ API Key သက်သက်ကိုသာ Render Environment မှာ ပြန်ထည့်ပါ။ Space၊ စာကြောင်းအသစ်၊ Bullet (•) သို့မဟုတ် အခြားစာသား မပါစေရပါ။'
-    );
-  }
-  const available = configured.filter((provider) => isValidProviderApiKey(provider.key));
-  if (normalized === 'free-auto' && available.length === 0 &&
-      isValidProviderApiKey(process.env.GEMINI_API_KEY)) {
-    console.warn('Free Auto recap: Groq/OpenRouter credentials unavailable; falling back to Gemini.');
-    available.push({
-      name: 'gemini',
-      key: process.env.GEMINI_API_KEY,
-      url: '',
-      model: process.env.GEMINI_SCRIPT_MODEL || process.env.GEMINI_VIDEO_MODEL || 'gemini-3.8-flash'
-    });
-  }
-  if (!available.length) {
-    throw new Error(
-      normalized === 'free-auto'
-        ? 'Free AI API Key မရှိသေးပါ။ Backend မှာ GROQ_API_KEY သို့မဟုတ် OPENROUTER_API_KEY ထည့်ရန်လိုပါတယ်။'
-        : normalized === 'groq'
-          ? 'GROQ_API_KEY မရှိသေးပါ။ Groq အခမဲ့ API Key ကို Backend မှာ ထည့်ပါ။'
-          : normalized === 'openrouter'
-            ? 'OPENROUTER_API_KEY မရှိသေးပါ။ OpenRouter Free API Key ကို Backend မှာ ထည့်ပါ။'
-            : 'GEMINI_API_KEY မရှိသေးပါ။'
-    );
-  }
+  const available: Array<{ name: RecapProvider; key: string | undefined; url: string; model: string }> = [{
+    name: 'cloudflare',
+    key: cloudflareToken,
+    url: 'https://api.cloudflare.com/client/v4/accounts/' + encodeURIComponent(cloudflareAccountId) + '/ai/run/@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+    model: process.env.CLOUDFLARE_SCRIPT_MODEL || '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
+  }];
 
   const failures: string[] = [];
   for (const provider of available) {
@@ -2379,12 +2326,12 @@ app.get(
 );
 
 // ======================================================
-// GEMINI RECAP SCRIPT GENERATION (SEPARATE HOOK + MAIN STORY)
+// CLOUDFLARE RECAP SCRIPT GENERATION (SEPARATE HOOK + MAIN STORY)
 // ======================================================
 
 app.post('/api/ai/generate-recap-script', async (req: Request, res: Response) => {
-  const provider = typeof req.body?.provider === 'string' ? req.body.provider : 'free-auto';
-  if (!['free-auto', 'groq', 'openrouter', 'gemini'].includes(provider)) {
+  const provider = typeof req.body?.provider === 'string' ? req.body.provider : 'cloudflare';
+  if (provider !== 'cloudflare') {
     res.status(400).json({ success: false, error: 'AI Provider ရွေးချယ်မှု မမှန်ပါ။' });
     return;
   }
