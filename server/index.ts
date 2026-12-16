@@ -1490,7 +1490,7 @@ async function startCloudflareOriginalExtraction(
       await Promise.all(Array.from({ length: batchEnd - batchStart }, async (_, batchOffset) => {
       const i = batchStart + batchOffset;
       const framePath = framePrefix + '-' + String(i + 1).padStart(3, '0') + '.jpg';
-      if (!existsSync(framePath)) continue;
+      if (!existsSync(framePath)) return;
       const frameBytes = readFileSync(framePath);
       const timestamp = Math.min(clipDuration, i * frameInterval);
       const image = 'data:image/jpeg;base64,' + frameBytes.toString('base64');
