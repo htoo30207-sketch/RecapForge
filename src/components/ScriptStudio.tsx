@@ -14,7 +14,7 @@ import {
 import type { RecapProject } from '../types/project';
 import type { ImportedVideo } from '../services/videoService';
 import { detectScenesAutomatically, type SceneItem } from './SceneDetector';
-import { getProjectStorageItem, setProjectStorageItem, removeProjectStorageItem } from '../utils/projectStorage';
+import { getProjectStorageItem, getPersistentProjectStorageItem, setProjectStorageItem, removeProjectStorageItem } from '../utils/projectStorage';
 
 interface ImportedBurmeseScene {
   id: string;
