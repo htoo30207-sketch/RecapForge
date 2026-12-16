@@ -16,6 +16,7 @@ export interface ExportSettings {
 interface ExportStudioPanelProps {
   onExport: (settings: ExportSettings) => void;
   onMusicFileChange?: (file: File | null) => void;
+  onSettingsChange?: (settings: ExportSettings) => void;
   isExporting?: boolean;
 }
 
@@ -34,12 +35,17 @@ const DEFAULT_SETTINGS: ExportSettings = {
 export default function ExportStudioPanel({
   onExport,
   onMusicFileChange,
+  onSettingsChange,
   isExporting = false,
 }: ExportStudioPanelProps) {
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
 
   const update = (changes: Partial<ExportSettings>) => {
-    setSettings((previous) => ({ ...previous, ...changes }));
+    setSettings((previous) => {
+      const next = { ...previous, ...changes };
+      onSettingsChange?.(next);
+      return next;
+    });
   };
 
   const presets = [
