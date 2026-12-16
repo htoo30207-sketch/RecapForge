@@ -283,6 +283,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
           'X-Logo-Opacity': String(videoEffects?.logoOpacity ?? 85),
           'X-Logo-Position': String(videoEffects?.logoPosition ?? 'bottom-right'),
           'X-Export-Platform': settings.platform,
+          'X-Effect-Ratio': String(videoEffects?.aspectRatio ?? 'platform'),
           'X-Effect-Brightness': String(videoEffects?.brightness ?? 100),
           'X-Effect-Contrast': String(videoEffects?.contrast ?? 100),
           'X-Effect-Saturation': String(videoEffects?.saturation ?? 100),
