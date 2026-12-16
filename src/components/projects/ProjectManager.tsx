@@ -42,8 +42,10 @@ interface ProjectManagerProps {
   onProjectDeleted?: (projectId: string) => void;
   scriptStyle?: string;
   voiceTone?: string;
+  voiceSpeaker?: string;
   onScriptStyleChange?: (value: string) => void;
   onVoiceToneChange?: (value: string) => void;
+  onVoiceSpeakerChange?: (value: string) => void;
 }
 
 export default function ProjectManager({
@@ -53,8 +55,10 @@ export default function ProjectManager({
   onProjectDeleted,
   scriptStyle = 'Direct Narration Style',
   voiceTone = 'Deep',
+  voiceSpeaker = 'my-MM-ThihaNeural',
   onScriptStyleChange,
-  onVoiceToneChange
+  onVoiceToneChange,
+  onVoiceSpeakerChange
 }: ProjectManagerProps) {
   const [projects, setProjects] = useState<RecapProject[]>([]);
   const [history, setHistory] = useState<ProjectHistoryItem[]>([]);
@@ -462,7 +466,7 @@ export default function ProjectManager({
         <div className="pm-editor-header">
           <div>
             <h2>One Click မစခင် ရွေးချယ်ရန်</h2>
-            <p>Video တင်ပြီးနောက် One Click မနှိပ်ခင် Script Style နဲ့ Voice Over အသံပုံစံကို အရင်ရွေးထားနိုင်ပါတယ်။</p>
+            <p>Video တင်ပြီးနောက် One Click မနှိပ်ခင် Script Style၊ Voice Over Speaker နဲ့ Tone ကို သီးခြားရွေးထားနိုင်ပါတယ်။</p>
           </div>
         </div>
         <div className="pm-workflow-preferences" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
@@ -483,6 +487,13 @@ export default function ProjectManager({
             </select>
           </label>
           <label style={{ display: 'grid', gap: 8, fontWeight: 600 }}>
+            Voice Over Speaker
+            <select value={voiceSpeaker} onChange={(event) => onVoiceSpeakerChange?.(event.target.value)} style={{ width: '100%', minHeight: 44, borderRadius: 10, padding: '8px 12px', background: 'var(--panel, #151923)', color: 'inherit', border: '1px solid var(--border, #394150)' }}>
+              <option value="my-MM-ThihaNeural">Thiha — မြန်မာအမျိုးသား</option>
+              <option value="my-MM-NilarNeural">Nilar — မြန်မာအမျိုးသမီး</option>
+            </select>
+          </label>
+          <label style={{ display: 'grid', gap: 8, fontWeight: 600 }}>
             Voice Over Tone
             <select value={voiceTone} onChange={(event) => onVoiceToneChange?.(event.target.value)} style={{ width: '100%', minHeight: 44, borderRadius: 10, padding: '8px 12px', background: 'var(--panel, #151923)', color: 'inherit', border: '1px solid var(--border, #394150)' }}>
               <option>Natural</option>
@@ -492,7 +503,7 @@ export default function ProjectManager({
             </select>
           </label>
         </div>
-        <p className="setting-note" style={{ marginTop: 12 }}>ရွေးထားတဲ့ Style နဲ့ Tone ကို Script Studio နဲ့ Voice Over အဆင့်တွေမှာ အသုံးပြုပါမယ်။</p>
+        <p className="setting-note" style={{ marginTop: 12 }}>ရွေးထားတဲ့ Speaker ကို Voice Over မှာ အသုံးပြုပါမယ်။ Script Style နဲ့ Tone က သီးခြားဆက်တင်တွေပါ။</p>
       </section>
 
       {activeProject && (
