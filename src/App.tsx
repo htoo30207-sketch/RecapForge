@@ -787,14 +787,13 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                 <div>
                   <div className="eyebrow">
                     <Sparkles size={14} />
-                    YOUR AI MOVIE PRODUCTION WORKSPACE
+                    🎬 MYANMAR STORY RECAP AI
                   </div>
                   <h1>
-                    Welcome to <span>RecapForge</span>
+                    <span>MYANMAR STORY RECAP AI</span>
                   </h1>
                   <p>
-                    Turn movies into professional recap videos with your AI
-                    production studio.
+                    Movie Subtitle မှ မြန်မာ Story Recap သို့။ ဇာတ်ကားများကို မြန်မာ Recap အဖြစ် ဖန်တီးနိုင်တဲ့ ကိုယ်ပိုင် Studio။
                   </p>
                 </div>
                 <button className="primary-button" onClick={openNewProject}>
