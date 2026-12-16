@@ -254,7 +254,9 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
  
-const EXTRACTION_CHUNK_SECONDS = 30;
+// Use 60-second chunks to reduce repeated Gemini upload and processing overhead.
+// Keep overlap so dialogue/subtitles crossing a chunk boundary are not lost.
+const EXTRACTION_CHUNK_SECONDS = 60;
 const EXTRACTION_CHUNK_OVERLAP_SECONDS = 1.5;
 
 async function runMediaCommand(command: string, args: string[]): Promise<string> {
