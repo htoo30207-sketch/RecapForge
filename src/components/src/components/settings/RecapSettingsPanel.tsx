@@ -121,6 +121,9 @@ export default function RecapSettingsPanel({
           <option value="my-MM-NilarNeural">
             Nilar - Female
           </option>
+          <option value="it-IT-GiuseppeMultilingualNeural">
+            Giuseppe - Male · Multilingual
+          </option>
         </select>
       </div>
 
