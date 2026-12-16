@@ -141,6 +141,70 @@ function openVoiceAssetDatabase(): Promise<IDBDatabase> {
   });
 }
 
+type SceneVoiceClip = { start: number; buffer: AudioBuffer; text: string; id: string };
+
+async function composeSceneVoiceTimeline(clips: SceneVoiceClip[]): Promise<{ blob: Blob; cues: Array<{ id: string; start: number; end: number; text: string }> }> {
+  if (!clips.length) throw new Error('Scene အသံဖိုင် မရရှိပါ။');
+  const sampleRate = 48000;
+  let cursor = 0;
+  const placements = clips.map((clip, index) => {
+    const start = Math.max(clip.start, cursor);
+    const nextOriginalStart = clips[index + 1]?.start;
+    const available = Number.isFinite(nextOriginalStart)
+      ? Math.max(0, Number(nextOriginalStart) - start - 0.04)
+      : Number.POSITIVE_INFINITY;
+    let playbackRate = 1;
+    if (clip.buffer.duration > available && available > 0) {
+      playbackRate = Math.min(1.18, clip.buffer.duration / available);
+    }
+    const duration = clip.buffer.duration / playbackRate;
+    const end = start + duration;
+    cursor = end + 0.04;
+    return { clip, start, end, playbackRate };
+  });
+  const totalDuration = Math.max(1, placements[placements.length - 1].end + 0.08);
+  if (totalDuration > 600) throw new Error('Scene အသံပေါင်းချိန် ၁၀ မိနစ်ကျော်နေပါတယ်။ Export Duration ကို စစ်ပြီး Script ကို အပိုင်းခွဲပါ။');
+  const offline = new OfflineAudioContext(1, Math.ceil(totalDuration * sampleRate), sampleRate);
+  for (const item of placements) {
+    const source = offline.createBufferSource();
+    source.buffer = item.clip.buffer;
+    source.playbackRate.value = item.playbackRate;
+    source.connect(offline.destination);
+    source.start(item.start);
+  }
+  const rendered = await offline.startRendering();
+  const samples = rendered.getChannelData(0);
+  const pcmBytes = new ArrayBuffer(44 + samples.length * 2);
+  const view = new DataView(pcmBytes);
+  const writeText = (offset: number, value: string) => {
+    for (let i = 0; i < value.length; i += 1) view.setUint8(offset + i, value.charCodeAt(i));
+  };
+  writeText(0, 'RIFF');
+  view.setUint32(4, 36 + samples.length * 2, true);
+  writeText(8, 'WAVE');
+  writeText(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeText(36, 'data');
+  view.setUint32(40, samples.length * 2, true);
+  for (let i = 0; i < samples.length; i += 1) {
+    const sample = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(44 + i * 2, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+  }
+  const cues = placements.map(({ clip, start, end }) => ({
+    id: clip.id,
+    start,
+    end: Math.max(start + 0.2, end),
+    text: clip.text
+  }));
+  return { blob: new Blob([pcmBytes], { type: 'audio/wav' }), cues };
+}
+
 async function saveVoiceAsset(projectId: string, blob: Blob, fileName: string): Promise<void> {
   const database = await openVoiceAssetDatabase();
   try {
@@ -347,7 +411,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
         const voiceResponse = await fetch(`${apiUrl}/api/projects/${encodeURIComponent(activeVideoProject.id)}/export-voice`, {
           method: 'POST',
           credentials: 'include',
-          headers: { 'Content-Type': 'audio/mpeg' },
+          headers: { 'Content-Type': voiceAudioBlob.type || 'audio/mpeg' },
           body: voiceAudioBlob
         });
         if (!voiceResponse.ok) {
@@ -564,41 +628,78 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
     text: string;
   }) {
     setVoiceGenerating(true);
-    setVoiceProgress(3);
+    setVoiceProgress(2);
     setVoiceAudioBlob(null);
-    setVoiceNotice('မြန်မာအသံ MP3 ထုတ်နေပါတယ်။ စာသားအရှည်ပေါ်မူတည်ပြီး အချိန်ယူနိုင်ပါတယ်။');
+    setVoiceNotice('Scene တစ်ခုချင်းစီအလိုက် Voice Over ထုတ်ပြီး Subtitle Timing နဲ့ တစ်ပြိုင်တည်းညှိနေပါတယ်။');
     setVoiceAudioUrl((previous) => {
       if (previous) URL.revokeObjectURL(previous);
       return '';
     });
-    const expectedDurationMs = Math.min(180000, Math.max(25000, settings.text.length * 115));
-    const progressStartedAt = Date.now();
-    const progressTimer = window.setInterval(() => {
-      const elapsed = Date.now() - progressStartedAt;
-      const estimated = Math.min(95, 5 + Math.round((elapsed / expectedDurationMs) * 90));
-      setVoiceProgress((current) => Math.max(current, estimated));
-    }, 700);
     try {
-      const response = await fetch(`${apiUrl}/api/voice/generate`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(settings)
-      });
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        throw new Error(data.error || 'အသံဖိုင် ထုတ်မရပါ။');
+      const normalizedText = (value: string) => value.replace(/\s+/g, ' ').trim();
+      const orderedScenes = [...importedBurmeseScenes]
+        .filter((scene) => scene.text.trim() && Number.isFinite(scene.start) && scene.start >= 0)
+        .sort((left, right) => left.start - right.start);
+      const scenesText = normalizedText(orderedScenes.map((scene) => scene.text).join('\n'));
+      const canAlignScenes = orderedScenes.length > 1 && scenesText === normalizedText(settings.text);
+      let audioBlob: Blob;
+      let fileName: string;
+      let alignedCueCount = 0;
+
+      if (canAlignScenes) {
+        const audioContext = new AudioContext();
+        try {
+          const clips: SceneVoiceClip[] = [];
+          for (let index = 0; index < orderedScenes.length; index += 1) {
+            const scene = orderedScenes[index];
+            const response = await fetch(`${apiUrl}/api/voice/generate`, {
+              method: 'POST',
+              credentials: 'include',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ ...settings, text: scene.text })
+            });
+            if (!response.ok) {
+              const data = await response.json().catch(() => ({}));
+              throw new Error(`Scene ${scene.id} အသံထုတ်မရပါ: ${data.error || response.statusText}`);
+            }
+            const contentType = response.headers.get('content-type') || '';
+            if (!contentType.includes('audio/mpeg')) throw new Error(`Scene ${scene.id} အတွက် MP3 မရရှိပါ။`);
+            const encoded = await response.arrayBuffer();
+            const decoded = await audioContext.decodeAudioData(encoded.slice(0));
+            clips.push({ id: scene.id, start: scene.start, text: scene.text, buffer: decoded });
+            setVoiceProgress(Math.min(88, Math.round(((index + 1) / orderedScenes.length) * 85)));
+            setVoiceNotice(`Scene ${index + 1}/${orderedScenes.length} Voice ထုတ်ပြီး Timing ညှိနေပါတယ်။`);
+          }
+          const timeline = await composeSceneVoiceTimeline(clips);
+          audioBlob = timeline.blob;
+          alignedCueCount = timeline.cues.length;
+          setSubtitleCues(timeline.cues);
+          setVoiceAudioName('recapforge-scene-aligned-voice.wav');
+        } finally {
+          await audioContext.close();
+        }
+        fileName = 'recapforge-scene-aligned-voice.wav';
+      } else {
+        const response = await fetch(`${apiUrl}/api/voice/generate`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(settings)
+        });
+        if (!response.ok) {
+          const data = await response.json().catch(() => ({}));
+          throw new Error(data.error || 'အသံဖိုင် ထုတ်မရပါ။');
+        }
+        const contentType = response.headers.get('content-type') || '';
+        if (!contentType.includes('audio/mpeg')) throw new Error('Backend မှ MP3 အသံဖိုင် မရရှိပါ။');
+        audioBlob = await response.blob();
+        const disposition = response.headers.get('content-disposition') || '';
+        fileName = disposition.match(/filename="?([^";]+)"?/i)?.[1] || 'recapforge-voice.mp3';
       }
-      const contentType = response.headers.get('content-type') || '';
-      if (!contentType.includes('audio/mpeg')) {
-        throw new Error('Backend မှ MP3 အသံဖိုင် မရရှိပါ။');
-      }
-      const audioBlob = await response.blob();
-      if (!audioBlob.size) throw new Error('ထုတ်ပေးလာသော MP3 ဖိုင်မှာ ဗလာဖြစ်နေပါတယ်။');
+
+      if (!audioBlob.size) throw new Error('ထုတ်ပေးလာသော Voice ဖိုင်မှာ ဗလာဖြစ်နေပါတယ်။');
       setVoiceProgress(100);
       setVoiceAudioBlob(audioBlob);
-      const disposition = response.headers.get('content-disposition') || '';
-      const fileName = disposition.match(/filename="?([^";]+)"?/i)?.[1] || 'recapforge-voice.mp3';
       setVoiceAudioName(fileName);
       if (activeVideoProject?.id) {
         void saveVoiceAsset(activeVideoProject.id, audioBlob, fileName)
@@ -609,11 +710,12 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
         if (previous) URL.revokeObjectURL(previous);
         return nextUrl;
       });
-      setVoiceNotice('မြန်မာအသံ MP3 ဖိုင် အောင်မြင်စွာ ရရှိပါပြီ။ အောက်မှာ နားထောင်နိုင်ပြီး Download လုပ်နိုင်ပါတယ်။');
+      setVoiceNotice(alignedCueCount
+        ? `Scene ${alignedCueCount} ခုရဲ့ Voice Over နဲ့ Subtitle Timing ကို တစ်ပြိုင်တည်းညှိပြီး WAV အသံဖိုင် ထုတ်ပြီးပါပြီ။`
+        : 'အသံဖိုင် ရရှိပါပြီ။ Scene အလိုက် အတိအကျညှိရန် Script စာသားကို Scene ID ပါတဲ့ Scene စာရင်းနဲ့ တူညီအောင်ထားပါ။');
     } catch (error) {
       setVoiceNotice(error instanceof Error ? error.message : 'TTS အသံထုတ်မရပါ။');
     } finally {
-      window.clearInterval(progressTimer);
       setVoiceGenerating(false);
     }
   }
