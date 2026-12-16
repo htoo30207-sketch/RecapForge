@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from 'react';
 import { Upload } from 'lucide-react';
 
@@ -23,7 +22,46 @@ export default function VideoImportPanel({
   const [error, setError] = useState('');
 
   useEffect(() => {
-    return (
+    return () => {
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, [previewUrl]);
+
+  const handleFile = (file?: File) => {
+    if (!file) return;
+
+    setError('');
+
+    const validExtension = /\\.(mp4|webm|mov|mkv)$/i.test(file.name);
+    const validType =
+      ACCEPTED_TYPES.includes(file.type) || validExtension;
+
+    if (!validType) {
+      setError('MP4, WebM, MOV, MKV ဖိုင်များသာ ရွေးချယ်နိုင်ပါတယ်။');
+      return;
+    }
+
+    if (file.size > MAX_FILE_SIZE) {
+      setError('Video ဖိုင်အရွယ်အစား 2GB ထက် မကျော်ရပါ။');
+      return;
+    }
+
+    const url = URL.createObjectURL(file);
+
+    setVideo(file);
+    setPreviewUrl(url);
+    onVideoSelected(file);
+  };
+
+  const formatSize = (bytes: number) => {
+    return bytes >= 1024 ** 3
+      ? `${(bytes / 1024 ** 3).toFixed(2)} GB`
+      : `${(bytes / 1024 ** 2).toFixed(2)} MB`;
+  };
+
+  return (
     <section className="panel video-import-panel">
       <div className="section-heading">
         <div>
