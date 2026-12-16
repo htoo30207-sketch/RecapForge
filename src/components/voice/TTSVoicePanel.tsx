@@ -70,9 +70,15 @@ export default function TTSVoicePanel({
   const [previewUrl, setPreviewUrl] = useState('');
   const [previewError, setPreviewError] = useState('');
 
-  const edgeAvailable = providerStatus.edge?.configured !== false;
-  const geminiAvailable = providerStatus.gemini?.configured === true;
-  const availableVoices = useMemo(() => MYANMAR_VOICES.filter((item) => item.providerKey === 'edge' ? edgeAvailable : geminiAvailable), [edgeAvailable, geminiAvailable]);
+  const edgeAvailable = statusLoaded && providerStatus.edge?.configured === true;
+  const geminiVoiceIds = providerStatus.gemini?.voices || [];
+  const geminiAvailable = statusLoaded && providerStatus.gemini?.configured === true && geminiVoiceIds.length > 0;
+  const availableVoices = useMemo(
+    () => MYANMAR_VOICES.filter((item) => item.providerKey === 'edge'
+      ? edgeAvailable
+      : geminiAvailable && geminiVoiceIds.includes(item.id)),
+    [edgeAvailable, geminiAvailable, geminiVoiceIds]
+  );
 
   useEffect(() => {
     let active = true;
@@ -186,7 +192,7 @@ export default function TTSVoicePanel({
               {MYANMAR_VOICES.filter((item) => item.providerKey === 'edge').map((item) => <option key={item.id} value={item.id}>{item.name} — {item.character}</option>)}
             </optgroup>
             <optgroup label={geminiAvailable ? 'Gemini 3.8 Flash TTS — အသံ ၃၀ မျိုး' : 'Gemini 3.8 Flash TTS — Backend Setup လိုအပ်'}>
-              {MYANMAR_VOICES.filter((item) => item.providerKey === 'gemini').map((item) => <option key={item.id} value={item.id} disabled={!geminiAvailable}>{item.name} — {item.character} · {item.gender}</option>)}
+              {MYANMAR_VOICES.filter((item) => item.providerKey === 'gemini').map((item) => <option key={item.id} value={item.id} disabled={!geminiVoiceIds.includes(item.id) || !geminiAvailable}>{item.name} — {item.character} · {item.gender}</option>)}
             </optgroup>
           </select>
           <button type="button" onClick={previewVoice} disabled={previewing || isGenerating || (voice.startsWith('my-MM-') ? !edgeAvailable : !geminiAvailable)} className="mt-2 w-full rounded-lg border border-violet-500/40 px-3 py-2 text-sm font-medium text-violet-300 disabled:opacity-50">
@@ -194,7 +200,7 @@ export default function TTSVoicePanel({
           </button>
           {previewUrl && <audio controls preload="none" src={previewUrl} className="mt-2 w-full" />}
           {previewError && <p role="alert" className="mt-2 text-xs text-red-300">{previewError}</p>}
-          <p className="mt-2 text-xs text-gray-500">{!statusLoaded ? 'Voice Provider အခြေအနေ စစ်ဆေးနေပါတယ်။' : geminiAvailable ? 'Edge မြန်မာအသံ ၂ မျိုးနှင့် Gemini အသံ ၃၀ မျိုး အသုံးပြုနိုင်ပါတယ်။' : 'Edge မြန်မာအသံ ၂ မျိုး အသုံးပြုနိုင်ပါတယ်။ Gemini အသံ ၃၀ မျိုးဖွင့်ရန် Backend တွင် Google Cloud Service Account နှင့် Project ID လိုအပ်ပါတယ်။'}</p>
+          <p className="mt-2 text-xs text-gray-500">{!statusLoaded ? 'Voice Provider အခြေအနေ စစ်ဆေးနေပါတယ်။' : !providerStatus.edge?.configured ? 'Voice Provider အခြေအနေကို မရရှိပါ။ ပြန်လည်ဝင်ရောက်ပြီး စမ်းကြည့်ပါ။' : geminiAvailable ? 'Edge မြန်မာအသံ ၂ မျိုးနှင့် Gemini Prebuilt အသံ ၃၀ မျိုး အသုံးပြုနိုင်ပါတယ်။' : 'လက်ရှိ အသုံးပြုနိုင်သော Edge မြန်မာအသံ ၂ မျိုးသာ ဖွင့်ထားပါတယ်။ Gemini အသံ ၃၀ မျိုးဖွင့်ရန် Render တွင် Google Cloud Service Account JSON နှင့် Project ID၊ Vertex AI API permission လိုအပ်ပါတယ်။'}</p>
         </div>
 
         <div>
