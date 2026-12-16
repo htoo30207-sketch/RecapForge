@@ -806,7 +806,7 @@ export default function ScriptStudio({
       await generateOpeningHookAutomatically(items, next); return;
     }
 
-    const batchSize = 12;
+    const batchSize = 4;
     const totalBatches = Math.ceil(pendingItems.length / batchSize);
 
     try {
@@ -1199,6 +1199,17 @@ export default function ScriptStudio({
           <p className="setting-note">
             Original Script ရရှိပြီးတာနဲ့ Render Backend ရှိ Cloudflare Workers AI ကို အလိုအလျောက်အသုံးပြုပြီး မူရင်း ID၊ Timestamp နှင့် Original Script ကို မပြောင်းလဲဘဲ မြန်မာဘာသာပြန်ပါမယ်။ မအောင်မြင်တဲ့အပိုင်းကို ပြန်စနိုင်ပါတယ်။
           </p>
+          {originalItems.length > 0 && originalItems.some((item) => !importedTranslations[item.id]?.trim()) && (
+            <button
+              className="primary-button"
+              onClick={() => void translateOriginalScriptAutomatically(originalItems)}
+              disabled={translating || extracting}
+              style={{ marginTop: '12px' }}
+            >
+              <RefreshCw size={17} />
+              {' '}မြန်မာဘာသာပြန်မှု ပြန်စရန်
+            </button>
+          )}
           
         </div>
 
