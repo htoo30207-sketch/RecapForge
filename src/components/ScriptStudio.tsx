@@ -391,36 +391,21 @@ export default function ScriptStudio({
   const [extractionStatus, setExtractionStatus] = useState('');
   const [extractionProgress, setExtractionProgress] = useState(0);
   const [extractionStage, setExtractionStage] = useState('');
-  const [hookEnabled, setHookEnabled] = useState(true);
-  const [hookDuration, setHookDuration] = useState(10);
   const [generatedHookScript, setGeneratedHookScript] = useState('');
-  const [generatedMainStory, setGeneratedMainStory] = useState('');
-  const [generatingRecap, setGeneratingRecap] = useState(false);
-  const [recapProgress, setRecapProgress] = useState(0);
-  const [recapStage, setRecapStage] = useState('');
-  const [recapModel, setRecapModel] = useState('');
-  const recapProvider = 'cloudflare';
-  const extractionProvider = 'cloudflare';
+  const extractionProvider = 'cloudflare';  const extractionProvider = 'cloudflare';
 
   useEffect(() => {
     onWorkflowStatusChange?.({
       originalScriptReady: originalItems.length > 0,
-      hookReady: !hookEnabled || Boolean(generatedHookScript.trim()),
-      mainStoryReady: Boolean(generatedMainStory.trim()),
+      hookReady: Boolean(generatedHookScript.trim()),
+      hookText: generatedHookScript,
+      mainStoryReady: true,
       extracting,
-      generatingRecap,
+      generatingRecap: false,
     });
-  }, [
-    onWorkflowStatusChange,
-    originalItems.length,
-    hookEnabled,
-    generatedHookScript,
-    generatedMainStory,
-    extracting,
-    generatingRecap,
-  ]);
+  }, [onWorkflowStatusChange, originalItems.length, generatedHookScript, extracting]);
 
-  const sceneStorageKey = project
+  const sceneStorageKey = project  const sceneStorageKey = project
     ? `recapforge-scenes-${project.id}`
     : '';
 
@@ -436,51 +421,34 @@ export default function ScriptStudio({
     ? `recapforge-recap-script-${project.id}`
     : '';
 
+
   useEffect(() => {
     if (!recapStorageKey) {
       setGeneratedHookScript('');
-      setGeneratedMainStory('');
-      setRecapModel('');
       return;
     }
     try {
       const saved = getProjectStorageItem(recapStorageKey);
       const parsed = saved ? JSON.parse(saved) : null;
       setGeneratedHookScript(typeof parsed?.hookScript === 'string' ? parsed.hookScript : '');
-      setGeneratedMainStory(typeof parsed?.mainStory === 'string' ? parsed.mainStory : '');
-      setRecapModel(typeof parsed?.model === 'string' ? parsed.model : '');
     } catch (error) {
-      console.warn('Saved Hook/Main Story could not be restored:', error);
+      console.warn('Saved Hook could not be restored:', error);
       setGeneratedHookScript('');
-      setGeneratedMainStory('');
-      setRecapModel('');
     }
   }, [project?.id, recapStorageKey]);
 
-  function persistRecapDraft(
-    hookScript = generatedHookScript,
-    mainStory = generatedMainStory,
-    model = recapModel
-  ) {
+  function updateHookDraft(value: string) {
+    setGeneratedHookScript(value);
     if (!recapStorageKey) return;
     try {
-      setProjectStorageItem(recapStorageKey, JSON.stringify({ hookScript, mainStory, model }));
+      setProjectStorageItem(recapStorageKey, JSON.stringify({ hookScript: value }));
     } catch (error) {
-      console.warn('Hook/Main Story could not be saved:', error);
+      console.warn('Hook could not be saved:', error);
+      setMessage('Hook သိမ်းဆည်းရာမှာ အမှားဖြစ်နေပါတယ်။');
     }
   }
 
-  function updateHookDraft(value: string) {
-    setGeneratedHookScript(value);
-    persistRecapDraft(value, generatedMainStory, recapModel);
-  }
-
-  function updateMainStoryDraft(value: string) {
-    setGeneratedMainStory(value);
-    persistRecapDraft(generatedHookScript, value, recapModel);
-  }
-
-  const validScenes = useMemo(
+  const validScenes = useMemo(  const validScenes = useMemo(
     () => [...scenes].sort((a, b) => a.start - b.start),
     [scenes]
   );
@@ -829,7 +797,6 @@ export default function ScriptStudio({
     removeProjectStorageItem(`recapforge-translations-${project.id}`);
     removeProjectStorageItem(recapStorageKey);
     setGeneratedHookScript('');
-    setGeneratedMainStory('');
     setRecapModel('');
   }
 
@@ -904,88 +871,6 @@ export default function ScriptStudio({
     } catch (error) {
       console.error('Scene reload failed:', error);
       setMessage('Scene ပြန်ဖတ်ရာမှာ အမှားဖြစ်နေပါတယ်။');
-    }
-  }
-
-  async function generateRecapWithCloudflare() {
-    if (!project || !originalItems.length || generatingRecap || extracting) {
-      setMessage('Script ထုတ်ရန် Project နဲ့ Original Script ကို အရင်ပြင်ဆင်ပါ။');
-      return;
-    }
-
-    setGeneratingRecap(true);
-    setRecapProgress(5);
-    setRecapStage('Original Script ကို AI အတွက် ပြင်ဆင်နေပါတယ်။');
-    setMessage('Opening Hook နဲ့ Main Story ကို တစ်ကြိမ်တည်း သီးခြားရေးသားနေပါတယ်။');
-
-    const startedAt = Date.now();
-    const progressTimer = window.setInterval(() => {
-      const elapsedSeconds = (Date.now() - startedAt) / 1000;
-      const estimated = Math.min(90, 20 + Math.floor(70 * (1 - Math.exp(-elapsedSeconds / 55))));
-      setRecapProgress((current) => Math.max(current, estimated));
-      if (elapsedSeconds < 4) {
-        setRecapStage('AI Provider ဆီ Request ပို့နေပါတယ်။');
-      } else if (elapsedSeconds < 15) {
-        setRecapStage('AI က မူရင်းစာသားနဲ့ ဇာတ်လမ်းအစဉ်ကို ခွဲခြမ်းစိတ်ဖြာနေပါတယ်။');
-      } else if (elapsedSeconds < 35) {
-        setRecapStage('AI က Opening Hook နဲ့ Main Story ကို သီးခြားရေးသားနေပါတယ်။');
-      } else if (elapsedSeconds < 60) {
-        setRecapStage('Main Story အပြည့်အစုံနဲ့ မူရင်းအချက်အလက် ကိုက်ညီမှုကို စစ်ဆေးနေပါတယ်။');
-      } else {
-        setRecapStage('AI တုံ့ပြန်မှုကို စောင့်ဆိုင်းနေပါတယ်။');
-      }
-    }, 800);
-
-    try {
-      setRecapProgress(12);
-      const response = await fetch(`${API_URL}/api/ai/generate-recap-script`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({
-          provider: recapProvider,
-          originalItems: originalItems.map((item) => ({
-            id: item.id,
-            text: item.text,
-            startSeconds: item.start,
-            endSeconds: item.end,
-            sourceType: item.sourceType
-          })),
-          style: scriptStyle,
-          voiceTone,
-          hookEnabled,
-          hookDuration
-        }),
-        signal: AbortSignal.timeout(6 * 60 * 1000)
-      });
-      setRecapProgress(92);
-      setRecapStage('AI အဖြေကို လက်ခံရရှိပါပြီ။ Hook နဲ့ Main Story ကို စစ်ဆေးနေပါတယ်။');
-      const data = await readResponse(response);
-      if (!response.ok || data.success !== true) {
-        throw new Error(data.error || data.message || `Script ထုတ်ယူမှု မအောင်မြင်ပါ။ HTTP ${response.status}`);
-      }
-      if (typeof data.mainStory !== 'string' || !data.mainStory.trim()) {
-        throw new Error('AI က Main Story အပြည့်အစုံ မပေးနိုင်ပါ။');
-      }
-      if (hookEnabled && (typeof data.hookScript !== 'string' || !data.hookScript.trim())) {
-        throw new Error('AI က Opening Hook ကို သီးခြားမထုတ်ပေးနိုင်ပါ။');
-      }
-      const nextHookScript = typeof data.hookScript === 'string' ? data.hookScript : '';
-      const nextModel = typeof data.model === 'string' ? data.model : '';
-      persistRecapDraft(nextHookScript, data.mainStory, nextModel);
-      setGeneratedHookScript(nextHookScript);
-      setGeneratedMainStory(data.mainStory);
-      setRecapModel(nextModel);
-      setRecapProgress(100);
-      setRecapStage('Opening Hook နဲ့ Main Story ထုတ်ယူမှု ပြီးဆုံးပါပြီ။');
-      setMessage(`Hook နဲ့ Main Story ကို သီးခြားထုတ်ပေးပြီးပါပြီ။ ${data.sourceItemCount || originalItems.length} Original Items ကို အသုံးပြုထားပါတယ်။`);
-    } catch (error) {
-      console.error('AI Hook/Main Story generation failed:', error);
-      setRecapStage('Script ထုတ်ယူမှု မအောင်မြင်ပါ။');
-      setMessage(error instanceof Error ? error.message : 'Script ထုတ်ယူမှု မအောင်မြင်ပါ။');
-    } finally {
-      window.clearInterval(progressTimer);
-      setGeneratingRecap(false);
     }
   }
 
@@ -1277,94 +1162,14 @@ export default function ScriptStudio({
         )}
 
         <div className="panel" style={{ marginTop: '22px' }}>
-          <h3><Sparkles size={17} /> AI Recap Script Generator</h3>
-          <p className="setting-note">
-            Verified Original Script ကိုသာ အခြေခံပြီး Cloudflare Workers AI ဖြင့် Opening Hook နှင့် Main Story ကို သီးခြားထုတ်ပေးပါမယ်။ Script Generation အတွက် Gemini၊ Groq သို့မဟုတ် OpenRouter ကို မခေါ်ပါ။
-          </p>
-          <label className="field-label" style={{ display: 'block', marginTop: '12px' }}>SCRIPT GENERATION PROVIDER</label>
-          <div style={{ width: '100%', padding: '12px', borderRadius: '10px', background: 'var(--input-bg, transparent)', color: 'inherit', border: '1px solid var(--border-color, #444)' }}>
-            Cloudflare Workers AI — Locked
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', marginTop: '12px' }}>
-            <div>
-              <strong>Opening Hook</strong>
-              <p className="setting-note">Main Story မတိုင်ခင် အဖွင့် Hook သီးခြားထုတ်ပေးရန်</p>
-            </div>
-            <button type="button" className="primary-button" onClick={() => setHookEnabled((value) => !value)}>
-              {hookEnabled ? 'Hook ON' : 'Hook OFF'}
-            </button>
-          </div>
-          <label className="field-label" style={{ display: 'block', marginTop: '12px' }}>HOOK DURATION</label>
-          <select
-            value={hookDuration}
-            onChange={(event) => setHookDuration(Number(event.target.value))}
-            disabled={!hookEnabled || generatingRecap}
-            style={{ width: '100%', padding: '12px', borderRadius: '10px', background: 'var(--input-bg, transparent)', color: 'inherit', border: '1px solid var(--border-color, #444)' }}
-          >
-            {[5, 8, 10, 12, 15].map((seconds) => <option key={seconds} value={seconds}>{seconds} seconds</option>)}
-          </select>
-          <p className="setting-note" style={{ marginTop: '12px' }}>
-            Script Style: <strong>{scriptStyle}</strong> · Voice Tone: <strong>{voiceTone}</strong>
-          </p>
-          <button
-            className="primary-button"
-            type="button"
-            onClick={generateRecapWithCloudflare}
-            disabled={!originalItems.length || generatingRecap || extracting}
-            style={{ width: '100%', marginTop: '12px' }}
-          >
-            <Sparkles size={17} /> {generatingRecap ? 'AI က Script ရေးနေပါတယ်...' : 'Generate Hook + Main Story'}
-          </button>
-          {generatingRecap && (
-            <div className="panel" role="status" aria-live="polite" style={{ marginTop: '12px', padding: '14px', border: '1px solid var(--border-color, #444)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '8px' }}>
-                <strong>Opening Hook + Main Story</strong>
-                <strong style={{ fontSize: '20px', fontVariantNumeric: 'tabular-nums' }}>{recapProgress}%</strong>
-              </div>
-              <div role="progressbar" aria-label="Hook and Main Story generation estimated progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={recapProgress} style={{ width: '100%', height: '12px', borderRadius: '999px', overflow: 'hidden', background: 'var(--border-color, #333)' }}>
-                <div style={{ width: `${recapProgress}%`, height: '100%', borderRadius: '999px', background: 'var(--primary-color, #7c5cff)', transition: 'width 500ms ease' }} />
-              </div>
-              <p className="setting-note" style={{ marginBottom: '4px' }}>{recapStage}</p>
-              <p className="setting-note" style={{ marginTop: 0 }}>ရာခိုင်နှုန်းသည် AI တုံ့ပြန်ချိန်အပေါ် အခြေခံထားသော ခန့်မှန်း Progress ဖြစ်ပြီး အဖြေပြန်ရရှိမှသာ ၁၀၀% ပြည့်ပါမယ်။</p>
-            </div>
-          )}
-          {recapModel && <p className="setting-note">အသုံးပြုထားသော AI Model: {recapModel}</p>}
-          <div style={{ marginTop: '16px' }}>
-            <h4>Opening Hook Script</h4>
-            <textarea
-              value={generatedHookScript}
-              onChange={(event) => updateHookDraft(event.target.value)}
-              disabled={!hookEnabled || generatingRecap}
-              rows={5}
-              placeholder={hookEnabled ? 'Cloudflare Workers AI ထုတ်ပေးသော Opening Hook ဒီမှာ ပေါ်လာပါမယ်။' : 'Hook ကို OFF လုပ်ထားပါတယ်။'}
-              style={{ width: '100%', boxSizing: 'border-box', padding: '12px', borderRadius: '10px', background: 'var(--input-bg, transparent)', color: 'inherit', border: '1px solid var(--border-color, #444)', font: 'inherit', lineHeight: 1.7 }}
-            />
-            <button
-              className="primary-button"
-              type="button"
-              disabled={!generatedHookScript.trim() || !hookEnabled}
-              onClick={() => void navigator.clipboard.writeText(generatedHookScript).then(() => setMessage('Opening Hook ကို Copy လုပ်ပြီးပါပြီ။')).catch(() => setMessage('Copy မလုပ်နိုင်ပါ။ စာသားကို ကိုယ်တိုင်ရွေးချယ်ပါ။'))}
-              style={{ marginTop: '8px' }}
-            >Copy Opening Hook</button>
-          </div>
-          <div style={{ marginTop: '16px' }}>
-            <h4>Main Story Script</h4>
-            <textarea
-              value={generatedMainStory}
-              onChange={(event) => updateMainStoryDraft(event.target.value)}
-              disabled={generatingRecap}
-              rows={12}
-              placeholder="Cloudflare Workers AI ထုတ်ပေးသော Main Story ဒီမှာ ပေါ်လာပါမယ်။"
-              style={{ width: '100%', boxSizing: 'border-box', padding: '12px', borderRadius: '10px', background: 'var(--input-bg, transparent)', color: 'inherit', border: '1px solid var(--border-color, #444)', font: 'inherit', lineHeight: 1.7 }}
-            />
-            <button
-              className="primary-button"
-              type="button"
-              disabled={!generatedMainStory.trim()}
-              onClick={() => void navigator.clipboard.writeText(generatedMainStory).then(() => setMessage('Main Story ကို Copy လုပ်ပြီးပါပြီ။')).catch(() => setMessage('Copy မလုပ်နိုင်ပါ။ စာသားကို ကိုယ်တိုင်ရွေးချယ်ပါ။'))}
-              style={{ marginTop: '8px' }}
-            >Copy Main Story</button>
-          </div>
+          <h3><Sparkles size={17} /> Opening Hook — Manual Translation</h3>
+          <p className="setting-note">Hook ကို ChatGPT မှာ ကိုယ်တိုင်ဘာသာပြန်ပြီး ဒီအကွက်ထဲ Paste လုပ်ပါ။ ဒီ App က Hook သို့မဟုတ် Main Story ကို AI နဲ့ Generate မလုပ်တော့ပါ။ ထည့်ထားတဲ့ Hook ကို Project နဲ့အတူ အလိုအလျောက် သိမ်းပေးပါမယ်။</p>
+          <textarea value={generatedHookScript} onChange={(event) => updateHookDraft(event.target.value)} rows={5}
+            placeholder="ChatGPT မှာ ဘာသာပြန်ထားတဲ့ မြန်မာ Hook ကို ဒီမှာ Paste လုပ်ပါ..."
+            style={{ width: '100%', boxSizing: 'border-box', padding: '12px', borderRadius: '10px', background: 'var(--input-bg, transparent)', color: 'inherit', border: '1px solid var(--border-color, #444)', font: 'inherit', lineHeight: 1.7 }} />
+          <button className="primary-button" type="button" disabled={!generatedHookScript.trim()}
+            onClick={() => void navigator.clipboard.writeText(generatedHookScript).then(() => setMessage('Hook ကို Copy လုပ်ပြီးပါပြီ။')).catch(() => setMessage('Copy မလုပ်နိုင်ပါ။ စာသားကို ကိုယ်တိုင်ရွေးချယ်ပါ။'))}
+            style={{ marginTop: '8px' }}>Copy Hook</button>
         </div>
 
         <div className="panel" style={{ marginTop: '22px' }}>
