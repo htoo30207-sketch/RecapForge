@@ -254,48 +254,51 @@ function getUploadMimeType(file: File): string {
 
 async function uploadVideoForExtraction(
   file: File,
-  provider: string
+  provider: string,
+  onProgress: (percent: number) => void
 ): Promise<string> {
   const mimeType = getUploadMimeType(file);
   if (!mimeType) {
     throw new Error('ဒီ Video Format ကို Backend က မထောက်ပံ့ပါ။ MP4, WebM, MOV, MKV ကို ရွေးပါ။');
   }
 
-  const response = await fetch(
-    `${API_URL}/api/ai/extract-original-script`,
-    {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        'Content-Type': mimeType,
-        'X-File-Name': encodeURIComponent(file.name),
-        'X-Extraction-Provider': provider,
-      },
-      body: file,
-      signal: AbortSignal.timeout(30 * 60 * 1000),
-    }
-  );
+  const data = await new Promise<any>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${API_URL}/api/ai/extract-original-script`);
+    xhr.withCredentials = true;
+    xhr.timeout = 30 * 60 * 1000;
+    xhr.setRequestHeader('Content-Type', mimeType);
+    xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
+    xhr.setRequestHeader('X-Extraction-Provider', provider);
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+      }
+    };
+    xhr.onerror = () => reject(new Error('Video Upload လုပ်ရာမှာ Network ချိတ်ဆက်မှု ပြတ်တောက်သွားပါတယ်။'));
+    xhr.ontimeout = () => reject(new Error('Video Upload အချိန်ကျော်သွားပါတယ်။ Internet ချိတ်ဆက်မှုကို စစ်ပြီး ပြန်စမ်းပါ။'));
+    xhr.onabort = () => reject(new Error('Video Upload ကို ရပ်တန့်လိုက်ပါတယ်။'));
+    xhr.onload = () => {
+      let payload: any;
+      try {
+        payload = JSON.parse(xhr.responseText || '{}');
+      } catch {
+        reject(new Error(`HTTP ${xhr.status}: Server Response ဖတ်မရပါ။`));
+        return;
+      }
+      if (xhr.status < 200 || xhr.status >= 300 || payload.success !== true) {
+        reject(new Error(payload.error || payload.message || `Video Upload မအောင်မြင်ပါ။ HTTP ${xhr.status}`));
+        return;
+      }
+      resolve(payload);
+    };
+    xhr.send(file);
+  });
 
-  const data = await readResponse(response);
-
-  if (!response.ok) {
-    throw new Error(
-      data.error ||
-      data.message ||
-      `Video Upload မအောင်မြင်ပါ။ HTTP ${response.status}`
-    );
-  }
-
-  const jobId =
-    data.jobId ||
-    data.job?.jobId ||
-    data.job?.id ||
-    data.id;
-
+  const jobId = data.jobId || data.job?.jobId || data.job?.id || data.id;
   if (typeof jobId !== 'string' || !jobId) {
     throw new Error('Backend မှ Extraction Job ID မရရှိပါ။');
   }
-
   return jobId;
 }
 
@@ -962,12 +965,18 @@ export default function ScriptStudio({
       setExtractionProgress(20);
       setExtractionStage('Scene ခွဲခြားပြီးပါပြီ။ Video ကို AI Server ဆီ ပို့နေပါတယ်။');
       setMessage(`Scene ${detectedScenes.length} ခု အလိုအလျောက် ခွဲပြီးပါပြီ။ Video ကို Backend ဆီ ပို့နေပါတယ်။`);
-      const jobId = await uploadVideoForExtraction(video.file, extractionProvider);
+      const jobId = await uploadVideoForExtraction(video.file, extractionProvider, (percent) => {
+        const overallProgress = 20 + Math.round(percent * 0.04);
+        setExtractionProgress(Math.min(24, overallProgress));
+        setExtractionStatus('uploading');
+        setExtractionStage(`Video ကို Server ဆီ ပို့နေပါတယ်။ ${percent}%`);
+        setMessage(`Video Upload ${percent}% ပြီးပါပြီ။`);
+      });
 
-      setMessage(extractionProvider === 'gemini' ? 'Gemini က Video ထဲက မူရင်းစာသားတွေကို စစ်ဆေးနေပါတယ်။' : 'Groq Free AI က မူရင်းစာသားတွေကို စစ်ဆေးနေပါတယ်။');
+      setMessage(extractionProvider === 'gemini' ? 'Gemini က Video ထဲက မူရင်းစာသားတွေကို စစ်ဆေးနေပါတယ်။' : extractionProvider === 'cloudflare' ? 'Groq Whisper နဲ့ Cloudflare OCR က မူရင်းအသံနဲ့ စာသားတွေကို စစ်ဆေးနေပါတယ်။' : 'Groq Free AI က မူရင်းစာသားတွေကို စစ်ဆေးနေပါတယ်။');
       setExtractionStatus('processing');
       setExtractionProgress(24);
-      setExtractionStage('AI က မူရင်းအသံနဲ့ စာသားတွေကို စစ်ဆေးနေပါတယ်။');
+      setExtractionStage(extractionProvider === 'cloudflare' ? 'Groq Whisper နဲ့ Cloudflare OCR က မူရင်းအသံနဲ့ ဖတ်ရှုနိုင်တဲ့ စာသားတွေကို စစ်ဆေးနေပါတယ်။' : 'AI က မူရင်းအသံနဲ့ စာသားတွေကို စစ်ဆေးနေပါတယ်။');
 
       const items = await pollExtractionJob(
         jobId,
