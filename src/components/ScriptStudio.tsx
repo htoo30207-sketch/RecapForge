@@ -1022,8 +1022,8 @@ export default function ScriptStudio({
           >
             <Sparkles size={17} />
             {extracting
-              ? 'Original Script ထုတ်ယူနေပါတယ်...'
-              : 'Extract Original Script from Video'}
+              ? 'Fast Extraction လုပ်ဆောင်နေပါတယ်...'
+              : 'Fast Extract Original Script from Video'}
           </button>
 
           {extracting && (
