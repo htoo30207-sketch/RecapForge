@@ -684,41 +684,87 @@ async function startGeminiExtraction(
     );
 
     try {
-      const response = await fetch(
-        `${GEMINI_BASE}/models/${model}:generateContent`,
-        {
-          method: 'POST',
-          headers: {
-            'x-goog-api-key': apiKey,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({
-            contents: [
-              {
-                role: 'user',
-                parts: [
-                  {
-                    fileData: {
-                      mimeType: file.mimeType || mimeType,
-                      fileUri: file.uri
+      let response: globalThis.Response | null = null;
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        response = await fetch(
+          `${GEMINI_BASE}/models/${model}:generateContent`,
+          {
+            method: 'POST',
+            headers: {
+              'x-goog-api-key': apiKey,
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+              contents: [
+                {
+                  role: 'user',
+                  parts: [
+                    {
+                      fileData: {
+                        mimeType: file.mimeType || mimeType,
+                        fileUri: file.uri
+                      }
+                    },
+                    {
+                      text: prompt
+                    }
+                  ]
+                }
+              ],
+              generationConfig: {
+                responseMimeType: 'application/json',
+                responseSchema: {
+                  type: 'OBJECT',
+                  properties: {
+                    items: {
+                      type: 'ARRAY',
+                      items: {
+                        type: 'OBJECT',
+                        properties: {
+                          startSeconds: { type: 'NUMBER' },
+                          endSeconds: { type: 'NUMBER' },
+                          sourceType: {
+                            type: 'STRING',
+                            enum: ['spoken_dialogue', 'subtitle', 'on_screen_text']
+                          },
+                          originalText: { type: 'STRING' },
+                          confidence: { type: 'NUMBER' }
+                        },
+                        required: ['startSeconds', 'endSeconds', 'sourceType', 'originalText', 'confidence']
+                      }
                     }
                   },
-                  {
-                    text: prompt
-                  }
-                ]
+                  required: ['items']
+                },
+                maxOutputTokens: 8192,
+                temperature: 0
               }
-            ],
-            generationConfig: {
-              responseMimeType: 'application/json',
-              temperature: 0
-            }
-          }),
-          signal: AbortSignal.timeout(
-            30 * 60 * 1000
-          )
+            }),
+            signal: AbortSignal.timeout(30 * 60 * 1000)
+          }
+        );
+
+        if (
+          response.ok ||
+          ![408, 429, 500, 502, 503, 504].includes(response.status) ||
+          attempt === 2
+        ) {
+          break;
         }
-      );
+
+        const retryAfter = Number(response.headers.get('retry-after'));
+        const delayMs = Number.isFinite(retryAfter) && retryAfter > 0
+          ? Math.min(10000, retryAfter * 1000)
+          : attempt * 3000;
+        console.warn(
+          `Gemini ${model} returned HTTP ${response.status}; retrying once after ${delayMs}ms.`
+        );
+        await sleep(delayMs);
+      }
+
+      if (!response) {
+        throw new Error('Gemini API response မရရှိပါ။');
+      }
 
       if (!response.ok) {
         const message = await response.text();
@@ -778,6 +824,15 @@ async function startGeminiExtraction(
 
       const generatedText =
         getGeminiResponseText(result);
+      const finishReason = result.candidates?.[0]?.finishReason || 'UNKNOWN';
+      console.log(
+        `Gemini ${model} response metadata: finishReason=${finishReason}, outputChars=${generatedText.length}.`
+      );
+
+      if (finishReason === 'MAX_TOKENS') {
+        failures.push(`${model}: output reached the token limit; partial script rejected.`);
+        continue;
+      }
 
       if (!generatedText) {
         failures.push(
