@@ -427,8 +427,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
           'X-Effect-Watermark-Position': String(videoEffects?.watermarkPosition ?? 'bottom-right'),
           'X-Effect-Watermark-Opacity': String(videoEffects?.watermarkOpacity ?? 70),
           ...(subtitleToken ? { 'X-Subtitle-Token': subtitleToken } : {}),
-          ...(voiceToken ? { 'X-Voice-Token': voiceToken } : {}),
-          ...(musicToken ? { 'X-Music-Token': musicToken } : {}),
+          ...(voiceToken ? { 'X-Voice-Token': voiceToken } : {}),          ...(musicToken ? { 'X-Music-Token': musicToken } : {}),
           ...(logoToken ? { 'X-Logo-Token': logoToken } : {})
         },
         body: JSON.stringify({ uploadId }),
@@ -605,6 +604,22 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
     setActivePage(page);
     setSidebarOpen(false);
     setSearch('');
+    const sectionIds: Record<string, string> = {
+      Dashboard: 'dashboard',
+      'My Projects': 'my-projects',
+      'Scene Detector': 'scene-detector',
+      'Script Studio': 'script-studio',
+      'Voice Studio': 'voice-studio',
+      'Subtitle Editor': 'subtitle-editor',
+      'Video Editor': 'video-editor',
+      'Export Studio': 'export-studio'
+    };
+    const targetId = sectionIds[page];
+    if (targetId) {
+      window.setTimeout(() => {
+        document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 80);
+    }
   }
 
   function openNewProject() {
@@ -781,7 +796,8 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
         </header>
 
         <div className="page-content">
-          {activePage === 'Dashboard' && (
+          {true && (
+            <section id="dashboard" className="single-page-section dashboard-section">
             <>
               <section className="welcome-section">
                 <div>
@@ -857,8 +873,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                 <div className="tools-grid">
                   {filteredTools.map((tool) => {
                     const Icon = tool.icon;
-                    return (
-                      <button
+                    return (                      <button
                         className="tool-card"
                         key={tool.title}
                         onClick={() => changePage(tool.page)}
@@ -1053,9 +1068,11 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                 </div>
               </section>
             </>
+            </section>
           )}
 
-          {activePage === 'My Projects' && (
+          {true && (
+            <section id="my-projects" className="single-page-section">
             <ProjectManager
               onBack={() => changePage('Dashboard')}
               onOpenProject={(project) => {
@@ -1072,16 +1089,22 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                 setActiveVideoProject(project);
               }}
             />
+            </section>
           )}
 
-          {activePage === 'Scene Detector' && (
+          {true && (
+            <section id="scene-detector" className="single-page-section">
+            <SceneDetector
             <SceneDetector
               video={importedVideo}
               project={activeVideoProject}
             />
+            </section>
           )}
 
-          {activePage === 'Script Studio' && (
+          {true && (
+            <section id="script-studio" className="single-page-section">
+            <ScriptStudio
             <ScriptStudio
               project={activeVideoProject}
               video={importedVideo}
@@ -1089,9 +1112,12 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
               voiceTone={selectedTone}
               onImportedTranslationsChange={setImportedBurmeseScenes}
             />
+            </section>
           )}
 
-          {activePage === 'Voice Studio' && (
+          {true && (
+            <section id="voice-studio" className="single-page-section">
+            <div className="space-y-3">
             <div className="space-y-3">
               <TTSVoicePanel
                 initialText={importedVoiceText}
@@ -1116,9 +1142,13 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                 အသံထုတ်လုပ်မှုမှာ Microsoft Edge Read Aloud ကို အသုံးပြုပါတယ်။ ဝန်ဆောင်မှုရရှိနိုင်မှုနှင့် အခမဲ့အသုံးပြုခွင့်ကို အာမမခံနိုင်ပါ။
               </p>
             </div>
+            </div>
+            </section>
           )}
 
-          {activePage === 'Subtitle Editor' && (
+          {true && (
+            <section id="subtitle-editor" className="single-page-section">
+            <div className="space-y-3">
             <div className="space-y-3">
               <BurmeseSubtitleStudio
                 onSubtitlesChange={setSubtitleCues}
@@ -1129,9 +1159,13 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                 လက်ရှိ Session တွင် Subtitle {subtitleCues.length} ခု ပြင်ဆင်ထားပါတယ်။ Export Studio မှ Include Subtitles ဖွင့်ပြီး MP4/WebM ထဲ Burn-in လုပ်နိုင်ပါတယ်။
               </p>
             </div>
+            </div>
+            </section>
           )}
 
-          {activePage === 'Video Editor' && (
+          {true && (
+            <section id="video-editor" className="single-page-section">
+            <div className="space-y-3">
             <div className="space-y-3">
               <VideoEffectsPanel onSettingsChange={setVideoEffects} onLogoFileChange={setExportLogoFile} />
               <p className="setting-note">
@@ -1140,9 +1174,13 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                   : 'Video Effect များကို ရွေးချယ်ပြီး Export လုပ်နိုင်ပါတယ်။ Final aspect ratio ကို Export Studio ရှိ Platform Preset က သတ်မှတ်ပါတယ်။'}
               </p>
             </div>
+            </div>
+            </section>
           )}
 
-          {activePage === 'Export Studio' && (
+          {true && (
+            <section id="export-studio" className="single-page-section">
+            <div className="space-y-3">
             <div className="space-y-3">
               <ExportStudioPanel
                 isExporting={exporting}
@@ -1166,6 +1204,8 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                 </p>
               )}
             </div>
+            </div>
+            </section>
           )}
 
           {activePage !== 'Dashboard' &&
