@@ -4101,6 +4101,37 @@ async function runRuntimeMediaSmokeTest(): Promise<{ success: boolean; duration?
   }
 }
 
+async function provisionRecapForgeD1Once(): Promise<void> {
+  if (process.env.D1_PROVISION_ONCE !== 'true' || process.env.D1_DATABASE_ID) return;
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
+  const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
+  if (!accountId || !apiToken) {
+    console.warn('[D1_SETUP] Missing Cloudflare account credentials; database not created.');
+    return;
+  }
+  try {
+    const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/d1/database`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'recapforge-autosave', jurisdiction: 'us', primary_location_hint: 'wnam' }),
+      signal: AbortSignal.timeout(30000)
+    });
+    const payload = await response.json() as {
+      success?: boolean;
+      result?: { uuid?: string; name?: string };
+      errors?: Array<{ code?: number; message?: string }>;
+    };
+    if (!response.ok || payload.success !== true || !payload.result?.uuid) {
+      const reason = (payload.errors || []).map((item) => item.message || String(item.code || '')).join('; ') || `HTTP ${response.status}`;
+      console.error('[D1_SETUP] Database creation failed. Check token D1 Write permission:', reason);
+      return;
+    }
+    console.log('[D1_SETUP] DATABASE_CREATED', JSON.stringify({ databaseId: payload.result.uuid, name: payload.result.name }));
+  } catch (error) {
+    console.error('[D1_SETUP] Database creation request failed:', error instanceof Error ? error.message : 'Unknown error');
+  }
+}
+
 async function startServer(): Promise<void> {
   try {
     await ensureMyanmarFont();
