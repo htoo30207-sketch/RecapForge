@@ -386,7 +386,6 @@ export default function ScriptStudio({
   const [videoName, setVideoName] = useState('');
   const [scripts, setScripts] = useState<Record<string, string>>({});
   const [originalItems, setOriginalItems] = useState<OriginalScriptItem[]>([]);
-  const [translationJson, setTranslationJson] = useState('');
   const [importedTranslations, setImportedTranslations] = useState<Record<string, string>>({});
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(false);
@@ -400,6 +399,8 @@ export default function ScriptStudio({
   const [extractionProgress, setExtractionProgress] = useState(0);
   const [extractionStage, setExtractionStage] = useState('');
   const [generatedHookScript, setGeneratedHookScript] = useState('');
+  const [hookGenerating, setHookGenerating] = useState(false);
+  const hookGenerationStartedProjectRef = useRef<string | null>(null);
   const extractionProvider = 'cloudflare';
 
   useEffect(() => {
@@ -409,9 +410,9 @@ export default function ScriptStudio({
       hookText: generatedHookScript,
       mainStoryReady: true,
       extracting,
-      generatingRecap: false,
+      generatingRecap: hookGenerating,
     });
-  }, [onWorkflowStatusChange, originalItems.length, generatedHookScript, extracting]);
+  }, [onWorkflowStatusChange, originalItems.length, generatedHookScript, extracting, hookGenerating]);
 
   const sceneStorageKey = project
     ? `recapforge-scenes-${project.id}`
@@ -444,17 +445,6 @@ export default function ScriptStudio({
       setGeneratedHookScript('');
     }
   }, [project?.id, recapStorageKey]);
-
-  function updateHookDraft(value: string) {
-    setGeneratedHookScript(value);
-    if (!recapStorageKey) return;
-    try {
-      setProjectStorageItem(recapStorageKey, JSON.stringify({ hookScript: value }));
-    } catch (error) {
-      console.warn('Hook could not be saved:', error);
-      setMessage('Hook သိမ်းဆည်းရာမှာ အမှားဖြစ်နေပါတယ်။');
-    }
-  }
 
   const validScenes = useMemo(
     () => [...scenes].sort((a, b) => a.start - b.start),
@@ -627,16 +617,13 @@ export default function ScriptStudio({
   }, [project?.id, projectDataReady, loading, translating, originalItems]);
 
   function updateScript(sceneId: string, text: string) {
-    setScripts((previous) => ({
-      ...previous,
-      [sceneId]: text,
-    }));
+    try { persistScripts({ ...scripts, [sceneId]: text }); } catch (error) { console.error('Scene autosave failed:', error); }
   }
 
-  function persistScripts(nextScripts: Record<string, string>) {
+  function persistScripts(nextScripts: Record<string, string>, sourceScenes: SceneItem[] = validScenes) {
     if (!project || !scriptStorageKey) return;
 
-    const payload: SceneScript[] = validScenes.map((scene) => ({
+    const payload: SceneScript[] = sourceScenes.map((scene) => ({
       sceneId: scene.id,
       text: nextScripts[scene.id] || '',
     }));
@@ -649,201 +636,37 @@ export default function ScriptStudio({
     setScripts(nextScripts);
   }
 
-  function saveScripts() {
-    if (!project || !scriptStorageKey) {
-      setMessage('Project မရှိသေးပါ။');
-      return;
-    }
-
-    try {
-      persistScripts(scripts);
-      setMessage(
-        'Burmese Script များကို Browser Session မှာ သိမ်းပြီးပါပြီ။'
-      );
-    } catch (error) {
-      console.error('Script save failed:', error);
-      setMessage('Script သိမ်းဆည်းရာမှာ အမှားဖြစ်နေပါတယ်။');
-    }
-  }
-
-  async function copyChatGPTTranslationPrompt() {
-    if (!originalItems.length) {
-      setMessage('ChatGPT Prompt ပြုလုပ်ရန် Original Script မရှိသေးပါ။');
-      return;
-    }
-
-    const sourceScenes = originalItems.map((item, index) => ({
-      id: item.id || String(index + 1),
-      originalText: item.text,
-      startTime: item.start,
-      endTime: item.end,
-    }));
-
-    const prompt = [
-      'သင်သည် မြန်မာ Movie Recap ဘာသာပြန်ပညာရှင်ဖြစ်သည်။',
-      `ရွေးချယ်ထားသော Script Style: ${scriptStyle}`,
-      `Voice Tone: ${voiceTone}`,
-      'အောက်ပါ Original Script ကို မြန်မာဘာသာဖြင့်သာ ပြန်ဆိုပါ။',
-      'မူရင်းစာသား၏ အဓိပ္ပာယ်၊ ဖြစ်ရပ်အစဉ်၊ ဇာတ်ကောင်အမည်နှင့် အချက်အလက်များကို မပြောင်းလဲပါနှင့်။',
-      'မူရင်းတွင် မပါသော အဖြစ်အပျက်၊ အကြောင်းအရာ၊ ဆက်ဆံရေး သို့မဟုတ် အသေးစိတ်ကို လုံးဝမဖြည့်စွက်ပါနှင့်။',
-      'Original Script ကို ပြန်ရေးခြင်း၊ အကျဉ်းချုပ်ခြင်း၊ ခန့်မှန်းဖြည့်စွက်ခြင်း မလုပ်ပါနှင့်။',
-      'Script Style သည် ရေးသားဟန်ကိုသာ သတ်မှတ်ပြီး မူရင်းအချက်အလက်ကို မပြောင်းလဲရပါ။',
-      'Movie Recap Style ဆိုလျှင် ရုပ်ရှင်၏ အဓိကဖြစ်ရပ်များကို အစဉ်လိုက် ချိတ်ဆက်၍ တိုတောင်းရှင်းလင်းစွာ ပြောပြပါ။',
-      'Story Recap Style ဆိုလျှင် ပုံပြင်တစ်ပုဒ်လို သဘာဝကျကျ ဆက်စပ်ပြောပြပါ၊ သို့သော် မူရင်းတွင် မပါသော အသေးစိတ်ကို မတီထွင်ပါနှင့်။',
-      'အဖြေကို {"translations":[{"id":"မူရင်း ID","text":"မြန်မာဘာသာပြန်"}]} ပုံစံရှိ JSON သာ ပြန်ပေးပါ။',
-      'ID အစဉ်နှင့် ID တန်ဖိုးများကို မပြောင်းပါနှင့်။ မူရင်းစာသားကို output ထဲတွင် ပြန်မထည့်ပါနှင့်။',
-      '',
-      'ORIGINAL SCRIPT:',
-      JSON.stringify(sourceScenes, null, 2),
-    ].join('\n');
-
-    try {
-      await navigator.clipboard.writeText(prompt);
-      setMessage('ChatGPT ဘာသာပြန် Prompt ကို Copy လုပ်ပြီးပါပြီ။ ChatGPT ထဲ Paste လုပ်ပါ။');
-    } catch {
-      setMessage('Copy မလုပ်နိုင်ပါ။ Browser Clipboard Permission ကို စစ်ပါ။');
-    }
-  }
-
-  function importChatGPTTranslations() {
-    if (!project || !originalItems.length) {
-      setMessage('ဘာသာပြန်ထည့်ရန် Original Script အရင်ထုတ်ယူပါ။');
-      return;
-    }
-
-    let parsed: unknown;
-    try {
-      const cleaned = translationJson
-        .trim()
-        .replace(/^```(?:json)?\s*/i, '')
-        .replace(/\s*```$/, '');
-      parsed = JSON.parse(cleaned);
-    } catch {
-      setMessage('JSON ပုံစံမမှန်ပါ။ ChatGPT ရဲ့ JSON အဖြေတစ်ခုလုံးကို ထည့်ပါ။');
-      return;
-    }
-
-    const entries = (parsed as { translations?: unknown })?.translations;
-    if (!Array.isArray(entries) || entries.length === 0) {
-      setMessage('JSON ထဲမှာ translations စာရင်း မတွေ့ပါ။');
-      return;
-    }
-
-    const expectedIds = new Set(originalItems.map((item) => item.id));
-    const next: Record<string, string> = { ...importedTranslations };
-    const seenIds = new Set<string>();
-    const errors: string[] = [];
-
-    entries.forEach((entry, index) => {
-      if (!entry || typeof entry !== 'object') {
-        errors.push(`အမှတ် ${index + 1}: Translation ပုံစံမမှန်ပါ။`);
-        return;
-      }
-      const item = entry as { id?: unknown; text?: unknown };
-      if (typeof item.id !== 'string' || !item.id.trim()) {
-        errors.push(`အမှတ် ${index + 1}: ID မရှိပါ။`);
-        return;
-      }
-      if (!expectedIds.has(item.id)) {
-        errors.push(`မူရင်းမှာမရှိတဲ့ ID: ${item.id}`);
-        return;
-      }
-      if (seenIds.has(item.id)) {
-        errors.push(`ဒီ JSON ထဲမှာ ထပ်နေတဲ့ ID: ${item.id}`);
-        return;
-      }
-      if (typeof item.text !== 'string' || !item.text.trim()) {
-        errors.push(`ID ${item.id}: ဘာသာပြန်စာသား မရှိပါ။`);
-        return;
-      }
-      seenIds.add(item.id);
-      next[item.id] = item.text;
-    });
-
-    if (errors.length) {
-      setMessage('Import မလုပ်နိုင်ပါ။ ' + errors.slice(0, 5).join(' | '));
-      return;
-    }
-
-    try {
-      setProjectStorageItem(
-        `recapforge-translations-${project.id}`,
-        JSON.stringify(next)
-      );
-      setImportedTranslations(next);
-      setTranslationJson('');
-      setMessage(`ဘာသာပြန် ${Object.keys(next).length} / ${originalItems.length} ခု သိမ်းပြီးပါပြီ။ ကျန်တဲ့ ID များကို နောက်ထပ် JSON Chunk နဲ့ ဆက်ထည့်နိုင်ပါတယ်။`);
-    } catch {
-      setMessage('ဘာသာပြန်သိမ်းဆည်းရာမှာ အမှားဖြစ်နေပါတယ်။ Browser Storage ကို စစ်ပါ။');
-    }
-  }
-
-  function applyTimestampMatchedTranslationsToScenes() {
-    if (!project || !validScenes.length || !Object.keys(importedTranslations).length) {
-      setMessage('Scene များနှင့် Import လုပ်ထားသော ဘာသာပြန်စာသားများ လိုအပ်ပါတယ်။');
-      return;
-    }
-
+  function applyTranslationsToSceneScripts(translations: Record<string, string>, sourceScenes: SceneItem[] = validScenes) {
+    if (!project || !sourceScenes.length) return { applied: 0, skipped: originalItems.length };
     const grouped = new Map<string, Array<{ start: number; text: string }>>();
     let skipped = 0;
-
     for (const original of originalItems) {
-      const translated = importedTranslations[original.id];
-      if (!translated || typeof original.start !== 'number' ||
-          typeof original.end !== 'number' || original.end <= original.start) {
-        if (translated) skipped += 1;
-        continue;
-      }
-
-      // Only map a source line when its complete time range belongs to
-      // exactly one detected scene. Never guess by list order or partial overlap.
-      const matches = validScenes.filter(
-        (scene) => original.start! >= scene.start && original.end! <= scene.end
-      );
-      if (matches.length !== 1) {
-        skipped += 1;
-        continue;
-      }
-
-      const sceneId = matches[0].id;
-      const items = grouped.get(sceneId) || [];
-      items.push({ start: original.start, text: translated });
-      grouped.set(sceneId, items);
+      const translated = translations[original.id];
+      if (!translated || typeof original.start !== 'number' || typeof original.end !== 'number' || original.end <= original.start) { if (translated) skipped += 1; continue; }
+      const matches = sourceScenes.filter(scene => original.start! >= scene.start - 0.03 && original.end! <= scene.end + 0.03);
+      if (matches.length !== 1) { skipped += 1; continue; }
+      const entries = grouped.get(matches[0].id) || []; entries.push({ start: original.start, text: translated }); grouped.set(matches[0].id, entries);
     }
-
-    const nextScripts = { ...scripts };
-    let applied = 0;
-    let protectedExisting = 0;
-
-    for (const [sceneId, items] of grouped) {
-      if ((scripts[sceneId] || '').trim()) {
-        protectedExisting += items.length;
-        continue;
-      }
-      nextScripts[sceneId] = items
-        .sort((a, b) => a.start - b.start)
-        .map((item) => item.text)
-        .join('\n');
-      applied += items.length;
+    const nextScripts = { ...scripts }; let applied = 0;
+    for (const [sceneId, entries] of grouped) {
+      if ((nextScripts[sceneId] || '').trim()) continue;
+      nextScripts[sceneId] = entries.sort((x,y) => x.start-y.start).map(x => x.text).join('\n'); applied += entries.length;
     }
+    if (applied) persistScripts(nextScripts, sourceScenes);
+    return { applied, skipped };
+  }
 
-    if (!applied) {
-      setMessage(
-        protectedExisting
-          ? `မူရင်း Scene Script ရှိပြီးသားဖြစ်လို့ ${protectedExisting} ခုကို မအစားထိုးပါ။ Timestamp အပြည့်အဝကိုက်ညီတဲ့ အသစ်ထည့်စရာ မရှိပါ။`
-          : `Timestamp အပြည့်အဝ ကိုက်ညီတဲ့ Scene မတွေ့ပါ။ ${skipped} ခုကို မချိတ်ဆက်ဘဲ ထားခဲ့ပါတယ်။`
-      );
-      return;
-    }
-
+  async function generateOpeningHookAutomatically(items: OriginalScriptItem[], translations: Record<string, string>) {
+    if (!project || !recapStorageKey || hookGenerating || generatedHookScript.trim() || hookGenerationStartedProjectRef.current === project.id) return;
+    const translatedItems = items.filter(item => translations[item.id]?.trim()).map(item => ({ id: item.id, text: translations[item.id] }));
+    if (!translatedItems.length) return;
+    hookGenerationStartedProjectRef.current = project.id; setHookGenerating(true);
     try {
-      persistScripts(nextScripts);
-      setMessage(
-        `Timestamp အပြည့်အဝကိုက်ညီတဲ့ ဘာသာပြန် ${applied} ခုကို Scene Script ထဲ ထည့်ပြီးပါပြီ။ မကိုက်ညီတဲ့ ${skipped} ခုကို ကျော်ထားပြီး ရှိပြီးသား Script ${protectedExisting} ခုကို မပြောင်းလဲပါ။`
-      );
-    } catch {
-      setMessage('Scene Script သိမ်းဆည်းရာမှာ အမှားဖြစ်နေပါတယ်။');
-    }
+      const response = await fetch(`${API_URL}/api/ai/generate-opening-hook`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ items: translatedItems, scriptStyle, voiceTone, hookDuration: 10 }), signal: AbortSignal.timeout(180000) });
+      const payload = await readResponse(response);
+      if (!response.ok || payload.success !== true || typeof payload.hookScript !== 'string' || !payload.hookScript.trim()) throw new Error(payload.error || `Opening Hook ထုတ်လုပ်မှု မအောင်မြင်ပါ။ HTTP ${response.status}`);
+      const hook = payload.hookScript.trim(); setProjectStorageItem(recapStorageKey, JSON.stringify({ hookScript: hook, provider: 'cloudflare-workers-ai' })); setGeneratedHookScript(hook); setMessage('Opening Hook ကို အလိုအလျောက် ထုတ်လုပ်ပြီး သိမ်းပြီးပါပြီ။');
+    } catch (error) { hookGenerationStartedProjectRef.current = null; throw error; } finally { setHookGenerating(false); }
   }
 
   function saveOriginalItems(items: OriginalScriptItem[]) {
@@ -935,7 +758,7 @@ export default function ScriptStudio({
     }
   }
 
-  async function translateOriginalScriptAutomatically(items: OriginalScriptItem[]) {
+  async function translateOriginalScriptAutomatically(items: OriginalScriptItem[], detectedScenes: SceneItem[] = validScenes) {
     if (!project || !items.length || translating) return;
     autoTranslationStartedProjectRef.current = project.id;
     setTranslating(true);
@@ -958,11 +781,10 @@ export default function ScriptStudio({
     const next: Record<string, string> = { ...savedTranslations };
     const pendingItems = items.filter((item) => !next[item.id]);
     if (!pendingItems.length) {
-      setImportedTranslations(next);
-      setTranslating(false);
-      setTranslationProgress(100);
-      setMessage(`အလိုအလျောက်ဘာသာပြန်ပြီးသားဖြစ်ပါတယ်။ ${items.length} / ${items.length} ခု ရှိပါတယ်။`);
-      return;
+      setImportedTranslations(next); setTranslationProgress(100);
+      const mapped = applyTranslationsToSceneScripts(next, detectedScenes);
+      setMessage(`ဘာသာပြန်ပြီးပါပြီ။ Scene ထဲ ${mapped.applied} ခု အလိုအလျောက် သိမ်းပြီးပါပြီ။`);
+      await generateOpeningHookAutomatically(items, next); return;
     }
 
     const batchSize = 12;
@@ -1010,7 +832,9 @@ export default function ScriptStudio({
       }
 
       setImportedTranslations(next);
-      setMessage(`အလိုအလျောက်ဘာသာပြန်ပြီးပါပြီ။ ${Object.keys(next).length} / ${items.length} ခု သိမ်းပြီးပါပြီ။`);
+      const mapped = applyTranslationsToSceneScripts(next, detectedScenes);
+      setMessage(`အလိုအလျောက်ဘာသာပြန်ပြီးပါပြီ။ ${Object.keys(next).length} / ${items.length} ခု၊ Scene ထဲ ${mapped.applied} ခု သိမ်းပြီးပါပြီ။`);
+      await generateOpeningHookAutomatically(items, next);
     } catch (error) {
       setImportedTranslations(next);
       setMessage(
@@ -1110,7 +934,7 @@ export default function ScriptStudio({
       setExtractionProgress(100);
       setExtractionStage('Original Script ထုတ်ယူမှု ပြီးဆုံးပါပြီ။');
 
-      await translateOriginalScriptAutomatically(items);
+      await translateOriginalScriptAutomatically(items, detectedScenes);
     } catch (error) {
       console.error('Original Script Extraction failed:', error);
 
