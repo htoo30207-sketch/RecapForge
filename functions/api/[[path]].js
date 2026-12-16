@@ -1,23 +1,20 @@
 // Cloudflare Pages same-origin API proxy.
-// Set BACKEND_ORIGIN to the HTTPS origin of the existing RecapForge backend.
+// BACKEND_ORIGIN may override this default, but production works without
+// requiring a manual Cloudflare dashboard variable.
+const DEFAULT_BACKEND_ORIGIN = "https://recapforge-api.onrender.com";
+
 export async function onRequest({ request, env }) {
-  const configuredOrigin = env.BACKEND_ORIGIN;
-  if (!configuredOrigin) {
-    return new Response(
-      JSON.stringify({ success: false, error: "Backend proxy is not configured. Set BACKEND_ORIGIN in Cloudflare Pages settings." }),
-      { status: 503, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } }
-    );
-  }
+  const configuredOrigin = env.BACKEND_ORIGIN || DEFAULT_BACKEND_ORIGIN;
 
   let backend;
   try {
     backend = new URL(configuredOrigin);
   } catch {
-    return new Response("Invalid BACKEND_ORIGIN configuration.", { status: 500 });
+    return new Response("Invalid backend origin configuration.", { status: 500 });
   }
 
   if (backend.protocol !== "https:" || backend.username || backend.password || backend.pathname !== "/" || backend.search || backend.hash) {
-    return new Response("BACKEND_ORIGIN must be an HTTPS origin only, without credentials, path, query, or fragment.", { status: 500 });
+    return new Response("Backend origin must be an HTTPS origin only, without credentials, path, query, or fragment.", { status: 500 });
   }
 
   const incoming = new URL(request.url);
