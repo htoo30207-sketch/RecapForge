@@ -60,7 +60,7 @@ app.use(cors({
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-File-Name', 'X-Export-Duration',
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-File-Name', 'X-Extraction-Provider', 'X-Export-Duration',
     'X-Export-Resolution', 'X-Export-Format', 'X-Export-Quality', 'X-Export-Platform',
     'X-Subtitle-Token', 'X-Voice-Token', 'X-Music-Token', 'X-Logo-Token',
     'X-Music-Volume', 'X-Logo-Opacity', 'X-Logo-Position',
