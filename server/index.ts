@@ -312,6 +312,97 @@ async function getVideoDurationSeconds(filePath: string): Promise<number> {
   return duration;
 }
 
+
+/**
+ * Create a browser-compatible preview rendition without replacing the original
+ * uploaded file. The request body is streamed to disk to avoid buffering large
+ * videos in the Node.js process.
+ */
+app.post('/api/media/preview-transcode', async (req: Request, res: Response) => {
+  const declaredLength = Number(req.headers['content-length'] || 0);
+  if (declaredLength > MAX_VIDEO_SIZE) {
+    res.status(413).json({ success: false, error: 'Video ဖိုင်အရွယ်အစား 2GB ထက် မကျော်ရပါ။' });
+    return;
+  }
+
+  const jobId = randomUUID();
+  const inputPath = join(tmpdir(), `recapforge-preview-${jobId}.source`);
+  const outputPath = join(tmpdir(), `recapforge-preview-${jobId}.mp4`);
+
+  try {
+    await pipeline(req, createWriteStream(inputPath, { flags: 'wx', mode: 0o600 }));
+    const inputStats = await stat(inputPath);
+    if (!inputStats.isFile() || inputStats.size <= 0 || inputStats.size > MAX_VIDEO_SIZE) {
+      throw new Error('တင်လာသော Video ဖိုင် အလွတ်ဖြစ်နေသည် သို့မဟုတ် 2GB ကျော်နေပါတယ်။');
+    }
+
+    await runMediaCommand('ffmpeg', [
+      '-hide_banner', '-loglevel', 'error', '-y',
+      '-i', inputPath,
+      '-map', '0:v:0',
+      '-map', '0:a?',
+      '-sn', '-dn',
+      '-c:v', 'libx264',
+      '-preset', 'ultrafast',
+      '-crf', '27',
+      '-pix_fmt', 'yuv420p',
+      '-c:a', 'aac',
+      '-b:a', '128k',
+      '-ac', '2',
+      '-movflags', '+faststart',
+      '-max_muxing_queue_size', '1024',
+      outputPath
+    ]);
+
+    const outputStats = await stat(outputPath);
+    if (!outputStats.isFile() || outputStats.size <= 0) {
+      throw new Error('Preview MP4 ဖိုင် မထုတ်နိုင်ပါ။');
+    }
+
+    const probeText = await runMediaCommand('ffprobe', [
+      '-v', 'error',
+      '-show_entries', 'stream=codec_type,codec_name,pix_fmt',
+      '-show_entries', 'format=format_name,duration',
+      '-of', 'json',
+      outputPath
+    ]);
+    const probe = JSON.parse(probeText) as {
+      streams?: Array<{ codec_type?: string; codec_name?: string; pix_fmt?: string }>;
+      format?: { format_name?: string; duration?: string };
+    };
+    const videoStream = (probe.streams || []).find((stream) => stream.codec_type === 'video');
+    const audioStream = (probe.streams || []).find((stream) => stream.codec_type === 'audio');
+    const duration = Number(probe.format?.duration || 0);
+    if (videoStream?.codec_name !== 'h264' ||
+        (audioStream && audioStream.codec_name !== 'aac') ||
+        !Number.isFinite(duration) || duration <= 0 ||
+        !String(probe.format?.format_name || '').split(',').includes('mp4')) {
+      throw new Error('Preview MP4 ကို H.264 + AAC အဖြစ် အတည်မပြုနိုင်ပါ။');
+    }
+
+    res.status(200);
+    res.setHeader('Content-Type', 'video/mp4');
+    res.setHeader('Content-Length', String(outputStats.size));
+    res.setHeader('Content-Disposition', 'inline; filename="recapforge-preview.mp4"');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Preview-Codec', 'h264-aac');
+    await pipeline(createReadStream(outputPath), res);
+    console.log(`Preview transcode complete: job=${jobId}, inputBytes=${inputStats.size}, outputBytes=${outputStats.size}, duration=${duration.toFixed(2)}s`);
+  } catch (error) {
+    console.error(`Preview transcode failed: job=${jobId}`, error);
+    if (!res.headersSent) {
+      res.status(422).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Preview Video ပြောင်းလဲမှု မအောင်မြင်ပါ။'
+      });
+    } else {
+      res.destroy(error instanceof Error ? error : undefined);
+    }
+  } finally {
+    await Promise.all([inputPath, outputPath].map((path) => unlink(path).catch(() => undefined)));
+  }
+});
+
 async function createExtractionChunk(
   sourcePath: string,
   outputPath: string,
