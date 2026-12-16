@@ -187,6 +187,10 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
     try { return localStorage.getItem('recapforge:selected-voice-tone') || 'Deep'; }
     catch { return 'Deep'; }
   });
+  const [selectedVoiceSpeaker, setSelectedVoiceSpeaker] = useState(() => {
+    try { return localStorage.getItem('recapforge:selected-voice-speaker') || 'my-MM-ThihaNeural'; }
+    catch { return 'my-MM-ThihaNeural'; }
+  });
   const [showStyles, setShowStyles] = useState(false);
   const [projects, setProjects] = useState<RecapProject[]>([]);
 
@@ -1189,6 +1193,11 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
             <ProjectManager
               scriptStyle={selectedStyle}
               voiceTone={selectedTone}
+              voiceSpeaker={selectedVoiceSpeaker}
+              onVoiceSpeakerChange={(value) => {
+                setSelectedVoiceSpeaker(value);
+                try { localStorage.setItem('recapforge:selected-voice-speaker', value); } catch { /* ignore storage errors */ }
+              }}
               onScriptStyleChange={(value) => {
                 setSelectedStyle(value);
                 try { localStorage.setItem('recapforge:selected-script-style', value); } catch { /* ignore storage errors */ }
@@ -1273,6 +1282,11 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
               <TTSVoicePanel
                 apiUrl={apiUrl}
                 initialText={importedVoiceText}
+                voice={selectedVoiceSpeaker}
+                onVoiceChange={(value) => {
+                  setSelectedVoiceSpeaker(value);
+                  try { localStorage.setItem('recapforge:selected-voice-speaker', value); } catch { /* ignore storage errors */ }
+                }}
                 isGenerating={voiceGenerating}
                 progress={voiceProgress}
                 onGenerate={generateVoice}
