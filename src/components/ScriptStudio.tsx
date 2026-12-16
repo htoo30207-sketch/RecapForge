@@ -904,7 +904,7 @@ export default function ScriptStudio({
     try {
       const jobId = await uploadVideoForExtraction(video.file, extractionProvider);
 
-      setMessage('Gemini က Video ထဲက မူရင်းစာသားတွေကို စစ်ဆေးနေပါတယ်။');
+      setMessage(extractionProvider === 'gemini' ? 'Gemini က Video ထဲက မူရင်းစာသားတွေကို စစ်ဆေးနေပါတယ်။' : 'Groq Free AI က မူရင်းစာသားတွေကို စစ်ဆေးနေပါတယ်။');
       setExtractionStatus('processing');
 
       const items = await pollExtractionJob(
