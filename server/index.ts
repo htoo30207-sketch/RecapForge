@@ -489,7 +489,7 @@ type RecapProvider = 'groq' | 'openrouter' | 'gemini';
 // Provider credentials must be a single printable ASCII token. Do not silently
 // strip or rewrite credentials: copied bullets, quotes, spaces, or pasted notes
 // can otherwise become invalid Fetch header ByteStrings.
-function isValidProviderApiKey(value: string | undefined): value is string {
+function isValidProviderApiKey(value: string | undefined): boolean {
   return typeof value === 'string' &&
     value.length >= 20 &&
     value.length <= 200 &&
