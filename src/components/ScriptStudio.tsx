@@ -1056,17 +1056,19 @@ export default function ScriptStudio({
           )}
 
           {originalItems.length > 0 && (
-            <button
-              className="primary-button"
-              onClick={downloadOriginalScript}
-              style={{ width: '100%', marginTop: '10px' }}
-            >
-              <Download size={17} />
-              Download Original Script TXT
-            </button>
-            <button className="primary-button" onClick={copyOriginalScriptText} style={{ width: '100%', marginTop: '8px' }}>
-              <Copy size={17} /> Copy Original Script
-            </button>
+            <>
+              <button
+                className="primary-button"
+                onClick={downloadOriginalScript}
+                style={{ width: '100%', marginTop: '10px' }}
+              >
+                <Download size={17} />
+                Download Original Script TXT
+              </button>
+              <button className="primary-button" onClick={copyOriginalScriptText} style={{ width: '100%', marginTop: '8px' }}>
+                <Copy size={17} /> Copy Original Script
+              </button>
+            </>
           )}
         </div>
 
