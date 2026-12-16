@@ -26,6 +26,9 @@ interface VideoEffectsPanelProps {
   onSettingsChange?: (settings: VideoEffectsSettings) => void;
   onLogoFileChange?: (file: File | null) => void;
   videoSrc?: string;
+  subtitleCues?: Array<{ id: string; start: number; end: number; text: string }>;
+  subtitleAppearance?: { fontSize: number; fontColor: string; background: boolean; position: 'top' | 'center' | 'bottom'; outline: boolean };
+  onGoToProjects?: () => void;
 }
 
 const defaultSettings: VideoEffectsSettings = {
@@ -53,8 +56,15 @@ export default function VideoEffectsPanel({
   onSettingsChange,
   onLogoFileChange,
   videoSrc,
+  subtitleCues = [],
+  subtitleAppearance,
+  onGoToProjects,
 }: VideoEffectsPanelProps) {
   const [logoPreviewUrl, setLogoPreviewUrl] = useState('');
+  const [playbackError, setPlaybackError] = useState('');
+  const [currentTime, setCurrentTime] = useState(0);
+  const [naturalAspectRatio, setNaturalAspectRatio] = useState('16 / 9');
+  const activeSubtitle = subtitleCues.find((cue) => currentTime >= cue.start && currentTime <= cue.end && cue.text.trim());
 
   useEffect(() => {
     return () => {
@@ -128,15 +138,32 @@ export default function VideoEffectsPanel({
                 aspectRatio:
                   settings.aspectRatio === '9:16' ? '9 / 16' :
                   settings.aspectRatio === '1:1' ? '1 / 1' :
-                  settings.aspectRatio === '4:3' ? '4 / 3' : '16 / 9',
+                  settings.aspectRatio === '4:3' ? '4 / 3' :
+                  settings.aspectRatio === 'custom' ? naturalAspectRatio : '16 / 9',
                 maxHeight: 'min(65vh, 560px)'
               }}
             >
               <video
+                key={videoSrc}
                 src={videoSrc}
                 controls
                 playsInline
                 preload="metadata"
+                onLoadedMetadata={(event) => {
+                  const video = event.currentTarget;
+                  if (video.videoWidth > 0 && video.videoHeight > 0) setNaturalAspectRatio(`${video.videoWidth} / ${video.videoHeight}`);
+                  setPlaybackError('');
+                }}
+                onCanPlay={() => setPlaybackError('')}
+                onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
+                onError={(event) => {
+                  const code = event.currentTarget.error?.code;
+                  setPlaybackError(code === 4
+                    ? 'ဒီ Video Format သို့မဟုတ် Codec ကို Android Chrome က မဖွင့်နိုင်ပါ။ MP4 (H.264 + AAC) အဖြစ် ပြောင်းပြီး ပြန်တင်ပါ။'
+                    : code === 3
+                      ? 'Video Decode မအောင်မြင်ပါ။ MP4 (H.264) ဖိုင်ကို ပြန်တင်ကြည့်ပါ။'
+                      : 'Video ကို ဖွင့်မရပါ။ Project ထဲက Video ကို ပြန်တင်ကြည့်ပါ။');
+                }}
                 className="absolute inset-0 h-full w-full object-contain"
                 style={{
                   filter,
@@ -144,6 +171,24 @@ export default function VideoEffectsPanel({
                   transformOrigin: 'center center'
                 }}
               />
+              {activeSubtitle && (
+                <div
+                  className={`pointer-events-none absolute left-2 right-2 z-30 px-2 py-1 text-center font-semibold ${
+                    subtitleAppearance?.position === 'top' ? 'top-3' :
+                    subtitleAppearance?.position === 'center' ? 'top-1/2 -translate-y-1/2' : 'bottom-3'
+                  }`}
+                  style={{
+                    color: subtitleAppearance?.fontColor || '#ffffff',
+                    fontSize: `clamp(12px, ${Math.min(subtitleAppearance?.fontSize || 32, 42) / 3}vw, 28px)`,
+                    background: subtitleAppearance?.background ? 'rgba(0,0,0,0.72)' : 'transparent',
+                    textShadow: subtitleAppearance?.outline ? '-1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000' : 'none',
+                    whiteSpace: 'pre-wrap',
+                    overflowWrap: 'anywhere'
+                  }}
+                >
+                  {activeSubtitle.text}
+                </div>
+              )}
               {settings.watermarkEnabled && settings.watermarkText.trim() && (
                 <span
                   className={`pointer-events-none absolute z-10 max-w-[80%] truncate text-xs font-bold text-white ${
@@ -175,10 +220,12 @@ export default function VideoEffectsPanel({
             <div className="flex min-h-48 w-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-white/20 px-4 text-center text-sm text-gray-400">
               <span className="text-2xl">▶</span>
               <strong className="text-white">Video Preview မရသေးပါ</strong>
-              <span>My Projects ထဲက Project ကိုဖွင့်ပြီး Video ကို Import လုပ်ပါ။ ပြီးရင် ဒီနေရာမှာ Video ပေါ်လာပါမယ်။</span>
+              <span>Project ထဲမှာ Video မတင်ရသေးတာ သို့မဟုတ် Page ပြန်ဖွင့်ထားတာကြောင့် ဖြစ်နိုင်ပါတယ်။</span>
+              {onGoToProjects && <button type="button" onClick={onGoToProjects} className="mt-2 rounded-lg bg-purple-600 px-4 py-2 font-semibold text-white">My Projects မှ Video ပြန်တင်ရန်</button>}
             </div>
           )}
         </div>
+        {playbackError && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">{playbackError}</p>}
         <p className="text-xs text-gray-500">
           Zoom၊ Position၊ Rotation၊ Flip၊ Brightness၊ Contrast၊ Saturation၊ Blur၊ Watermark နဲ့ Logo တို့ကို ဒီ Video ပေါ်မှာ တိုက်ရိုက်မြင်နိုင်ပါတယ်။
         </p>
