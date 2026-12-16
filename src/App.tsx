@@ -443,9 +443,9 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
     {
       heading: 'WORKSPACE',
       items: [
-        { name: 'Dashboard', icon: LayoutDashboard },
-        { name: 'Movie Library', icon: Film },
-        { name: 'Project History', icon: History },
+        { name: 'Dashboard', label: 'Dashboard', icon: LayoutDashboard },
+        { name: 'Movie Library', label: 'Movie Library', icon: Film },
+        { name: 'Project History', label: 'Project History', icon: History },
       ],
     },
     {
@@ -584,7 +584,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                     onClick={() => changePage(item.name)}
                   >
                     <Icon size={18} />
-                    <span>{'label' in item ? item.label : item.name}</span>
+                    <span>{item.label}</span>
                   </button>
                 );
               })}
