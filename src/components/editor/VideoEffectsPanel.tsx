@@ -26,6 +26,7 @@ interface VideoEffectsPanelProps {
   onSettingsChange?: (settings: VideoEffectsSettings) => void;
   onLogoFileChange?: (file: File | null) => void;
   videoSrc?: string;
+  platformAspectRatio?: '9:16' | '16:9';
   subtitleCues?: Array<{ id: string; start: number; end: number; text: string }>;
   subtitleAppearance?: { fontSize: number; fontColor: string; background: boolean; position: 'top' | 'center' | 'bottom'; outline: boolean };
   onGoToProjects?: () => void;
@@ -57,6 +58,7 @@ export default function VideoEffectsPanel({
   onSettingsChange,
   onLogoFileChange,
   videoSrc,
+  platformAspectRatio = '16:9',
   subtitleCues = [],
   subtitleAppearance,
   onGoToProjects,
@@ -136,12 +138,12 @@ export default function VideoEffectsPanel({
             <div
               className="relative mx-auto overflow-hidden bg-black"
               style={{
-                width: settings.aspectRatio === '16:9' ? '100%' : 'min(100%, 280px)',
+                width: settings.aspectRatio === '16:9' || (settings.aspectRatio === 'platform' && platformAspectRatio === '16:9') ? '100%' : 'min(100%, 280px)',
                 aspectRatio:
                   settings.aspectRatio === '9:16' ? '9 / 16' :
                   settings.aspectRatio === '1:1' ? '1 / 1' :
                   settings.aspectRatio === '4:3' ? '4 / 3' :
-                  settings.aspectRatio === 'custom' || settings.aspectRatio === 'platform' ? naturalAspectRatio : '16 / 9',
+                  settings.aspectRatio === 'custom' ? naturalAspectRatio : settings.aspectRatio === 'platform' ? (platformAspectRatio === '9:16' ? '9 / 16' : '16 / 9') : '16 / 9',
                 maxHeight: 'min(65vh, 560px)'
               }}
             >
