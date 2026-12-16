@@ -391,7 +391,7 @@ export default function ScriptStudio({
   const [recapProgress, setRecapProgress] = useState(0);
   const [recapStage, setRecapStage] = useState('');
   const [recapModel, setRecapModel] = useState('');
-  const [recapProvider, setRecapProvider] = useState('free-auto');
+  const [recapProvider] = useState('cloudflare');
   const [extractionProvider, setExtractionProvider] = useState('free-auto');
 
   const sceneStorageKey = project
@@ -835,7 +835,7 @@ export default function ScriptStudio({
     }
   }
 
-  async function generateRecapWithGemini() {
+  async function generateRecapWithCloudflare() {
     if (!project || !originalItems.length || generatingRecap || extracting) {
       setMessage('Script ထုတ်ရန် Project နဲ့ Original Script ကို အရင်ပြင်ဆင်ပါ။');
       return;
@@ -1211,21 +1211,12 @@ export default function ScriptStudio({
         <div className="panel" style={{ marginTop: '22px' }}>
           <h3><Sparkles size={17} /> AI Recap Script Generator</h3>
           <p className="setting-note">
-            အပေါ်က Verified Original Script ကိုသာ အခြေခံပြီး Free AI Provider နဲ့ Opening Hook၊ Main Story ကို သီးခြားထုတ်ပေးပါမယ်။ မူရင်းစာသားကို မပြောင်းလဲပါ။
+            Verified Original Script ကိုသာ အခြေခံပြီး Cloudflare Workers AI ဖြင့် Opening Hook နှင့် Main Story ကို သီးခြားထုတ်ပေးပါမယ်။ Script Generation အတွက် Gemini၊ Groq သို့မဟုတ် OpenRouter ကို မခေါ်ပါ။
           </p>
-          <label className="field-label" style={{ display: 'block', marginTop: '12px' }}>AI PROVIDER</label>
-          <select
-            value={recapProvider}
-            onChange={(event) => setRecapProvider(event.target.value)}
-            disabled={generatingRecap}
-            style={{ width: '100%', padding: '12px', borderRadius: '10px', background: 'var(--input-bg, transparent)', color: 'inherit', border: '1px solid var(--border-color, #444)' }}
-          >
-            <option value="free-auto">Free Auto (Groq → OpenRouter)</option>
-            <option value="groq">Groq Free</option>
-            <option value="openrouter">OpenRouter Free</option>
-            <option value="cloudflare">Cloudflare Workers AI</option>
-            <option value="gemini">Gemini (Existing)</option>
-          </select>
+          <label className="field-label" style={{ display: 'block', marginTop: '12px' }}>SCRIPT GENERATION PROVIDER</label>
+          <div style={{ width: '100%', padding: '12px', borderRadius: '10px', background: 'var(--input-bg, transparent)', color: 'inherit', border: '1px solid var(--border-color, #444)' }}>
+            Cloudflare Workers AI — Locked
+          </div>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', marginTop: '12px' }}>
             <div>
               <strong>Opening Hook</strong>
@@ -1250,7 +1241,7 @@ export default function ScriptStudio({
           <button
             className="primary-button"
             type="button"
-            onClick={generateRecapWithGemini}
+            onClick={generateRecapWithCloudflare}
             disabled={!originalItems.length || generatingRecap || extracting}
             style={{ width: '100%', marginTop: '12px' }}
           >
