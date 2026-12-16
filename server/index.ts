@@ -486,6 +486,16 @@ function getGeminiResponseText(
 
 type RecapProvider = 'groq' | 'openrouter' | 'gemini';
 
+// Provider credentials must be a single printable ASCII token. Do not silently
+// strip or rewrite credentials: copied bullets, quotes, spaces, or pasted notes
+// can otherwise become invalid Fetch header ByteStrings.
+function isValidProviderApiKey(value: string | undefined): value is string {
+  return typeof value === 'string' &&
+    value.length >= 20 &&
+    value.length <= 200 &&
+    /^[\x21-\x7E]+$/.test(value);
+}
+
 async function generateFreeProviderRecapScript(
   input: GeminiRecapScriptInput,
   requestedProvider: string
@@ -551,7 +561,15 @@ async function generateFreeProviderRecapScript(
     });
   }
 
-  const available = providers.filter((provider) => Boolean(provider.key));
+  const configured = providers.filter((provider) => Boolean(provider.key));
+  const invalidCredential = configured.find((provider) => !isValidProviderApiKey(provider.key));
+  if (invalidCredential) {
+    throw new Error(
+      invalidCredential.name.toUpperCase() +
+      '_API_KEY ပုံစံမမှန်ပါ။ API Key သက်သက်ကိုသာ Render Environment မှာ ပြန်ထည့်ပါ။ Space၊ စာကြောင်းအသစ်၊ Bullet (•) သို့မဟုတ် အခြားစာသား မပါစေရပါ။'
+    );
+  }
+  const available = configured.filter((provider) => isValidProviderApiKey(provider.key));
   if (!available.length) {
     throw new Error(
       normalized === 'free-auto'
@@ -1984,6 +2002,15 @@ app.post(
         error: provider === 'gemini'
           ? 'GEMINI_API_KEY မရှိပါ။ Gemini Provider ကိုရွေးပါ သို့မဟုတ် Free Auto အတွက် GROQ_API_KEY ထည့်ပါ။'
           : 'GROQ_API_KEY မရှိသေးပါ။ Render Backend Environment မှာ Groq API Key ထည့်ရန်လိုပါတယ်။'
+      });
+      return;
+    }
+    if (!isValidProviderApiKey(apiKey)) {
+      console.error('Rejected malformed extraction API credential: provider=' + provider +
+        ', length=' + apiKey.length + ', printableAscii=' + /^[\x21-\x7E]+$/.test(apiKey));
+      res.status(503).json({
+        success: false,
+        error: 'GROQ_API_KEY ပုံစံမမှန်ပါ။ Render Environment မှာ Groq API Key သက်သက်ကိုသာ ပြန်ထည့်ပါ။ Space၊ စာကြောင်းအသစ်၊ Bullet (•) သို့မဟုတ် အခြားစာသား မပါစေရပါ။'
       });
       return;
     }
