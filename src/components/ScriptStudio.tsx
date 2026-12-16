@@ -673,7 +673,9 @@ export default function ScriptStudio({
   }
 
   async function generateOpeningHookAutomatically(items: OriginalScriptItem[], translations: Record<string, string>) {
-    if (!project || !recapStorageKey || hookGenerating || generatedHookScript.trim() || hookGenerationStartedProjectRef.current === project.id) return;
+    // The ref is the synchronous lock. Do not use React state here: after a re-extraction,
+    // setGeneratedHookScript('') is not visible until the next render and can suppress the new Hook.
+    if (!project || !recapStorageKey || hookGenerationStartedProjectRef.current === project.id) return;
     try { const cached = getProjectStorageItem(recapStorageKey); const parsed = cached ? JSON.parse(cached) : null; if (typeof parsed?.hookScript === 'string' && parsed.hookScript.trim()) { setGeneratedHookScript(parsed.hookScript); return; } } catch { /* regenerate if cached hook is unreadable */ }
     const translatedItems = items.filter(item => translations[item.id]?.trim()).map(item => ({ id: item.id, text: translations[item.id] }));
     if (!translatedItems.length) return;
