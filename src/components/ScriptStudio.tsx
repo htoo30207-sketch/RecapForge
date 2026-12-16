@@ -395,6 +395,7 @@ export default function ScriptStudio({
   const [translating, setTranslating] = useState(false);
   const [translationProgress, setTranslationProgress] = useState(0);
   const autoStartedProjectRef = useRef<string | null>(null);
+  const autoTranslationStartedProjectRef = useRef<string | null>(null);
   const [extractionStatus, setExtractionStatus] = useState('');
   const [extractionProgress, setExtractionProgress] = useState(0);
   const [extractionStage, setExtractionStage] = useState('');
@@ -591,6 +592,39 @@ export default function ScriptStudio({
     autoStartedProjectRef.current = project.id;
     void extractOriginalScript();
   }, [autoStartExtraction, project?.id, video?.file, projectDataReady, loading, extracting, originalItems.length]);
+
+  useEffect(() => {
+    if (
+      !project ||
+      !projectDataReady ||
+      loading ||
+      translating ||
+      !originalItems.length ||
+      autoTranslationStartedProjectRef.current === project.id
+    ) {
+      return;
+    }
+
+    let saved: Record<string, string> = {};
+    try {
+      const raw = getProjectStorageItem(`recapforge-translations-${project.id}`);
+      const parsed = raw ? JSON.parse(raw) : {};
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        saved = parsed as Record<string, string>;
+      }
+    } catch {
+      saved = {};
+    }
+    const hasMissing = originalItems.some((item) => !(
+      typeof saved[item.id] === 'string' && saved[item.id].trim()
+    ));
+    if (!hasMissing) return;
+
+    autoTranslationStartedProjectRef.current = project.id;
+    void translateOriginalScriptAutomatically(originalItems).catch((error) => {
+      console.error('Automatic Burmese translation retry failed:', error);
+    });
+  }, [project?.id, projectDataReady, loading, translating, originalItems]);
 
   function updateScript(sceneId: string, text: string) {
     setScripts((previous) => ({
@@ -902,18 +936,41 @@ export default function ScriptStudio({
   }
 
   async function translateOriginalScriptAutomatically(items: OriginalScriptItem[]) {
-    if (!project || !items.length) return;
+    if (!project || !items.length || translating) return;
+    autoTranslationStartedProjectRef.current = project.id;
     setTranslating(true);
     setTranslationProgress(0);
     setMessage('Original Script ပြီးပါပြီ။ မြန်မာဘာသာသို့ အလိုအလျောက် ပြန်ဆိုနေပါတယ်။');
 
-    const next: Record<string, string> = {};
+    let savedTranslations: Record<string, string> = {};
+    try {
+      const saved = getProjectStorageItem(`recapforge-translations-${project.id}`);
+      const parsed = saved ? JSON.parse(saved) : {};
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        savedTranslations = Object.entries(parsed).reduce<Record<string, string>>((valid, [id, value]) => {
+          if (typeof value === 'string' && value.trim()) valid[id] = value;
+          return valid;
+        }, {});
+      }
+    } catch {
+      savedTranslations = {};
+    }
+    const next: Record<string, string> = { ...savedTranslations };
+    const pendingItems = items.filter((item) => !next[item.id]);
+    if (!pendingItems.length) {
+      setImportedTranslations(next);
+      setTranslating(false);
+      setTranslationProgress(100);
+      setMessage(`အလိုအလျောက်ဘာသာပြန်ပြီးသားဖြစ်ပါတယ်။ ${items.length} / ${items.length} ခု ရှိပါတယ်။`);
+      return;
+    }
+
     const batchSize = 12;
-    const totalBatches = Math.ceil(items.length / batchSize);
+    const totalBatches = Math.ceil(pendingItems.length / batchSize);
 
     try {
-      for (let offset = 0; offset < items.length; offset += batchSize) {
-        const batch = items.slice(offset, offset + batchSize);
+      for (let offset = 0; offset < pendingItems.length; offset += batchSize) {
+        const batch = pendingItems.slice(offset, offset + batchSize);
         const response = await fetch(`${API_URL}/api/ai/translate-original-script`, {
           method: 'POST',
           credentials: 'include',
@@ -949,7 +1006,7 @@ export default function ScriptStudio({
         setProjectStorageItem(`recapforge-translations-${project.id}`, JSON.stringify(next));
         const completed = Math.min(totalBatches, Math.floor(offset / batchSize) + 1);
         setTranslationProgress(Math.round((completed / totalBatches) * 100));
-        setMessage(`မြန်မာဘာသာပြန်နေပါတယ်။ ${Math.min(offset + batch.length, items.length)} / ${items.length} ခု ပြီးပါပြီ။`);
+        setMessage(`မြန်မာဘာသာပြန်နေပါတယ်။ ${Math.min(Object.keys(next).length, items.length)} / ${items.length} ခု ပြီးပါပြီ။`);
       }
 
       setImportedTranslations(next);
@@ -1285,7 +1342,7 @@ export default function ScriptStudio({
             </div>
           )}
           <p className="setting-note">
-            Original Script ရရှိပြီးတာနဲ့ Render Backend ရှိ Groq ကို အရင်သုံးပြီး မရလျှင် OpenRouter ကို အလိုအလျောက် fallback လုပ်ကာ မြန်မာဘာသာပြန်ပါမယ်။ API Key မရှိပါက error ပြပါမယ်။ မူရင်း Original Script ကို မပြောင်းလဲပါ။
+            Original Script ရရှိပြီးတာနဲ့ Render Backend ရှိ Cloudflare Workers AI ကို အလိုအလျောက်အသုံးပြုပြီး မူရင်း ID၊ Timestamp နှင့် Original Script ကို မပြောင်းလဲဘဲ မြန်မာဘာသာပြန်ပါမယ်။ မအောင်မြင်တဲ့အပိုင်းကို ပြန်စနိုင်ပါတယ်။
           </p>
           <button
             className="primary-button"
