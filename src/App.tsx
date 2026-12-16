@@ -496,8 +496,11 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
       if (!audioBlob.size) throw new Error('ထုတ်ပေးလာသော MP3 ဖိုင်မှာ ဗလာဖြစ်နေပါတယ်။');
       setVoiceProgress(100);
       setVoiceAudioBlob(audioBlob);
+      const disposition = response.headers.get('content-disposition') || '';
+      const fileName = disposition.match(/filename="?([^";]+)"?/i)?.[1] || 'recapforge-voice.mp3';
+      setVoiceAudioName(fileName);
       if (activeVideoProject?.id) {
-        void saveVoiceAsset(activeVideoProject.id, audioBlob, fileName || 'recapforge-voice.mp3')
+        void saveVoiceAsset(activeVideoProject.id, audioBlob, fileName)
           .catch((storageError) => console.warn('Voice Audio browser save failed:', storageError));
       }
       const nextUrl = URL.createObjectURL(audioBlob);
@@ -505,9 +508,6 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
         if (previous) URL.revokeObjectURL(previous);
         return nextUrl;
       });
-      const disposition = response.headers.get('content-disposition') || '';
-      const fileName = disposition.match(/filename="?([^";]+)"?/i)?.[1];
-      setVoiceAudioName(fileName || 'recapforge-voice.mp3');
       setVoiceNotice('မြန်မာအသံ MP3 ဖိုင် အောင်မြင်စွာ ရရှိပါပြီ။ အောက်မှာ နားထောင်နိုင်ပြီး Download လုပ်နိုင်ပါတယ်။');
     } catch (error) {
       setVoiceNotice(error instanceof Error ? error.message : 'TTS အသံထုတ်မရပါ။');
