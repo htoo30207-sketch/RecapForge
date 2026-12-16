@@ -720,7 +720,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
       targetPage = hasVideo ? 'Script Studio' : 'My Projects';
       notice = !hasVideo
         ? 'Voice Over မလုပ်မီ Video ကို Upload လုပ်ပါ။'
-        : 'Voice Over မလုပ်မီ Script Studio မှ Original Script ထုတ်ယူ၊ ChatGPT ဘာသာပြန် Hook ထည့်ပြီး Burmese Translation ကို Import လုပ်ပါ။';
+        : 'Voice Over မလုပ်မီ Script Studio မှ Original Script ထုတ်ယူပြီး Burmese Translation နှင့် Opening Hook အလိုအလျောက် ပြီးဆုံးသည်အထိ စောင့်ပါ။';
     } else if ((page === 'Video Editor' || page === 'Export Studio') && !hasVideo) {
       targetPage = 'My Projects';
       notice = 'Video Editor နဲ့ Export မလုပ်မီ Project ထဲမှာ Video ကို Upload လုပ်ပါ။';
