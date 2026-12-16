@@ -2,7 +2,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
-  Save,
   RefreshCw,
   Film,
   Clock,
@@ -478,7 +477,6 @@ export default function ScriptStudio({
       setScripts({});
       setOriginalItems([]);
       setImportedTranslations({});
-      setTranslationJson('');
       setVideoName('');
       setMessage('');
       return;
@@ -608,13 +606,23 @@ export default function ScriptStudio({
     const hasMissing = originalItems.some((item) => !(
       typeof saved[item.id] === 'string' && saved[item.id].trim()
     ));
-    if (!hasMissing) return;
+    if (!hasMissing) {
+      setImportedTranslations(saved);
+      applyTranslationsToSceneScripts(saved);
+      if (originalItems.length && !generatedHookScript.trim()) {
+        void generateOpeningHookAutomatically(originalItems, saved).catch((error) => {
+          console.error('Automatic Opening Hook retry failed:', error);
+          setMessage(error instanceof Error ? error.message : 'Opening Hook ထုတ်လုပ်မှု မအောင်မြင်ပါ။');
+        });
+      }
+      return;
+    }
 
     autoTranslationStartedProjectRef.current = project.id;
     void translateOriginalScriptAutomatically(originalItems).catch((error) => {
       console.error('Automatic Burmese translation retry failed:', error);
     });
-  }, [project?.id, projectDataReady, loading, translating, originalItems]);
+  }, [project?.id, projectDataReady, loading, translating, originalItems, generatedHookScript, validScenes.length]);
 
   function updateScript(sceneId: string, text: string) {
     try { persistScripts({ ...scripts, [sceneId]: text }); } catch (error) { console.error('Scene autosave failed:', error); }
