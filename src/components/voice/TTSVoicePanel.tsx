@@ -19,12 +19,14 @@ interface TTSVoicePanelProps {
     text: string;
   }) => void | Promise<void>;
   isGenerating?: boolean;
+  progress?: number;
   initialText?: string;
 }
 
 export default function TTSVoicePanel({
   onGenerate,
   isGenerating = false,
+  progress = 0,
   initialText = '',
 }: TTSVoicePanelProps) {
   const [voice, setVoice] = useState<string>(MYANMAR_VOICES[0].id);
@@ -56,6 +58,22 @@ export default function TTSVoicePanel({
       </p>
 
       <div className="mt-5 space-y-4">
+        {isGenerating && (
+          <div className="rounded-xl border border-violet-500/30 bg-violet-500/10 p-4" role="status" aria-live="polite">
+            <div className="mb-2 flex items-center justify-between gap-3 text-sm">
+              <span className="font-medium text-white">မြန်မာအသံ ထုတ်လုပ်နေပါတယ်</span>
+              <span className="font-bold tabular-nums text-violet-300">{progress}%</span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+              <div className="h-full rounded-full bg-violet-500 transition-all duration-500" style={{ width: `${progress}%` }} />
+            </div>
+            <p className="mt-2 text-xs text-gray-400">
+              {progress < 15 ? 'စာသားနှင့် အသံဆက်တင်များ ပြင်ဆင်နေပါတယ်။' : progress < 90 ? 'AI Voice က အသံဖိုင် ထုတ်လုပ်နေပါတယ်။' : 'MP3 ဖိုင်ကို အပြီးသတ် လက်ခံရရှိဖို့ စောင့်နေပါတယ်။'}
+            </p>
+            <p className="mt-1 text-[11px] text-gray-500">ရာခိုင်နှုန်းသည် စောင့်ဆိုင်းချိန်အပေါ် အခြေခံသည့် ခန့်မှန်းချက်ဖြစ်ပြီး MP3 အပြည့်ရရှိမှသာ ၁၀၀% ဖြစ်ပါမယ်။</p>
+          </div>
+        )}
+
         <div>
           <label className="mb-2 block text-sm text-gray-400">
             Myanmar Voice

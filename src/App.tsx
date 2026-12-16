@@ -165,6 +165,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
   >([]);
   const [voiceNotice, setVoiceNotice] = useState('');
   const [voiceGenerating, setVoiceGenerating] = useState(false);
+  const [voiceProgress, setVoiceProgress] = useState(0);
   const [voiceAudioUrl, setVoiceAudioUrl] = useState('');
   const [voiceAudioBlob, setVoiceAudioBlob] = useState<Blob | null>(null);
   const [voiceAudioName, setVoiceAudioName] = useState('recapforge-voice.mp3');
@@ -358,12 +359,20 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
     text: string;
   }) {
     setVoiceGenerating(true);
+    setVoiceProgress(3);
     setVoiceAudioBlob(null);
     setVoiceNotice('မြန်မာအသံ MP3 ထုတ်နေပါတယ်။ စာသားအရှည်ပေါ်မူတည်ပြီး အချိန်ယူနိုင်ပါတယ်။');
     setVoiceAudioUrl((previous) => {
       if (previous) URL.revokeObjectURL(previous);
       return '';
     });
+    const expectedDurationMs = Math.min(180000, Math.max(25000, settings.text.length * 115));
+    const progressStartedAt = Date.now();
+    const progressTimer = window.setInterval(() => {
+      const elapsed = Date.now() - progressStartedAt;
+      const estimated = Math.min(95, 5 + Math.round((elapsed / expectedDurationMs) * 90));
+      setVoiceProgress((current) => Math.max(current, estimated));
+    }, 700);
     try {
       const response = await fetch(`${apiUrl}/api/voice/generate`, {
         method: 'POST',
@@ -381,6 +390,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
       }
       const audioBlob = await response.blob();
       if (!audioBlob.size) throw new Error('ထုတ်ပေးလာသော MP3 ဖိုင်မှာ ဗလာဖြစ်နေပါတယ်။');
+      setVoiceProgress(100);
       setVoiceAudioBlob(audioBlob);
       const nextUrl = URL.createObjectURL(audioBlob);
       setVoiceAudioUrl((previous) => {
@@ -394,6 +404,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
     } catch (error) {
       setVoiceNotice(error instanceof Error ? error.message : 'TTS အသံထုတ်မရပါ။');
     } finally {
+      window.clearInterval(progressTimer);
       setVoiceGenerating(false);
     }
   }
@@ -964,6 +975,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
               <TTSVoicePanel
                 initialText={importedVoiceText}
                 isGenerating={voiceGenerating}
+                progress={voiceProgress}
                 onGenerate={generateVoice}
               />
               {voiceNotice && <p className="setting-note" role="status">{voiceNotice}</p>}

@@ -57,6 +57,8 @@ interface ExtractionJob {
   id?: string;
   jobId?: string;
   status?: string;
+  progress?: number;
+  progressStage?: string;
   error?: string;
   message?: string;
   result?: {
@@ -299,7 +301,7 @@ async function uploadVideoForExtraction(
 
 async function pollExtractionJob(
   jobId: string,
-  onStatus: (status: string) => void
+  onStatus: (status: string, progress: number, stage: string) => void
 ): Promise<OriginalScriptItem[]> {
   const startedAt = Date.now();
 
@@ -329,7 +331,7 @@ async function pollExtractionJob(
     const job = getJobPayload(data);
     const status = String(job.status || '').toLowerCase();
 
-    onStatus(status || 'processing');
+    onStatus(status || 'processing', typeof job.progress === 'number' ? job.progress : 0, typeof job.progressStage === 'string' ? job.progressStage : 'AI က Video ကို စစ်ဆေးနေပါတယ်။');
 
     if (status === 'completed' || status === 'complete') {
       const items = normalizeOriginalItems(job);
@@ -376,11 +378,15 @@ export default function ScriptStudio({
   const [loading, setLoading] = useState(false);
   const [extracting, setExtracting] = useState(false);
   const [extractionStatus, setExtractionStatus] = useState('');
+  const [extractionProgress, setExtractionProgress] = useState(0);
+  const [extractionStage, setExtractionStage] = useState('');
   const [hookEnabled, setHookEnabled] = useState(true);
   const [hookDuration, setHookDuration] = useState(10);
   const [generatedHookScript, setGeneratedHookScript] = useState('');
   const [generatedMainStory, setGeneratedMainStory] = useState('');
   const [generatingRecap, setGeneratingRecap] = useState(false);
+  const [recapProgress, setRecapProgress] = useState(0);
+  const [recapStage, setRecapStage] = useState('');
   const [recapModel, setRecapModel] = useState('');
   const [recapProvider, setRecapProvider] = useState('free-auto');
   const [extractionProvider, setExtractionProvider] = useState('free-auto');
@@ -831,9 +837,32 @@ export default function ScriptStudio({
       setMessage('Script ထုတ်ရန် Project နဲ့ Original Script ကို အရင်ပြင်ဆင်ပါ။');
       return;
     }
+
     setGeneratingRecap(true);
-    setMessage('ရွေးချယ်ထားတဲ့ AI က Opening Hook နဲ့ Main Story ကို သီးခြားရေးသားနေပါတယ်။');
+    setRecapProgress(5);
+    setRecapStage('Original Script ကို AI အတွက် ပြင်ဆင်နေပါတယ်။');
+    setMessage('Opening Hook နဲ့ Main Story ကို တစ်ကြိမ်တည်း သီးခြားရေးသားနေပါတယ်။');
+
+    const startedAt = Date.now();
+    const progressTimer = window.setInterval(() => {
+      const elapsedSeconds = (Date.now() - startedAt) / 1000;
+      const estimated = Math.min(90, 20 + Math.floor(70 * (1 - Math.exp(-elapsedSeconds / 55))));
+      setRecapProgress((current) => Math.max(current, estimated));
+      if (elapsedSeconds < 4) {
+        setRecapStage('AI Provider ဆီ Request ပို့နေပါတယ်။');
+      } else if (elapsedSeconds < 15) {
+        setRecapStage('AI က မူရင်းစာသားနဲ့ ဇာတ်လမ်းအစဉ်ကို ခွဲခြမ်းစိတ်ဖြာနေပါတယ်။');
+      } else if (elapsedSeconds < 35) {
+        setRecapStage('AI က Opening Hook နဲ့ Main Story ကို သီးခြားရေးသားနေပါတယ်။');
+      } else if (elapsedSeconds < 60) {
+        setRecapStage('Main Story အပြည့်အစုံနဲ့ မူရင်းအချက်အလက် ကိုက်ညီမှုကို စစ်ဆေးနေပါတယ်။');
+      } else {
+        setRecapStage('AI တုံ့ပြန်မှုကို စောင့်ဆိုင်းနေပါတယ်။');
+      }
+    }, 800);
+
     try {
+      setRecapProgress(12);
       const response = await fetch(`${API_URL}/api/ai/generate-recap-script`, {
         method: 'POST',
         credentials: 'include',
@@ -854,6 +883,8 @@ export default function ScriptStudio({
         }),
         signal: AbortSignal.timeout(6 * 60 * 1000)
       });
+      setRecapProgress(92);
+      setRecapStage('AI အဖြေကို လက်ခံရရှိပါပြီ။ Hook နဲ့ Main Story ကို စစ်ဆေးနေပါတယ်။');
       const data = await readResponse(response);
       if (!response.ok || data.success !== true) {
         throw new Error(data.error || data.message || `Script ထုတ်ယူမှု မအောင်မြင်ပါ။ HTTP ${response.status}`);
@@ -867,11 +898,15 @@ export default function ScriptStudio({
       setGeneratedHookScript(typeof data.hookScript === 'string' ? data.hookScript : '');
       setGeneratedMainStory(data.mainStory);
       setRecapModel(typeof data.model === 'string' ? data.model : '');
+      setRecapProgress(100);
+      setRecapStage('Opening Hook နဲ့ Main Story ထုတ်ယူမှု ပြီးဆုံးပါပြီ။');
       setMessage(`Hook နဲ့ Main Story ကို သီးခြားထုတ်ပေးပြီးပါပြီ။ ${data.sourceItemCount || originalItems.length} Original Items ကို အသုံးပြုထားပါတယ်။`);
     } catch (error) {
       console.error('AI Hook/Main Story generation failed:', error);
+      setRecapStage('Script ထုတ်ယူမှု မအောင်မြင်ပါ။');
       setMessage(error instanceof Error ? error.message : 'Script ထုတ်ယူမှု မအောင်မြင်ပါ။');
     } finally {
+      window.clearInterval(progressTimer);
       setGeneratingRecap(false);
     }
   }
@@ -894,6 +929,8 @@ export default function ScriptStudio({
 
     setExtracting(true);
     setExtractionStatus('scene-detection');
+    setExtractionProgress(0);
+    setExtractionStage('Video Scene များကို အလိုအလျောက် ခွဲခြားနေပါတယ်။');
     setMessage('Video ကို အလိုအလျောက် Scene ခွဲခြားနေပါတယ်။ ခဏစောင့်ပါ။');
 
     try {
@@ -902,7 +939,10 @@ export default function ScriptStudio({
         video.duration,
         0.22,
         (progress) => {
+          const overallProgress = Math.min(20, Math.round(progress * 0.2));
+          setExtractionProgress(overallProgress);
           setExtractionStatus(`scene-detection-${progress}%`);
+          setExtractionStage(`Scene များကို အလိုအလျောက် ခွဲခြားနေပါတယ်။ ${progress}%`);
           setMessage(`Scene များကို အလိုအလျောက် ခွဲခြားနေပါတယ်။ ${progress}%`);
         }
       );
@@ -919,15 +959,22 @@ export default function ScriptStudio({
       );
 
       setExtractionStatus('uploading');
+      setExtractionProgress(20);
+      setExtractionStage('Scene ခွဲခြားပြီးပါပြီ။ Video ကို AI Server ဆီ ပို့နေပါတယ်။');
       setMessage(`Scene ${detectedScenes.length} ခု အလိုအလျောက် ခွဲပြီးပါပြီ။ Video ကို Backend ဆီ ပို့နေပါတယ်။`);
       const jobId = await uploadVideoForExtraction(video.file, extractionProvider);
 
       setMessage(extractionProvider === 'gemini' ? 'Gemini က Video ထဲက မူရင်းစာသားတွေကို စစ်ဆေးနေပါတယ်။' : 'Groq Free AI က မူရင်းစာသားတွေကို စစ်ဆေးနေပါတယ်။');
       setExtractionStatus('processing');
+      setExtractionProgress(24);
+      setExtractionStage('AI က မူရင်းအသံနဲ့ စာသားတွေကို စစ်ဆေးနေပါတယ်။');
 
       const items = await pollExtractionJob(
         jobId,
-        (status) => {
+        (status, backendProgress, stage) => {
+          const overallProgress = Math.min(99, Math.max(20, 20 + Math.round(backendProgress * 0.8)));
+          setExtractionProgress(overallProgress);
+          setExtractionStage(stage);
           setExtractionStatus(status);
 
           if (status === 'uploading') {
@@ -947,10 +994,13 @@ export default function ScriptStudio({
       );
 
       setExtractionStatus('completed');
+      setExtractionProgress(100);
+      setExtractionStage('Original Script ထုတ်ယူမှု ပြီးဆုံးပါပြီ။');
     } catch (error) {
       console.error('Original Script Extraction failed:', error);
 
       setExtractionStatus('failed');
+      setExtractionStage('ထုတ်ယူမှု မအောင်မြင်ပါ။');
 
       setMessage(
         error instanceof Error
@@ -1045,9 +1095,24 @@ export default function ScriptStudio({
           </button>
 
           {extracting && (
-            <p className="setting-note" role="status">
-              Status: {extractionStatus || 'processing'}
-            </p>
+            <div className="panel" role="status" aria-live="polite" style={{ marginTop: '12px', padding: '14px', border: '1px solid var(--border-color, #444)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '8px' }}>
+                <strong>Original Script ထုတ်ယူမှု</strong>
+                <strong style={{ fontSize: '20px', fontVariantNumeric: 'tabular-nums' }}>{extractionProgress}%</strong>
+              </div>
+              <div
+                role="progressbar"
+                aria-label="Original Script extraction progress"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={extractionProgress}
+                style={{ width: '100%', height: '12px', borderRadius: '999px', overflow: 'hidden', background: 'var(--border-color, #333)' }}
+              >
+                <div style={{ width: `${extractionProgress}%`, height: '100%', borderRadius: '999px', background: 'var(--primary-color, #7c5cff)', transition: 'width 300ms ease' }} />
+              </div>
+              <p className="setting-note" style={{ marginBottom: '4px' }}>{extractionStage || 'AI က စစ်ဆေးနေပါတယ်။'}</p>
+              <p className="setting-note" style={{ marginTop: 0 }}>အဆင့်: {extractionStatus || 'processing'}</p>
+            </div>
           )}
 
           {originalItems.length > 0 && (
@@ -1180,6 +1245,19 @@ export default function ScriptStudio({
           >
             <Sparkles size={17} /> {generatingRecap ? 'AI က Script ရေးနေပါတယ်...' : 'Generate Hook + Main Story'}
           </button>
+          {generatingRecap && (
+            <div className="panel" role="status" aria-live="polite" style={{ marginTop: '12px', padding: '14px', border: '1px solid var(--border-color, #444)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '8px' }}>
+                <strong>Opening Hook + Main Story</strong>
+                <strong style={{ fontSize: '20px', fontVariantNumeric: 'tabular-nums' }}>{recapProgress}%</strong>
+              </div>
+              <div role="progressbar" aria-label="Hook and Main Story generation estimated progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={recapProgress} style={{ width: '100%', height: '12px', borderRadius: '999px', overflow: 'hidden', background: 'var(--border-color, #333)' }}>
+                <div style={{ width: `${recapProgress}%`, height: '100%', borderRadius: '999px', background: 'var(--primary-color, #7c5cff)', transition: 'width 500ms ease' }} />
+              </div>
+              <p className="setting-note" style={{ marginBottom: '4px' }}>{recapStage}</p>
+              <p className="setting-note" style={{ marginTop: 0 }}>ရာခိုင်နှုန်းသည် AI တုံ့ပြန်ချိန်အပေါ် အခြေခံထားသော ခန့်မှန်း Progress ဖြစ်ပြီး အဖြေပြန်ရရှိမှသာ ၁၀၀% ပြည့်ပါမယ်။</p>
+            </div>
+          )}
           {recapModel && <p className="setting-note">အသုံးပြုထားသော AI Model: {recapModel}</p>}
           <div style={{ marginTop: '16px' }}>
             <h4>Opening Hook Script</h4>
