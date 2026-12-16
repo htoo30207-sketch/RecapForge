@@ -385,6 +385,7 @@ export default function ScriptStudio({
   const [generatedMainStory, setGeneratedMainStory] = useState('');
   const [generatingRecap, setGeneratingRecap] = useState(false);
   const [recapModel, setRecapModel] = useState('');
+  const [recapProvider, setRecapProvider] = useState('free-auto');
 
   const sceneStorageKey = project
     ? `recapforge-scenes-${project.id}`
@@ -829,17 +830,18 @@ export default function ScriptStudio({
 
   async function generateRecapWithGemini() {
     if (!project || !originalItems.length || generatingRecap || extracting) {
-      setMessage('Gemini Script ထုတ်ရန် Project နဲ့ Original Script ကို အရင်ပြင်ဆင်ပါ။');
+      setMessage('Script ထုတ်ရန် Project နဲ့ Original Script ကို အရင်ပြင်ဆင်ပါ။');
       return;
     }
     setGeneratingRecap(true);
-    setMessage('Gemini က Opening Hook နဲ့ Main Story ကို သီးခြားရေးသားနေပါတယ်။');
+    setMessage('ရွေးချယ်ထားတဲ့ AI က Opening Hook နဲ့ Main Story ကို သီးခြားရေးသားနေပါတယ်။');
     try {
       const response = await fetch(`${API_URL}/api/ai/generate-recap-script`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({
+          provider: recapProvider,
           originalItems: originalItems.map((item) => ({
             id: item.id,
             text: item.text,
@@ -856,21 +858,21 @@ export default function ScriptStudio({
       });
       const data = await readResponse(response);
       if (!response.ok || data.success !== true) {
-        throw new Error(data.error || data.message || `Gemini Script ထုတ်ယူမှု မအောင်မြင်ပါ။ HTTP ${response.status}`);
+        throw new Error(data.error || data.message || `Script ထုတ်ယူမှု မအောင်မြင်ပါ။ HTTP ${response.status}`);
       }
       if (typeof data.mainStory !== 'string' || !data.mainStory.trim()) {
-        throw new Error('Gemini က Main Story အပြည့်အစုံ မပေးနိုင်ပါ။');
+        throw new Error('AI က Main Story အပြည့်အစုံ မပေးနိုင်ပါ။');
       }
       if (hookEnabled && (typeof data.hookScript !== 'string' || !data.hookScript.trim())) {
-        throw new Error('Gemini က Opening Hook ကို သီးခြားမထုတ်ပေးနိုင်ပါ။');
+        throw new Error('AI က Opening Hook ကို သီးခြားမထုတ်ပေးနိုင်ပါ။');
       }
       setGeneratedHookScript(typeof data.hookScript === 'string' ? data.hookScript : '');
       setGeneratedMainStory(data.mainStory);
       setRecapModel(typeof data.model === 'string' ? data.model : '');
-      setMessage(`Gemini က Hook နဲ့ Main Story ကို သီးခြားထုတ်ပေးပြီးပါပြီ။ ${data.sourceItemCount || originalItems.length} Original Items ကို အသုံးပြုထားပါတယ်။`);
+      setMessage(`Hook နဲ့ Main Story ကို သီးခြားထုတ်ပေးပြီးပါပြီ။ ${data.sourceItemCount || originalItems.length} Original Items ကို အသုံးပြုထားပါတယ်။`);
     } catch (error) {
-      console.error('Gemini Hook/Main Story generation failed:', error);
-      setMessage(error instanceof Error ? error.message : 'Gemini Script ထုတ်ယူမှု မအောင်မြင်ပါ။');
+      console.error('AI Hook/Main Story generation failed:', error);
+      setMessage(error instanceof Error ? error.message : 'Script ထုတ်ယူမှု မအောင်မြင်ပါ။');
     } finally {
       setGeneratingRecap(false);
     }
@@ -1099,10 +1101,22 @@ export default function ScriptStudio({
         )}
 
         <div className="panel" style={{ marginTop: '22px' }}>
-          <h3><Sparkles size={17} /> Gemini Recap Script Generator</h3>
+          <h3><Sparkles size={17} /> AI Recap Script Generator</h3>
           <p className="setting-note">
-            အပေါ်က Original Script ကိုသာ အခြေခံပြီး Opening Hook နဲ့ Main Story ကို Gemini က သီးခြားထုတ်ပေးပါမယ်။ မူရင်းစာသားကို မပြောင်းလဲပါ။
+            အပေါ်က Verified Original Script ကိုသာ အခြေခံပြီး Free AI Provider နဲ့ Opening Hook၊ Main Story ကို သီးခြားထုတ်ပေးပါမယ်။ မူရင်းစာသားကို မပြောင်းလဲပါ။
           </p>
+          <label className="field-label" style={{ display: 'block', marginTop: '12px' }}>AI PROVIDER</label>
+          <select
+            value={recapProvider}
+            onChange={(event) => setRecapProvider(event.target.value)}
+            disabled={generatingRecap}
+            style={{ width: '100%', padding: '12px', borderRadius: '10px', background: 'var(--input-bg, transparent)', color: 'inherit', border: '1px solid var(--border-color, #444)' }}
+          >
+            <option value="free-auto">Free Auto (Groq → OpenRouter)</option>
+            <option value="groq">Groq Free</option>
+            <option value="openrouter">OpenRouter Free</option>
+            <option value="gemini">Gemini (Existing)</option>
+          </select>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', marginTop: '12px' }}>
             <div>
               <strong>Opening Hook</strong>
@@ -1131,9 +1145,9 @@ export default function ScriptStudio({
             disabled={!originalItems.length || generatingRecap || extracting}
             style={{ width: '100%', marginTop: '12px' }}
           >
-            <Sparkles size={17} /> {generatingRecap ? 'Gemini က Script ရေးနေပါတယ်...' : 'Generate Hook + Main Story with Gemini'}
+            <Sparkles size={17} /> {generatingRecap ? 'AI က Script ရေးနေပါတယ်...' : 'Generate Hook + Main Story'}
           </button>
-          {recapModel && <p className="setting-note">အသုံးပြုထားသော Gemini Model: {recapModel}</p>}
+          {recapModel && <p className="setting-note">အသုံးပြုထားသော AI Model: {recapModel}</p>}
           <div style={{ marginTop: '16px' }}>
             <h4>Opening Hook Script</h4>
             <textarea
