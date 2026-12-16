@@ -2,21 +2,13 @@
 import { useEffect, useState } from 'react';
 
 export const MYANMAR_VOICES = [
-  {
-    id: 'my-MM-ThihaNeural',
-    name: 'Thiha',
-    gender: 'Male',
-  },
-  {
-    id: 'my-MM-NilarNeural',
-    name: 'Nilar',
-    gender: 'Female',
-  },
-  {
-    id: 'it-IT-GiuseppeMultilingualNeural',
-    name: 'Giuseppe',
-    gender: 'Male · Multilingual',
-  },
+  { id: 'my-MM-ThihaNeural', name: 'Thiha', gender: 'Burmese Male', provider: 'Microsoft Edge TTS' },
+  { id: 'my-MM-NilarNeural', name: 'Nilar', gender: 'Burmese Female', provider: 'Microsoft Edge TTS' },
+  { id: 'it-IT-GiuseppeMultilingualNeural', name: 'Giuseppe', gender: 'Male · Multilingual', provider: 'Microsoft Edge TTS' },
+  { id: 'Charon', name: 'Charon', gender: 'Deep Male', provider: 'Gemini 3.8 Flash TTS' },
+  { id: 'Kore', name: 'Kore', gender: 'Female', provider: 'Gemini 3.8 Flash TTS' },
+  { id: 'Fenrir', name: 'Fenrir', gender: 'Intense Male', provider: 'Gemini 3.8 Flash TTS' },
+  { id: 'Puck', name: 'Puck', gender: 'Energetic Male', provider: 'Gemini 3.8 Flash TTS' },
 ] as const;
 
 interface TTSVoicePanelProps {
@@ -77,7 +69,7 @@ export default function TTSVoicePanel({
           >
             {MYANMAR_VOICES.map((item) => (
               <option key={item.id} value={item.id}>
-                {item.name} — {item.gender}
+                {item.name} — {item.gender} · {item.provider}
               </option>
             ))}
           </select>
