@@ -973,10 +973,10 @@ export default function ScriptStudio({
         setMessage(`Video Upload ${percent}% ပြီးပါပြီ။`);
       });
 
-      setMessage(extractionProvider === 'gemini' ? 'Gemini က Video ထဲက မူရင်းစာသားတွေကို စစ်ဆေးနေပါတယ်။' : extractionProvider === 'cloudflare' ? 'Groq Whisper နဲ့ Cloudflare OCR က မူရင်းအသံနဲ့ စာသားတွေကို စစ်ဆေးနေပါတယ်။' : 'Groq Free AI က မူရင်းစာသားတွေကို စစ်ဆေးနေပါတယ်။');
+      setMessage('Cloudflare Whisper နဲ့ Cloudflare OCR က မူရင်းအသံနဲ့ ဖတ်ရှုနိုင်တဲ့ စာသားတွေကို စစ်ဆေးနေပါတယ်။');
       setExtractionStatus('processing');
       setExtractionProgress(24);
-      setExtractionStage(extractionProvider === 'cloudflare' ? 'Groq Whisper နဲ့ Cloudflare OCR က မူရင်းအသံနဲ့ ဖတ်ရှုနိုင်တဲ့ စာသားတွေကို စစ်ဆေးနေပါတယ်။' : 'AI က မူရင်းအသံနဲ့ စာသားတွေကို စစ်ဆေးနေပါတယ်။');
+      setExtractionStage('Cloudflare Whisper နဲ့ Cloudflare OCR က မူရင်းအသံနဲ့ ဖတ်ရှုနိုင်တဲ့ စာသားတွေကို စစ်ဆေးနေပါတယ်။');
 
       const items = await pollExtractionJob(
         jobId,
@@ -987,10 +987,10 @@ export default function ScriptStudio({
           setExtractionStatus(status);
 
           if (status === 'uploading') {
-            setMessage(extractionProvider === 'gemini' ? 'Video ကို Gemini ဆီ တင်နေပါတယ်။' : 'Video ကို Groq Free AI အတွက် ပြင်ဆင်နေပါတယ်။');
+            setMessage('Video ကို Cloudflare Extraction အတွက် ပြင်ဆင်နေပါတယ်။');
           } else {
             setMessage(
-              (extractionProvider === 'gemini' ? 'Gemini က ရှင်းလင်းစွာ ကြားရ၊ ဖတ်ရတဲ့ မူရင်းစာသားတွေကို ထုတ်ယူနေပါတယ်။' : 'Groq က ရှင်းလင်းစွာ ကြားရ၊ ဖတ်ရတဲ့ မူရင်းစာသားတွေကို ထုတ်ယူနေပါတယ်။')
+              'Cloudflare Whisper နဲ့ OCR က ရှင်းလင်းစွာ ကြားရ၊ ဖတ်ရတဲ့ မူရင်းစာသားတွေကို ထုတ်ယူနေပါတယ်။'
             );
           }
         }
