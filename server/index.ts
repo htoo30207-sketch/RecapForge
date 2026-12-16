@@ -1302,13 +1302,11 @@ async function runCloudflareVisionOcr(
   return accepted;
 }
 
-async function startFreeOriginalExtraction(
+async function startCloudflareOriginalExtraction(
   chunkPath: string,
   clipStart: number,
   clipDuration: number,
-  apiKey: string,
-  cloudflare?: { accountId: string; apiToken: string },
-  cloudflareOnly = false
+  cloudflare: { accountId: string; apiToken: string }
 ): Promise<{ items: OriginalScriptItem[]; model: string }> {
   const audioPath = join(tmpdir(), 'recapforge-audio-' + randomUUID() + '.mp3');
   const framePrefix = join(tmpdir(), 'recapforge-frame-' + randomUUID());
@@ -1316,57 +1314,78 @@ async function startFreeOriginalExtraction(
   const models: string[] = [];
   try {
     let audioBytes = Buffer.alloc(0);
-    try {
-      const audioStream = await runMediaCommand('ffprobe', [
-        '-v', 'error', '-select_streams', 'a:0',
-        '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', chunkPath
+    const audioStream = await runMediaCommand('ffprobe', [
+      '-v', 'error', '-select_streams', 'a:0',
+      '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', chunkPath
+    ]);
+    if (audioStream.trim()) {
+      await runMediaCommand('ffmpeg', [
+        '-hide_banner', '-loglevel', 'error', '-y', '-i', chunkPath,
+        '-vn', '-ac', '1', '-ar', '16000', '-b:a', '64k', audioPath
       ]);
-      if (audioStream.trim()) {
-        await runMediaCommand('ffmpeg', [
-          '-hide_banner', '-loglevel', 'error', '-y', '-i', chunkPath,
-          '-vn', '-ac', '1', '-ar', '16000', '-b:a', '64k', audioPath
-        ]);
-        audioBytes = readFileSync(audioPath);
-      }
-    } catch (audioError) {
-      console.warn('Groq audio extraction skipped; continuing with visual text OCR:',
-        audioError instanceof Error ? audioError.message : String(audioError));
+      audioBytes = readFileSync(audioPath);
     }
+
     if (audioBytes.length > 0) {
-      const form = new FormData();
-      form.append('file', new Blob([new Uint8Array(audioBytes)], { type: 'audio/mpeg' }), 'audio.mp3');
-      form.append('model', process.env.GROQ_TRANSCRIPTION_MODEL || 'whisper-large-v3-turbo');
-      form.append('response_format', 'verbose_json');
-      form.append('timestamp_granularities[]', 'segment');
-      form.append('temperature', '0');
-      const transcriptionResponse = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
-        method: 'POST', headers: { Authorization: 'Bearer ' + apiKey }, body: form,
+      const whisperEndpoint = 'https://api.cloudflare.com/client/v4/accounts/' +
+        encodeURIComponent(cloudflare.accountId) +
+        '/ai/run/@cf/openai/whisper-large-v3-turbo';
+      const whisperResponse = await fetch(whisperEndpoint, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + cloudflare.apiToken,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          audio: audioBytes.toString('base64'),
+          task: 'transcribe',
+          vad_filter: true,
+          condition_on_previous_text: false,
+          no_speech_threshold: 0.6,
+          log_prob_threshold: -1.0,
+          hallucination_silence_threshold: 2.0
+        }),
         signal: AbortSignal.timeout(5 * 60 * 1000)
       });
-      if (!transcriptionResponse.ok) {
-        throw new Error('Groq အသံမှစာသားပြောင်းမှု HTTP ' + transcriptionResponse.status + ': ' +
-          (await transcriptionResponse.text()).slice(0, 350));
+      const whisperBody = await whisperResponse.text();
+      if (!whisperResponse.ok) {
+        throw new Error('Cloudflare Whisper HTTP ' + whisperResponse.status + ': ' + whisperBody.slice(0, 400));
       }
-      const transcription = await transcriptionResponse.json() as {
-        segments?: Array<{ start?: number; end?: number; text?: string; avg_logprob?: number; no_speech_prob?: number }>;
-        text?: string;
+      let whisperPayload: {
+        result?: {
+          text?: string;
+          segments?: Array<{
+            start?: number; end?: number; text?: string;
+            avg_logprob?: number; no_speech_prob?: number;
+          }>;
+        };
+        success?: boolean;
+        errors?: Array<{ message?: string }>;
       };
-      models.push(process.env.GROQ_TRANSCRIPTION_MODEL || 'whisper-large-v3-turbo');
-      for (const segment of transcription.segments || []) {
+      try {
+        whisperPayload = JSON.parse(whisperBody) as typeof whisperPayload;
+      } catch {
+        throw new Error('Cloudflare Whisper က မှန်ကန်တဲ့ JSON အဖြေ မပေးပါ။');
+      }
+      for (const segment of Array.isArray(whisperPayload.result?.segments) ? whisperPayload.result!.segments! : []) {
         const text = typeof segment.text === 'string' ? segment.text.trim() : '';
         const start = Number(segment.start);
         const end = Number(segment.end);
-        const logProbability = Number(segment.avg_logprob);
         const noSpeechProbability = Number(segment.no_speech_prob);
+        const averageLogProbability = Number(segment.avg_logprob);
         if (!text || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
-        // Be conservative: only accept segments with strong model confidence signals.
-        if (!Number.isFinite(logProbability) || logProbability < -0.25 ||
-            (Number.isFinite(noSpeechProbability) && noSpeechProbability > 0.08)) continue;
+        if (Number.isFinite(noSpeechProbability) && noSpeechProbability > 0.6) continue;
+        if (Number.isFinite(averageLogProbability) && averageLogProbability < -1.0) continue;
         localItems.push({
-          id: randomUUID(), startSeconds: start + clipStart, endSeconds: end + clipStart,
-          sourceType: 'spoken_dialogue', originalText: text, verified: true
+          id: randomUUID(),
+          startSeconds: start + clipStart,
+          endSeconds: end + clipStart,
+          sourceType: 'spoken_dialogue',
+          originalText: text,
+          verified: true
         });
       }
+      models.push('@cf/openai/whisper-large-v3-turbo');
     }
 
     const frameInterval = 4;
@@ -1376,132 +1395,23 @@ async function startFreeOriginalExtraction(
       '-vf', 'fps=1/' + frameInterval + ',scale=768:-1',
       '-frames:v', String(frameCount), '-q:v', '5', framePrefix + '-%03d.jpg'
     ]);
-    const visionModel = process.env.GROQ_VISION_MODEL || 'meta-llama/llama-4-scout-17b-16e-instruct';
-    // The configured Groq vision model accepts at most 3 images per request.
     const cloudflareOcrConcurrency = 6;
-    for (let batchStart = 0; batchStart < frameCount; batchStart += cloudflareOnly && cloudflare ? cloudflareOcrConcurrency : 3) {
-      if (cloudflareOnly && cloudflare) {
-        const frameTasks = Array.from(
-          { length: Math.min(cloudflareOcrConcurrency, frameCount - batchStart) },
-          (_, offset) => batchStart + offset
-        ).map(async (frameIndex) => {
-          const framePath = framePrefix + '-' + String(frameIndex + 1).padStart(3, '0') + '.jpg';
-          if (!existsSync(framePath)) return [];
-          const timestamp = Math.min(clipDuration, frameIndex * frameInterval);
-          return runCloudflareVisionOcr(
-            framePath, timestamp, clipDuration, cloudflare.accountId, cloudflare.apiToken
-          );
-        });
-        // Six independent frames per wave reduce sequential OCR wait time while
-        // keeping concurrency bounded for Cloudflare's free Workers AI limits.
-        const frameResults = await Promise.all(frameTasks);
-        for (const items of frameResults) localItems.push(...items);
-        models.push('@cf/moondream/moondream3.1-9B-A2B (selected, parallel x6)');
-        continue;
-      }
-      const content: Array<Record<string, unknown>> = [{
-        type: 'text',
-        text: [
-          'Read ONLY exact, fully legible original text visible in these video frames. Each image is labeled with its timestamp in seconds relative to the start of the uploaded clip.',
-          'Return JSON only: {"items":[{"startSeconds":0,"endSeconds":2,"sourceType":"subtitle","originalText":"exact text","confidence":0.99}]}',
-          'Do not translate, summarize, infer, repair, or guess. Omit every partially hidden, blurry, clipped, or uncertain line. Prefer subtitle for dialogue captions and on_screen_text for other visible source text. Do not describe the scene. Return {"items":[]} if none are clearly readable.'
-        ].join('\\n')
-      }];
-      for (let i = batchStart; i < Math.min(frameCount, batchStart + 3); i++) {
-        const framePath = framePrefix + '-' + String(i + 1).padStart(3, '0') + '.jpg';
-        if (!existsSync(framePath)) continue;
-        const frameBytes = readFileSync(framePath);
-        const timestamp = Math.min(clipDuration, i * frameInterval);
-        content.push({ type: 'text', text: 'FRAME_TIMESTAMP_SECONDS=' + timestamp.toFixed(2) });
-        content.push({
-          type: 'image_url',
-          image_url: { url: 'data:image/jpeg;base64,' + frameBytes.toString('base64') }
-        });
-      }
-      if (content.length <= 1) continue;
-      let visionResponse: globalThis.Response | undefined;
-      for (let attempt = 1; attempt <= 4; attempt++) {
-        visionResponse = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-          method: 'POST',
-          headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            model: visionModel,
-            messages: [{ role: 'user', content }],
-            temperature: 0,
-            max_tokens: 3000,
-            response_format: { type: 'json_object' }
-          }),
-          signal: AbortSignal.timeout(3 * 60 * 1000)
-        });
-
-        if (visionResponse.ok ||
-            (visionResponse.status === 429 && cloudflare) ||
-            ![408, 429, 500, 502, 503, 504].includes(visionResponse.status) ||
-            attempt === 4) {
-          break;
-        }
-
-        const retryBody = await visionResponse.text();
-        const retryAfterHeader = Number(visionResponse.headers.get('retry-after'));
-        const retryAfterBody = retryBody.match(/try again in\\s+([\\d.]+)\\s*s/i);
-        const retrySeconds = Number.isFinite(retryAfterHeader) && retryAfterHeader > 0
-          ? retryAfterHeader
-          : retryAfterBody
-            ? Number(retryAfterBody[1])
-            : attempt * 30;
-        const delayMs = Math.min(180000, Math.max(5000, Math.ceil(retrySeconds + 2) * 1000));
-        console.warn(
-          'Groq Vision OCR returned HTTP ' + visionResponse.status +
-          '; retrying attempt ' + (attempt + 1) + '/4 after ' + delayMs + 'ms.'
+    for (let batchStart = 0; batchStart < frameCount; batchStart += cloudflareOcrConcurrency) {
+      const frameTasks = Array.from(
+        { length: Math.min(cloudflareOcrConcurrency, frameCount - batchStart) },
+        (_, offset) => batchStart + offset
+      ).map(async (frameIndex) => {
+        const framePath = framePrefix + '-' + String(frameIndex + 1).padStart(3, '0') + '.jpg';
+        if (!existsSync(framePath)) return [];
+        const timestamp = Math.min(clipDuration, frameIndex * frameInterval);
+        return runCloudflareVisionOcr(
+          framePath, timestamp, clipDuration, cloudflare.accountId, cloudflare.apiToken
         );
-        await sleep(delayMs);
-      }
-
-      if (!visionResponse) {
-        throw new Error('Groq Vision OCR response မရရှိပါ။');
-      }
-      if (!visionResponse.ok) {
-        const groqErrorBody = (await visionResponse.text()).slice(0, 350);
-        if (visionResponse.status === 429 && cloudflare) {
-          console.warn('Groq Vision OCR rate limited; switching this frame batch to Cloudflare Workers AI.');
-          for (let i = batchStart; i < Math.min(frameCount, batchStart + 3); i++) {
-            const framePath = framePrefix + '-' + String(i + 1).padStart(3, '0') + '.jpg';
-            if (!existsSync(framePath)) continue;
-            const timestamp = Math.min(clipDuration, i * frameInterval);
-            const fallbackItems = await runCloudflareVisionOcr(
-              framePath, timestamp, clipDuration, cloudflare.accountId, cloudflare.apiToken
-            );
-            localItems.push(...fallbackItems);
-          }
-          models.push('@cf/moondream/moondream3.1-9B-A2B (429 fallback)');
-          continue;
-        }
-        throw new Error('Groq Vision OCR HTTP ' + visionResponse.status + ': ' + groqErrorBody);
-      }
-      const visionData = await visionResponse.json() as {
-        choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
-      };
-      const output = visionData.choices?.[0]?.message?.content || '';
-      if (visionData.choices?.[0]?.finish_reason === 'length') {
-        throw new Error('Groq Vision OCR output token limit ရောက်သွားပါတယ်။');
-      }
-      const parsed = extractJson(output) as { items?: Array<Record<string, unknown>> };
-      for (const item of Array.isArray(parsed.items) ? parsed.items : []) {
-        const text = typeof item.originalText === 'string' ? item.originalText.trim() : '';
-        const start = Number(item.startSeconds);
-        const end = Number(item.endSeconds);
-        const confidence = Number(item.confidence);
-        const sourceType = item.sourceType;
-        if (!text || !Number.isFinite(start) || !Number.isFinite(end) ||
-            end <= start || confidence < 0.95 || confidence > 1 ||
-            (sourceType !== 'subtitle' && sourceType !== 'on_screen_text')) continue;
-        localItems.push({
-          id: randomUUID(), startSeconds: start + clipStart, endSeconds: end + clipStart,
-          sourceType, originalText: text, verified: true
-        });
-      }
+      });
+      const frameResults = await Promise.all(frameTasks);
+      for (const items of frameResults) localItems.push(...items);
     }
-    models.push(visionModel);
+    models.push('@cf/moondream/moondream3.1-9B-A2B');
     return { items: localItems, model: models.join(' + ') };
   } finally {
     await unlink(audioPath).catch(() => undefined);
@@ -1511,18 +1421,13 @@ async function startFreeOriginalExtraction(
   }
 }
 
-// ======================================================
-// COMPLETE EXTRACTION JOB
-// ======================================================
-
 async function processExtractionJob(
   job: ExtractionJob,
   filePath: string,
   fileSize: number,
   mimeType: string,
-  provider: 'free-auto' | 'groq' | 'gemini' | 'cloudflare',
-  apiKey: string,
-  cloudflare?: { accountId: string; apiToken: string }
+  provider: 'cloudflare',
+  cloudflare: { accountId: string; apiToken: string }
 ): Promise<void> {
   const temporaryChunks: string[] = [];
   const allVerifiedItems: OriginalScriptItem[] = [];
@@ -1590,31 +1495,12 @@ async function processExtractionJob(
           88,
           10 + Math.floor(((chunkIndex + 0.5) / totalChunks) * 78)
         );
-        job.progressStage = provider === 'gemini'
-          ? `Gemini က Video အပိုင်း ${chunkIndex + 1}/${totalChunks} ကို စစ်ဆေးနေပါတယ်။`
-          : `Groq က အသံနဲ့ ဖတ်ရှုနိုင်တဲ့ စာသားကို အပိုင်း ${chunkIndex + 1}/${totalChunks} စစ်ဆေးနေပါတယ်။`;
+        job.progressStage = `Cloudflare Whisper နဲ့ Cloudflare OCR က Video အပိုင်း ${chunkIndex + 1}/${totalChunks} ကို စစ်ဆေးနေပါတယ်။`;
         job.updatedAt = new Date().toISOString();
 
-        let chunkItems: OriginalScriptItem[];
-        let usedModel: string;
-        if (provider === 'gemini') {
-          let uploadedChunk: GeminiFile | null = null;
-          try {
-            uploadedChunk = await uploadVideoToGemini(chunkPath, chunkSize, chunkName, 'video/mp4', apiKey);
-            if (!uploadedChunk.name) throw new Error('Gemini upload file name မရရှိပါ။');
-            const activeChunk = await waitForGeminiFile(uploadedChunk.name, apiKey);
-            if (!activeChunk.uri) throw new Error('Gemini upload URI မရရှိပါ။');
-            const extraction = await startGeminiExtraction(activeChunk, 'video/mp4', apiKey);
-            chunkItems = validateOriginalScript(extraction.generatedText, clipStart);
-            usedModel = extraction.model;
-          } finally {
-            if (uploadedChunk?.name) await deleteGeminiFile(uploadedChunk.name, apiKey);
-          }
-        } else {
-          const extraction = await startFreeOriginalExtraction(chunkPath, clipStart, clipDuration, apiKey, cloudflare, provider === 'cloudflare');
-          chunkItems = extraction.items;
-          usedModel = extraction.model;
-        }
+        const extraction = await startCloudflareOriginalExtraction(chunkPath, clipStart, clipDuration, cloudflare);
+        const chunkItems = extraction.items;
+        const usedModel = extraction.model;
         allVerifiedItems.push(...chunkItems);
         modelCounts.set(usedModel, (modelCounts.get(usedModel) || 0) + 1);
         console.log(`Original extraction chunk ${chunkIndex + 1}/${totalChunks} completed: ${chunkItems.length} verified lines using ${usedModel}.`);
@@ -1706,33 +1592,28 @@ app.get('/api/health', (_req: Request, res: Response) => {
 // ======================================================
 
 app.get('/api/ai/status', (_req: Request, res: Response) => {
+  const cloudflareConfigured = Boolean(
+    process.env.CLOUDFLARE_ACCOUNT_ID &&
+    /^[a-f0-9]{32}$/i.test(process.env.CLOUDFLARE_ACCOUNT_ID) &&
+    isValidProviderApiKey(process.env.CLOUDFLARE_API_TOKEN)
+  );
   res.json({
     success: true,
-    provider: process.env.GROQ_API_KEY ? 'Groq + Cloudflare Workers AI fallback' :
-      (process.env.CLOUDFLARE_API_TOKEN ? 'Cloudflare Workers AI fallback' : 'Google Gemini'),
-    configured: Boolean(process.env.GROQ_API_KEY || process.env.CLOUDFLARE_API_TOKEN || process.env.GEMINI_API_KEY),
-    extractionProviders: {
-      freeAuto: Boolean(process.env.GROQ_API_KEY || process.env.GEMINI_API_KEY),
-      groq: Boolean(process.env.GROQ_API_KEY),
-      cloudflareWorkersAi: Boolean(process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_API_TOKEN),
-      gemini: Boolean(process.env.GEMINI_API_KEY)
-    },
-    model: process.env.GROQ_TRANSCRIPTION_MODEL || 'whisper-large-v3-turbo',
-    fallbackModels: [
-      'gemini-3.7-flash',
-      'gemini-3.6-flash',
-      'gemini-3.5-flash-lite'
+    provider: 'Cloudflare Workers AI',
+    configured: cloudflareConfigured,
+    extractionProviders: { cloudflareWorkersAi: cloudflareConfigured },
+    models: [
+      '@cf/openai/whisper-large-v3-turbo',
+      '@cf/moondream/moondream3.1-9B-A2B'
     ],
     capabilities: [
-      'original-video-text-extraction',
+      'cloudflare-only-original-audio-transcription',
+      'cloudflare-only-original-video-text-ocr',
       'full-video-duration-coverage',
       'chunked-30-second-extraction',
-      'overlapping-segment-boundary-check',
       'timestamp-offset-preservation',
       'verified-source-lines',
-      'uncertain-content-exclusion',
-      'automatic-gemini-model-fallback',
-      'cloudflare-workers-ai-recap-script-fallback'
+      'uncertain-content-exclusion'
     ]
   });
 });
@@ -2121,50 +2002,18 @@ app.post('/api/voice/generate', async (req: Request, res: Response) => {
 app.post(
   '/api/ai/extract-original-script',
   async (req: Request, res: Response) => {
-    const requestedProvider = String(req.headers['x-extraction-provider'] || 'free-auto');
-    if (!['free-auto', 'groq', 'cloudflare', 'gemini'].includes(requestedProvider)) {
-      res.status(400).json({ success: false, error: 'Original Script Provider ရွေးချယ်မှု မမှန်ပါ။' });
+    const requestedProvider = String(req.headers['x-extraction-provider'] || 'cloudflare');
+    if (requestedProvider !== 'cloudflare') {
+      res.status(400).json({ success: false, error: 'Original Script Extraction အတွက် Cloudflare Workers AI ကိုသာ အသုံးပြုနိုင်ပါတယ်။' });
       return;
     }
-    let provider = requestedProvider as 'free-auto' | 'groq' | 'cloudflare' | 'gemini';
+    const provider: 'cloudflare' = 'cloudflare';
     const cloudflareAccountId = process.env.CLOUDFLARE_ACCOUNT_ID || '';
     const cloudflareApiToken = process.env.CLOUDFLARE_API_TOKEN || '';
     const cloudflareConfigured = /^[a-f0-9]{32}$/i.test(cloudflareAccountId) &&
       isValidProviderApiKey(cloudflareApiToken);
-    let apiKey = provider === 'gemini'
-      ? process.env.GEMINI_API_KEY
-      : process.env.GROQ_API_KEY;
-
-    if (provider === 'cloudflare' && !cloudflareConfigured) {
-      res.status(503).json({ success: false, error: 'Cloudflare Workers AI အတွက် CLOUDFLARE_ACCOUNT_ID နှင့် CLOUDFLARE_API_TOKEN ကို Render မှာ စစ်ဆေးပါ။' });
-      return;
-    }
-
-    if (provider === 'free-auto' && !isValidProviderApiKey(apiKey) &&
-        isValidProviderApiKey(process.env.GEMINI_API_KEY)) {
-      console.warn('Free Auto extraction: Groq credential unavailable; falling back to Gemini.');
-      provider = 'gemini';
-      apiKey = process.env.GEMINI_API_KEY;
-    }
-
-    if (!apiKey) {
-      res.status(503).json({
-        success: false,
-        error: provider === 'gemini'
-          ? 'GEMINI_API_KEY မရှိပါ။'
-          : 'GROQ_API_KEY မရှိပါ။ Free Auto အတွက် Groq Key လိုအပ်ပြီး Cloudflare ကို Vision OCR fallback အဖြစ် ထည့်နိုင်ပါတယ်။'
-      });
-      return;
-    }
-    if (apiKey && !isValidProviderApiKey(apiKey)) {
-      console.error('Rejected malformed extraction API credential: provider=' + provider +
-        ', length=' + apiKey.length + ', printableAscii=' + /^[\x21-\x7E]+$/.test(apiKey));
-      res.status(503).json({
-        success: false,
-        error: provider === 'gemini'
-          ? 'GEMINI_API_KEY ပုံစံမမှန်ပါ။ Render Environment မှာ Gemini API Key သက်သက်ကိုသာ ထည့်ပါ။'
-          : 'GROQ_API_KEY ပုံစံမမှန်ပါ။ Render Environment မှာ Groq API Key သက်သက်ကိုသာ ပြန်ထည့်ပါ။'
-      });
+    if (!cloudflareConfigured) {
+      res.status(503).json({ success: false, error: 'Cloudflare Workers AI အတွက် CLOUDFLARE_ACCOUNT_ID နှင့် CLOUDFLARE_API_TOKEN ကို Render Environment မှာ စစ်ဆေးပါ။' });
       return;
     }
 
@@ -2257,8 +2106,7 @@ app.post(
         fileSize,
         mimeType,
         provider,
-        apiKey || '',
-        cloudflareConfigured ? { accountId: cloudflareAccountId, apiToken: cloudflareApiToken } : undefined
+        { accountId: cloudflareAccountId, apiToken: cloudflareApiToken }
       );
 
       res.status(202).json({
