@@ -2873,7 +2873,8 @@ app.post('/api/projects/:id/export-voice', async (req: Request, res: Response) =
   }
 
   const token = randomUUID();
-  const filePath = join(tmpdir(), `recapforge-voice-${token}.mp3`);
+  const voiceExtension = contentType.includes('audio/wav') || contentType.includes('audio/x-wav') ? 'wav' : 'mp3';
+  const filePath = join(tmpdir(), `recapforge-voice-${token}.${voiceExtension}`);
   let receivedBytes = 0;
   try {
     const sizeGuard = new Transform({
