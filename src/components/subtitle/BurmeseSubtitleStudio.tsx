@@ -20,6 +20,7 @@ interface BurmeseSubtitleStudioProps {
     outline: boolean;
   }) => void;
   initialSubtitles?: SubtitleCue[];
+  videoSrc?: string;
 }
 
 const createCue = (number: number): SubtitleCue => ({
@@ -43,6 +44,7 @@ export default function BurmeseSubtitleStudio({
   onSubtitlesChange,
   onAppearanceChange,
   initialSubtitles = [],
+  videoSrc,
 }: BurmeseSubtitleStudioProps) {
   const [subtitles, setSubtitles] = useState<SubtitleCue[]>(
     initialSubtitles.length ? initialSubtitles : [createCue(0)]
@@ -54,11 +56,13 @@ export default function BurmeseSubtitleStudio({
   const [position, setPosition] = useState<SubtitlePosition>('bottom');
   const [outline, setOutline] = useState(true);
   const [previewText, setPreviewText] = useState(true);
+  const [previewTime, setPreviewTime] = useState(0);
   const [fittedFontSize, setFittedFontSize] = useState(fontSize);
   const previewBoxRef = useRef<HTMLDivElement | null>(null);
   const previewTextRef = useRef<HTMLSpanElement | null>(null);
 
   const selected = subtitles.find((item) => item.id === selectedId);
+  const activePreviewCue = subtitles.find((item) => previewTime >= item.start && previewTime <= item.end) || selected;
 
   useEffect(() => {
     onAppearanceChange?.({ fontSize, fontColor, background, position, outline });
@@ -201,16 +205,29 @@ export default function BurmeseSubtitleStudio({
 
       <div
         ref={previewBoxRef}
-        className="relative flex min-h-48 aspect-video w-full items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-gray-800 to-black p-3"
+        className="relative flex min-h-48 aspect-video w-full items-center justify-center overflow-hidden rounded-xl bg-black"
       >
-        {previewText && (
+        {videoSrc ? (
+          <video
+            src={videoSrc}
+            controls
+            playsInline
+            preload="metadata"
+            onTimeUpdate={(event) => setPreviewTime(event.currentTarget.currentTime)}
+            onSeeked={(event) => setPreviewTime(event.currentTarget.currentTime)}
+            className="absolute inset-0 h-full w-full bg-black object-contain"
+          />
+        ) : (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 border border-dashed border-white/20 px-4 text-center text-sm text-gray-400">
+            <span className="text-2xl">▶</span>
+            <strong className="text-white">Video Preview မရသေးပါ</strong>
+            <span>My Projects ထဲမှာ Video ကို Import လုပ်ပါ။ ဒီနေရာမှာ မူရင်း Video ပေါ် Subtitle ကို တိုက်ရိုက်မြင်ရပါမယ်။</span>
+          </div>
+        )}
+        {videoSrc && previewText && (
           <div
-            className={`absolute inset-x-3 top-3 bottom-3 flex justify-center overflow-hidden text-center ${
-              position === 'top'
-                ? 'items-start'
-                : position === 'center'
-                  ? 'items-center'
-                  : 'items-end'
+            className={`pointer-events-none absolute inset-x-3 top-3 bottom-3 z-10 flex justify-center overflow-hidden text-center ${
+              position === 'top' ? 'items-start' : position === 'center' ? 'items-center' : 'items-end'
             }`}
           >
             <span
@@ -218,13 +235,12 @@ export default function BurmeseSubtitleStudio({
               style={{ ...subtitleStyle, fontSize: `${fittedFontSize}px`, maxWidth: '100%', maxHeight: '100%', overflow: 'hidden', overflowWrap: 'anywhere', boxSizing: 'border-box' }}
               className="block w-full rounded px-3 py-2 leading-snug"
             >
-              {selected?.text || 'မြန်မာစာတန်းထိုး Preview'}
+              {activePreviewCue?.text || ''}
             </span>
           </div>
         )}
-
-        <span className="text-xs text-gray-500">
-          Subtitle Preview
+        <span className="pointer-events-none absolute bottom-2 right-2 z-20 rounded bg-black/60 px-2 py-1 text-[10px] text-gray-300">
+          {videoSrc ? `Preview ${previewTime.toFixed(1)}s` : 'No video loaded'}
         </span>
       </div>
 
