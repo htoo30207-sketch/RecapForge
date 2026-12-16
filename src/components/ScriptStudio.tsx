@@ -406,7 +406,7 @@ export default function ScriptStudio({
     });
   }, [onWorkflowStatusChange, originalItems.length, generatedHookScript, extracting]);
 
-  const sceneStorageKey = project  const sceneStorageKey = project
+  const sceneStorageKey = project
     ? `recapforge-scenes-${project.id}`
     : '';
 
@@ -449,7 +449,7 @@ export default function ScriptStudio({
     }
   }
 
-  const validScenes = useMemo(  const validScenes = useMemo(
+  const validScenes = useMemo(
     () => [...scenes].sort((a, b) => a.start - b.start),
     [scenes]
   );
