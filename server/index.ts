@@ -561,7 +561,7 @@ async function generateFreeProviderRecapScript(
   // Last-resort text fallback only: existing providers keep priority.
   const cloudflareAccountId = process.env.CLOUDFLARE_ACCOUNT_ID || '';
   const cloudflareToken = process.env.CLOUDFLARE_API_TOKEN;
-  if (normalized === 'free-auto' && /^[a-f0-9]{32}$/i.test(cloudflareAccountId) && isValidProviderApiKey(cloudflareToken)) {
+  if ((normalized === 'free-auto' || normalized === 'cloudflare') && /^[a-f0-9]{32}$/i.test(cloudflareAccountId) && isValidProviderApiKey(cloudflareToken)) {
     providers.push({
       name: 'cloudflare',
       key: cloudflareToken,
