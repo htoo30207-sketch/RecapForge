@@ -189,7 +189,6 @@ export default function ProjectManager({
       setShowCreate(false);
 
       await refreshData();
-      if (localSaveWarning) setError(localSaveWarning);
     } catch (err) {
       setError(
         err instanceof Error
@@ -320,6 +319,7 @@ export default function ProjectManager({
       onVideoImported?.(imported, updatedProject);
 
       await refreshData();
+      if (localSaveWarning) setError(localSaveWarning);
     } catch (err) {
       if (imported?.previewUrl) {
         URL.revokeObjectURL(imported.previewUrl);
