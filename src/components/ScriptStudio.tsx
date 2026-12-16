@@ -258,10 +258,6 @@ function getUploadMimeType(file: File): string {
 async function uploadVideoForExtraction(
   file: File
 ): Promise<string> {
-  if (!API_URL) {
-    throw new Error('Vercel မှာ VITE_API_URL မရှိပါ။');
-  }
-
   const mimeType = getUploadMimeType(file);
   if (!mimeType) {
     throw new Error('ဒီ Video Format ကို Backend က မထောက်ပံ့ပါ။ MP4, WebM, MOV, MKV ကို ရွေးပါ။');
@@ -836,11 +832,6 @@ export default function ScriptStudio({
       setMessage('Gemini Script ထုတ်ရန် Project နဲ့ Original Script ကို အရင်ပြင်ဆင်ပါ။');
       return;
     }
-    if (!API_URL) {
-      setMessage('VITE_API_URL မရှိပါ။ Backend URL ကို စစ်ပါ။');
-      return;
-    }
-
     setGeneratingRecap(true);
     setMessage('Gemini က Opening Hook နဲ့ Main Story ကို သီးခြားရေးသားနေပါတယ်။');
     try {
@@ -888,11 +879,6 @@ export default function ScriptStudio({
   async function extractOriginalScript() {
     if (!project || !video || extracting) {
       setMessage('Project နဲ့ Video ကို အရင်ရွေးချယ်ပါ။');
-      return;
-    }
-
-    if (!API_URL) {
-      setMessage('Vercel မှာ VITE_API_URL မရှိပါ။');
       return;
     }
 
