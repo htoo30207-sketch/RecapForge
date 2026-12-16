@@ -176,7 +176,7 @@ async function loadVoiceAsset(projectId: string): Promise<SavedVoiceAsset | null
 }
 
 function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string }) {
-  const [activePage, setActivePage] = useState('Dashboard');
+  const [activePage, setActivePage] = useState('My Projects');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [selectedStyle, setSelectedStyle] = useState('Direct Narration Style');
@@ -1211,6 +1211,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                 const projectChanged = activeVideoProject?.id !== project.id;
                 setImportedVideo(video);
                 setActiveVideoProject(project);
+                setActivePage('Script Studio');
                 if (projectChanged) {
                   setImportedBurmeseScenes([]);
                   setScriptWorkflowStatus({
@@ -1243,6 +1244,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
             <ScriptStudio
               project={activeVideoProject}
               video={importedVideo}
+              autoStartExtraction
               scriptStyle={selectedStyle}
               voiceTone={selectedTone}
               onImportedTranslationsChange={setImportedBurmeseScenes}
