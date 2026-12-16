@@ -46,10 +46,10 @@ export default function BurmeseSubtitleStudio({
   initialSubtitles = [],
   videoSrc,
 }: BurmeseSubtitleStudioProps) {
-  const [subtitles, setSubtitles] = useState<SubtitleCue[]>(
-    initialSubtitles.length ? initialSubtitles : [createCue(0)]
-  );
-  const [selectedId, setSelectedId] = useState(subtitles[0].id);
+  // Do not create a blank cue automatically: imported subtitles should be the
+  // only cues shown until the user explicitly taps Add Subtitle.
+  const [subtitles, setSubtitles] = useState<SubtitleCue[]>(initialSubtitles);
+  const [selectedId, setSelectedId] = useState(initialSubtitles[0]?.id ?? '');
   const [fontSize, setFontSize] = useState(32);
   const [fontColor, setFontColor] = useState('#ffffff');
   const [background, setBackground] = useState(true);
@@ -62,7 +62,9 @@ export default function BurmeseSubtitleStudio({
   const previewTextRef = useRef<HTMLSpanElement | null>(null);
 
   const selected = subtitles.find((item) => item.id === selectedId);
-  const activePreviewCue = subtitles.find((item) => previewTime >= item.start && previewTime <= item.end) || selected;
+  const activePreviewCue = subtitles.find((item) =>
+    item.text.trim() && previewTime >= item.start && previewTime <= item.end
+  ) || (selected?.text.trim() ? selected : undefined);
 
   useEffect(() => {
     onAppearanceChange?.({ fontSize, fontColor, background, position, outline });
@@ -77,7 +79,7 @@ export default function BurmeseSubtitleStudio({
     setSubtitles(merged);
     setSelectedId((currentId) => {
       const currentCue = subtitles.find((cue) => cue.id === currentId);
-      return currentCue?.text.trim() ? currentId : additions[0].id;
+      return currentCue ? currentId : additions[0].id;
     });
     onSubtitlesChange?.(merged);
   }, [initialSubtitles, onSubtitlesChange, subtitles]);
