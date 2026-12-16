@@ -337,21 +337,47 @@ async function getVideoDimensions(filePath: string): Promise<{ width: number; he
  * videos in the Node.js process.
  */
 app.post('/api/media/preview-transcode', async (req: Request, res: Response) => {
+  const uploadId = String(req.body?.uploadId || '');
+  const projectId = String(req.body?.projectId || '');
+  const uploadEntry = uploadId ? pendingExportUploads.get(uploadId) : undefined;
+  const useChunkedUpload = Boolean(uploadId);
+
+  if (useChunkedUpload && (!uploadEntry || uploadEntry.projectId !== projectId ||
+      !uploadEntry.complete || uploadEntry.receivedBytes !== uploadEntry.totalBytes || uploadEntry.uploading)) {
+    res.status(400).json({ success: false, error: 'Preview အတွက် Video Upload မပြည့်စုံပါ။ Video ကို ပြန်ရွေးပါ။' });
+    return;
+  }
+  if (!useChunkedUpload && req.is('application/json')) {
+    res.status(400).json({ success: false, error: 'Preview Video Upload ID မရရှိပါ။' });
+    return;
+  }
+
   const declaredLength = Number(req.headers['content-length'] || 0);
-  if (declaredLength > MAX_VIDEO_SIZE) {
+  if (!useChunkedUpload && declaredLength > MAX_VIDEO_SIZE) {
     res.status(413).json({ success: false, error: 'Video ဖိုင်အရွယ်အစား 2GB ထက် မကျော်ရပါ။' });
     return;
   }
 
   const jobId = randomUUID();
-  const inputPath = join(tmpdir(), `recapforge-preview-${jobId}.source`);
-  const outputPath = join(tmpdir(), `recapforge-preview-${jobId}.mp4`);
+  const inputPath = uploadEntry?.filePath || join(tmpdir(), `recapforge-preview-${jobId}.source`);
+  const outputPath = join(tmpdir(), `recapforge-preview-${jobId}.mp4');
+  let inputBytes = 0;
 
   try {
-    await pipeline(req, createWriteStream(inputPath, { flags: 'wx', mode: 0o600 }));
-    const inputStats = await stat(inputPath);
-    if (!inputStats.isFile() || inputStats.size <= 0 || inputStats.size > MAX_VIDEO_SIZE) {
-      throw new Error('တင်လာသော Video ဖိုင် အလွတ်ဖြစ်နေသည် သို့မဟုတ် 2GB ကျော်နေပါတယ်။');
+    if (uploadEntry) {
+      const inputStats = await stat(inputPath);
+      if (!inputStats.isFile() || inputStats.size !== uploadEntry.totalBytes ||
+          inputStats.size <= 0 || inputStats.size > MAX_VIDEO_SIZE) {
+        throw new Error('တင်ထားသော Preview Video ဖိုင် အပြည့်အစုံ မရရှိပါ။');
+      }
+      inputBytes = inputStats.size;
+    } else {
+      await pipeline(req, createWriteStream(inputPath, { flags: 'wx', mode: 0o600 }));
+      const inputStats = await stat(inputPath);
+      if (!inputStats.isFile() || inputStats.size <= 0 || inputStats.size > MAX_VIDEO_SIZE) {
+        throw new Error('တင်လာသော Video ဖိုင် အလွတ်ဖြစ်နေသည် သို့မဟုတ် 2GB ကျော်နေပါတယ်။');
+      }
+      inputBytes = inputStats.size;
     }
 
     await runMediaCommand('ffmpeg', [
@@ -405,7 +431,7 @@ app.post('/api/media/preview-transcode', async (req: Request, res: Response) => 
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Preview-Codec', 'h264-aac');
     await pipeline(createReadStream(outputPath), res);
-    console.log(`Preview transcode complete: job=${jobId}, inputBytes=${inputStats.size}, outputBytes=${outputStats.size}, duration=${duration.toFixed(2)}s`);
+    console.log(`Preview transcode complete: job=${jobId}, inputBytes=${inputBytes}, outputBytes=${outputStats.size}, duration=${duration.toFixed(2)}s`);
   } catch (error) {
     console.error(`Preview transcode failed: job=${jobId}`, error);
     if (!res.headersSent) {
@@ -417,6 +443,7 @@ app.post('/api/media/preview-transcode', async (req: Request, res: Response) => 
       res.destroy(error instanceof Error ? error : undefined);
     }
   } finally {
+    if (uploadId) pendingExportUploads.delete(uploadId);
     await Promise.all([inputPath, outputPath].map((path) => unlink(path).catch(() => undefined)));
   }
 });
