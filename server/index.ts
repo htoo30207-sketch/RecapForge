@@ -1257,11 +1257,75 @@ async function deleteGeminiFile(
 // FREE ORIGINAL SCRIPT EXTRACTION (Groq Whisper + Vision)
 // ======================================================
 
+async function runCloudflareVisionOcr(
+  framePath: string,
+  timestamp: number,
+  clipDuration: number,
+  accountId: string,
+  apiToken: string
+): Promise<OriginalScriptItem[]> {
+  const frameBytes = readFileSync(framePath);
+  const endpoint = 'https://api.cloudflare.com/client/v4/accounts/' +
+    encodeURIComponent(accountId) +
+    '/ai/run/@cf/moondream/moondream3.1-9B-A2B';
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + apiToken,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      task: 'query',
+      image: 'data:image/jpeg;base64,' + frameBytes.toString('base64'),
+      question: [
+        'Transcribe only original written text that is fully visible and perfectly legible in this single movie frame.',
+        'Do not describe the image, infer missing characters, translate, summarize, or correct spelling.',
+        'If any character is uncertain, omit that entire text line.',
+        'Return JSON only: {"items":[{"sourceType":"subtitle","originalText":"exact visible text","confidence":0.99}]}',
+        'Use sourceType subtitle for dialogue captions and on_screen_text for other visible written text.',
+        'If no text is fully legible, return {"items":[]}.'
+      ].join(' ')
+    }),
+    signal: AbortSignal.timeout(90000)
+  });
+  const body = await response.text();
+  if (!response.ok) {
+    throw new Error('Cloudflare Vision OCR HTTP ' + response.status + ': ' + body.slice(0, 300));
+  }
+  let payload: { result?: { answer?: string }; success?: boolean };
+  try {
+    payload = JSON.parse(body) as typeof payload;
+  } catch {
+    throw new Error('Cloudflare Vision OCR returned invalid JSON.');
+  }
+  const answer = payload.result?.answer || '';
+  if (!answer.trim()) return [];
+  const parsed = extractJson(answer) as { items?: Array<Record<string, unknown>> };
+  const accepted: OriginalScriptItem[] = [];
+  for (const item of Array.isArray(parsed.items) ? parsed.items : []) {
+    const originalText = typeof item.originalText === 'string' ? item.originalText.trim() : '';
+    const confidence = Number(item.confidence);
+    const sourceType = item.sourceType;
+    if (!originalText || confidence < 0.98 || confidence > 1 ||
+        (sourceType !== 'subtitle' && sourceType !== 'on_screen_text')) continue;
+    accepted.push({
+      id: randomUUID(),
+      startSeconds: timestamp,
+      endSeconds: Math.min(clipDuration, timestamp + 4),
+      sourceType,
+      originalText,
+      verified: true
+    });
+  }
+  return accepted;
+}
+
 async function startFreeOriginalExtraction(
   chunkPath: string,
   clipStart: number,
   clipDuration: number,
-  apiKey: string
+  apiKey: string,
+  cloudflare?: { accountId: string; apiToken: string }
 ): Promise<{ items: OriginalScriptItem[]; model: string }> {
   const audioPath = join(tmpdir(), 'recapforge-audio-' + randomUUID() + '.mp3');
   const framePrefix = join(tmpdir(), 'recapforge-frame-' + randomUUID());
@@ -1368,6 +1432,7 @@ async function startFreeOriginalExtraction(
         });
 
         if (visionResponse.ok ||
+            (visionResponse.status === 429 && cloudflare) ||
             ![408, 429, 500, 502, 503, 504].includes(visionResponse.status) ||
             attempt === 4) {
           break;
@@ -1393,8 +1458,22 @@ async function startFreeOriginalExtraction(
         throw new Error('Groq Vision OCR response မရရှိပါ။');
       }
       if (!visionResponse.ok) {
-        throw new Error('Groq Vision OCR HTTP ' + visionResponse.status + ': ' +
-          (await visionResponse.text()).slice(0, 350));
+        const groqErrorBody = (await visionResponse.text()).slice(0, 350);
+        if (visionResponse.status === 429 && cloudflare) {
+          console.warn('Groq Vision OCR rate limited; switching this frame batch to Cloudflare Workers AI.');
+          for (let i = batchStart; i < Math.min(frameCount, batchStart + 3); i++) {
+            const framePath = framePrefix + '-' + String(i + 1).padStart(3, '0') + '.jpg';
+            if (!existsSync(framePath)) continue;
+            const timestamp = Math.min(clipDuration, i * frameInterval);
+            const fallbackItems = await runCloudflareVisionOcr(
+              framePath, timestamp, clipDuration, cloudflare.accountId, cloudflare.apiToken
+            );
+            localItems.push(...fallbackItems);
+          }
+          models.push('@cf/moondream/moondream3.1-9B-A2B (429 fallback)');
+          continue;
+        }
+        throw new Error('Groq Vision OCR HTTP ' + visionResponse.status + ': ' + groqErrorBody);
       }
       const visionData = await visionResponse.json() as {
         choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
@@ -1439,7 +1518,8 @@ async function processExtractionJob(
   fileSize: number,
   mimeType: string,
   provider: 'free-auto' | 'groq' | 'gemini',
-  apiKey: string
+  apiKey: string,
+  cloudflare?: { accountId: string; apiToken: string }
 ): Promise<void> {
   const temporaryChunks: string[] = [];
   const allVerifiedItems: OriginalScriptItem[] = [];
@@ -1528,7 +1608,7 @@ async function processExtractionJob(
             if (uploadedChunk?.name) await deleteGeminiFile(uploadedChunk.name, apiKey);
           }
         } else {
-          const extraction = await startFreeOriginalExtraction(chunkPath, clipStart, clipDuration, apiKey);
+          const extraction = await startFreeOriginalExtraction(chunkPath, clipStart, clipDuration, apiKey, cloudflare);
           chunkItems = extraction.items;
           usedModel = extraction.model;
         }
@@ -1625,11 +1705,14 @@ app.get('/api/health', (_req: Request, res: Response) => {
 app.get('/api/ai/status', (_req: Request, res: Response) => {
   res.json({
     success: true,
-    provider: process.env.GROQ_API_KEY ? 'Groq Free AI' : 'Google Gemini',
-    configured: Boolean(process.env.GROQ_API_KEY || process.env.GEMINI_API_KEY),
+    provider: process.env.GROQ_API_KEY ? 'Groq + Cloudflare Workers AI fallback' :
+      (process.env.CLOUDFLARE_API_TOKEN ? 'Cloudflare Workers AI' : 'Google Gemini'),
+    configured: Boolean(process.env.GROQ_API_KEY || process.env.CLOUDFLARE_API_TOKEN || process.env.GEMINI_API_KEY),
     extractionProviders: {
-      freeAuto: Boolean(process.env.GROQ_API_KEY),
+      freeAuto: Boolean(process.env.GROQ_API_KEY ||
+        (process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_API_TOKEN)),
       groq: Boolean(process.env.GROQ_API_KEY),
+      cloudflareWorkersAi: Boolean(process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_API_TOKEN),
       gemini: Boolean(process.env.GEMINI_API_KEY)
     },
     model: process.env.GROQ_TRANSCRIPTION_MODEL || 'whisper-large-v3-turbo',
@@ -2041,29 +2124,34 @@ app.post(
       return;
     }
     let provider = requestedProvider as 'free-auto' | 'groq' | 'gemini';
+    const cloudflareAccountId = process.env.CLOUDFLARE_ACCOUNT_ID || '';
+    const cloudflareApiToken = process.env.CLOUDFLARE_API_TOKEN || '';
+    const cloudflareConfigured = /^[a-f0-9]{32}$/i.test(cloudflareAccountId) &&
+      isValidProviderApiKey(cloudflareApiToken);
     let apiKey = provider === 'gemini'
       ? process.env.GEMINI_API_KEY
       : process.env.GROQ_API_KEY;
 
-    // Free Auto must remain usable when a stale/malformed Groq secret is present.
-    // Fall back to the already-configured Gemini credential without exposing it.
-    if (provider === 'free-auto' && !isValidProviderApiKey(apiKey) &&
+    if (provider === 'free-auto' && !isValidProviderApiKey(apiKey) && cloudflareConfigured) {
+      apiKey = '';
+      console.log('Free Auto extraction: Cloudflare Workers AI is configured as the vision fallback.');
+    } else if (provider === 'free-auto' && !isValidProviderApiKey(apiKey) &&
         isValidProviderApiKey(process.env.GEMINI_API_KEY)) {
-      console.warn('Free Auto extraction: Groq credential unavailable or malformed; falling back to Gemini.');
+      console.warn('Free Auto extraction: Groq credential unavailable; falling back to Gemini.');
       provider = 'gemini';
       apiKey = process.env.GEMINI_API_KEY;
     }
 
-    if (!apiKey) {
+    if (!apiKey && !(provider === 'free-auto' && cloudflareConfigured)) {
       res.status(503).json({
         success: false,
         error: provider === 'gemini'
-          ? 'GEMINI_API_KEY မရှိပါ။ Gemini Provider ကိုရွေးပါ သို့မဟုတ် Free Auto အတွက် GROQ_API_KEY ထည့်ပါ။'
-          : 'GROQ_API_KEY မရှိသေးပါ။ Render Backend Environment မှာ Groq API Key ထည့်ရန်လိုပါတယ်။'
+          ? 'GEMINI_API_KEY မရှိပါ။'
+          : 'GROQ_API_KEY မရှိပါ။ Free Auto အတွက် GROQ_API_KEY သို့မဟုတ် CLOUDFLARE_ACCOUNT_ID နှင့် CLOUDFLARE_API_TOKEN ထည့်ပါ။'
       });
       return;
     }
-    if (!isValidProviderApiKey(apiKey)) {
+    if (apiKey && !isValidProviderApiKey(apiKey)) {
       console.error('Rejected malformed extraction API credential: provider=' + provider +
         ', length=' + apiKey.length + ', printableAscii=' + /^[\x21-\x7E]+$/.test(apiKey));
       res.status(503).json({
@@ -2164,7 +2252,8 @@ app.post(
         fileSize,
         mimeType,
         provider,
-        apiKey
+        apiKey || '',
+        cloudflareConfigured ? { accountId: cloudflareAccountId, apiToken: cloudflareApiToken } : undefined
       );
 
       res.status(202).json({
