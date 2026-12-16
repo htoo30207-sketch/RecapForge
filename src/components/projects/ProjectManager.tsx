@@ -358,7 +358,7 @@ export default function ProjectManager({
       const savedFile = await loadProjectVideo(project.id);
       if (!savedFile) {
         setVideo(null);
-        setVideoImportStage('သိမ်းထားတဲ့ Video ဖိုင် မတွေ့ပါ။ Upload နေရာမှာ Video ကို ပြန်ရွေးပါ။');
+        setError('ဒီ Browser မှာ သိမ်းထားတဲ့ Video ဖိုင် မတွေ့ပါ။ Project ထဲက Upload နေရာမှာ Video ကို ပြန်ရွေးပါ။');
         return;
       }
 
