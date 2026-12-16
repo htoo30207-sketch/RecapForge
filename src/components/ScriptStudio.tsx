@@ -841,7 +841,7 @@ export default function ScriptStudio({
       }
 
       setImportedTranslations(next);
-      const mapped = applyTranslationsToSceneScripts(next, detectedScenes);
+      const mapped = applyTranslationsToSceneScripts(next, detectedScenes, items);
       setMessage(`အလိုအလျောက်ဘာသာပြန်ပြီးပါပြီ။ ${Object.keys(next).length} / ${items.length} ခု၊ Scene ထဲ ${mapped.applied} ခု သိမ်းပြီးပါပြီ။`);
       await generateOpeningHookAutomatically(items, next);
     } catch (error) {
