@@ -2067,21 +2067,25 @@ async function generateGeminiTtsWav(text: string, voice: string, rate: number, p
   const pitchText = pitch === 0 ? 'natural pitch' : pitch < 0 ? 'slightly lower pitch (' + pitch + ' semitones)' : 'slightly higher pitch (' + pitch + ' semitones)';
   const style = 'Speak clearly in natural spoken Burmese (Myanmar language), with ' + pace + ', ' + pitchText + ', and ' + volume + '% vocal intensity. Read the Burmese text exactly; do not translate, summarize, or add words.';
 
-  const response = await fetch(GEMINI_BASE + '/interactions', {
+  // Gemini 3.8 Flash TTS supports GenerateContent, not the Interactions API.
+  // Keep the existing Gemini API key integration and request a complete WAV response.
+  const response = await fetch(GEMINI_BASE + '/models/' + GEMINI_TTS_MODEL + ':generateContent', {
     method: 'POST',
     headers: { 'x-goog-api-key': apiKey, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      model: GEMINI_TTS_MODEL,
-      input: [{
-        type: 'user_input',
-        content: [{
-          type: 'text',
+      contents: [{
+        role: 'user',
+        parts: [{
           text,
-          annotations: [{ type: 'speech_metadata', style }]
+          speechMetadata: { style }
         }]
       }],
-      response_format: { type: 'audio' },
-      generation_config: { speech_config: [{ voice }] }
+      generationConfig: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } }
+        }
+      }
     })
   });
 
@@ -2089,12 +2093,14 @@ async function generateGeminiTtsWav(text: string, voice: string, rate: number, p
   if (!response.ok) {
     throw new Error('Gemini TTS API အမှား: ' + String(data?.error?.message || ('Gemini API returned HTTP ' + response.status)).slice(0, 400));
   }
-  const audioPart = (data?.steps || [])
-    .filter((step: any) => step?.type === 'model_output')
-    .flatMap((step: any) => Array.isArray(step?.content) ? step.content : [])
-    .find((part: any) => part?.type === 'audio' && typeof part?.data === 'string');
-  if (!audioPart?.data) throw new Error('Gemini TTS မှ WAV အသံဒေတာ မရရှိပါ။');
-  return Buffer.from(audioPart.data, 'base64');
+  const audioPart = (data?.candidates || [])
+    .flatMap((candidate: any) => Array.isArray(candidate?.content?.parts) ? candidate.content.parts : [])
+    .find((part: any) => typeof part?.inlineData?.data === 'string' && String(part?.inlineData?.mimeType || '').startsWith('audio/'));
+  if (!audioPart?.inlineData?.data) {
+    const reason = data?.promptFeedback?.blockReason || data?.candidates?.[0]?.finishReason;
+    throw new Error('Gemini TTS မှ WAV အသံဒေတာ မရရှိပါ။' + (reason ? ' (' + reason + ')' : ''));
+  }
+  return Buffer.from(audioPart.inlineData.data, 'base64');
 }
 
 function extractPcmFromWav(wav: Buffer): Buffer {
