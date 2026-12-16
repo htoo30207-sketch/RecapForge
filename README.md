@@ -30,10 +30,30 @@ Script Studio translations, Original Script items, and Scene Detector data are a
 
 ## Myanmar voice generation
 
-The authenticated `POST /api/voice/generate` endpoint uses the `node-edge-tts` Node package and Microsoft Edge Read Aloud to return an MP3 stream for `my-MM-ThihaNeural` and `my-MM-NilarNeural`. It accepts `voice`, `rate`, `pitch`, `volume`, and Burmese `text`, and limits each request to 12,000 characters. Long scripts are split into smaller sentence-based synthesis requests and concatenated into one MP3 response. Voice Studio can play the returned audio and download the MP3.
+The authenticated `POST /api/voice/generate` endpoint returns an MP3 for six voices:
 
-Important: this is an unofficial integration with the Edge Read Aloud service, not the Azure Speech API. It has no guaranteed uptime, quota, or free-use entitlement. The service may rate-limit, block, or change its protocol. The first deployment must be tested with both Myanmar voices before relying on it for production. If the provider rejects a request, the app reports an error rather than pretending an audio file was created.
+- `my-MM-ThihaNeural` (Thiha) and `my-MM-NilarNeural` (Nilar) continue using the existing Microsoft Edge Read Aloud integration. Their provider path is kept separate from Gemini and their existing voice IDs remain unchanged.
+- `Charon`, `Kore`, `Fenrir`, and `Puck` use Google Cloud Vertex AI Gemini 3.8 Flash TTS (`gemini-3.8-flash-tts`). Gemini returns 24 kHz mono PCM WAV; the backend combines chunk audio and uses FFmpeg/libmp3lame to create a 192 kbps MP3.
 
+### Enable Gemini TTS on Render
+
+Gemini 3.8 Flash TTS is called through Vertex AI with Google Cloud OAuth credentials; the existing `GEMINI_API_KEY` alone is not sufficient for this model. In the Google Cloud project:
+
+1. Enable the Vertex AI API.
+2. Create a service account and grant it the Vertex AI User role (`roles/aiplatform.user`).
+3. Create a JSON key for that service account and store the entire JSON securely as a Render environment variable. Never commit it to GitHub or paste it into chat.
+
+Set these backend environment variables on Render:
+
+- `GOOGLE_SERVICE_ACCOUNT_JSON`: the complete service-account JSON contents (or its base64-encoded contents).
+- `GOOGLE_CLOUD_PROJECT`: the Google Cloud project ID. This can be omitted if the service-account JSON includes `project_id`.
+- `GOOGLE_TTS_LOCATION`: optional; `us` by default. Supported values are `us`, `eu`, and `global`.
+
+The backend obtains and caches short-lived OAuth access tokens using the service-account key. The key remains server-side. The authenticated `GET /api/voice/status` endpoint reports whether the Gemini configuration is present without exposing credential values. After setting variables, redeploy the Render backend and check that endpoint. Then generate a short Burmese test with each of the four Gemini voices and verify the returned MP3 by listening to it.
+
+The Gemini endpoint splits long scripts into small requests, joins their PCM audio, and converts the result to MP3. Voice rate, pitch, and intensity are sent as natural-language speech direction; Gemini may interpret these approximately rather than as exact numeric prosody controls. The service requires an active Google Cloud project with Vertex AI access and may incur Google Cloud charges. If credentials or permissions are missing, the API returns a clear error rather than falling back silently to another voice.
+
+The Edge Read Aloud integration is unofficial, not the Azure Speech API, and has no guaranteed uptime, quota, or free-use entitlement. Thiha and Nilar remain on their original Edge TTS route.
 
 ## Approved recap script styles
 
