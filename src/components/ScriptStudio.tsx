@@ -599,7 +599,7 @@ export default function ScriptStudio({
     setScripts(nextScripts);
   }
 
-  function applyTranslationsToSceneScripts(translations: Record<string, string>, sourceScenes: SceneItem[] = validScenes, sourceItems: OriginalScriptItem[] = originalItems) {
+  function applyTranslationsToSceneScripts(translations: Record<string, string>, sourceScenes: SceneItem[] = validScenes, sourceItems: OriginalScriptItem[] = originalItems, replaceExisting = false) {
     if (!project || !sourceScenes.length) return { applied: 0, skipped: sourceItems.length };
     const grouped = new Map<string, Array<{ start: number; text: string }>>();
     let skipped = 0;
@@ -611,7 +611,11 @@ export default function ScriptStudio({
       if (matches.length !== 1) { skipped += 1; continue; }
       const entries = grouped.get(matches[0].id) || []; entries.push({ start: original.start, text: translated.trim() }); grouped.set(matches[0].id, entries);
     }
-    const nextScripts = { ...scripts }; let applied = 0;
+    // A fresh Gemini import replaces stale generated text instead of appending duplicates.
+    const nextScripts = replaceExisting
+      ? Object.fromEntries(sourceScenes.map((scene) => [scene.id, '']))
+      : { ...scripts };
+    let applied = 0;
     for (const [sceneId, entries] of grouped) {
       const existing = (nextScripts[sceneId] || '').split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
       const known = new Set(existing);
@@ -710,7 +714,8 @@ export default function ScriptStudio({
           'ဘာသာမပြန်မီ originalItems အားလုံးကို အစဉ်လိုက်ဖတ်ပြီး ဇာတ်ကောင်များ၊ ဖြစ်ရပ်အစဉ်၊ အကြောင်းရင်း၊ အကျိုးဆက်၊ Dialogue နှင့် System Prompt တို့ကို ခွဲခြားနားလည်ပါ။',
           'translations ထဲတွင် ID တစ်ခုချင်းစီကို သီးခြားထုတ်ပါ။ ID များကို ပေါင်းခြင်း၊ ခွဲခြင်း၊ ကျော်ခြင်း၊ အစဉ်ပြောင်းခြင်း မလုပ်ပါနှင့်။ ရှေ့နောက် ID များ၏ context ကို အသုံးပြုပြီး စကားဆက်၊ ဝါကျဖွဲ့စည်းပုံနှင့် နာမ်စားများကို ညီညွတ်စွာ ချိတ်ဆက်ပါ။ အခြား ID ၏ သီးခြားဖြစ်ရပ် သို့မဟုတ် Dialogue ကို လက်ရှိ ID ထဲသို့ မရွှေ့ပါနှင့်။',
           'မူရင်း originalText ပါ အချက်အလက်ကို မပြောင်းပါနှင့်။ မူရင်းတွင် မပါသော အဖြစ်အပျက်၊ အမည်၊ ဆက်ဆံရေး၊ အကြောင်းရင်းနှင့် ရလဒ်အသစ်များကို မတီထွင်ပါနှင့်။',
-          'မူရင်းစာသားထဲတွင် 宿主 ပါလာပါက အခြေအနေနှင့် ကိုက်ညီသလို ဇာတ်လိုက် (သို့မဟုတ်) သူ ဟု သဘာဝကျကျ သုံးပါ။ အခြားအဓိပ္ပာယ်ရှိသည့်နေရာတွင် အတင်းအကျပ် မပြောင်းပါနှင့်။',
+          'မူရင်းစာသားထဲတွင် 宿主 ပါလာပါက System က ရွေးချယ်ထားသော ဇာတ်လမ်း၏ အဓိကလူကို ရည်ညွှန်းသည့်အခါ ဇာတ်လိုက် သို့မဟုတ် သူ ဟုသာ သဘာဝကျကျ သုံးပါ။ ကိုယ်ပွား ဟု မပြန်ပါနှင့်။',
+          'System ကြေညာချက်များကို မူရင်းအဓိပ္ပာယ်အတိုင်း တိုက်ရိုက်ထိန်းပါ။ မူရင်းတစ်ကြောင်းချင်းစီအတွက် translations တစ်ခုစီသာ ရေးပြီး ဇာတ်ကြောင်းရှည်တစ်ခုထဲသို့ အချက်အလက်များကို မရွှေ့ပါနှင့်။',
           'Narrator စကား၊ ဇာတ်ကောင်၏ တိုက်ရိုက် Dialogue နှင့် System Prompt တို့ကို ရှင်းလင်းစွာ ခွဲခြားထိန်းသိမ်းပါ။ Dialogue ကို Narration အဖြစ်၊ System စာသားကို Narrator စကားအဖြစ် မပြောင်းပါနှင့်။',
           'မူရင်းဖြစ်ရပ်အစဉ်၊ အကြောင်းရင်းနှင့် အကျိုးဆက်ကို မပြောင်းဘဲ သဘာဝကျသော မြန်မာစကားပြောဟန်ဖြင့် ပြန်လည်ဖွဲ့စည်းပါ။ သည်၊ ၏၊ ၍ ကဲ့သို့ စာပေဆန်သော အသုံးများကို ရှောင်ပါ။',
         ]
@@ -838,7 +843,7 @@ export default function ScriptStudio({
     }
     setProjectStorageItem(`recapforge-translations-${project.id}`, JSON.stringify(next));
     setImportedTranslations(next);
-    const mapped = applyTranslationsToSceneScripts(next, validScenes, originalItems);
+    const mapped = applyTranslationsToSceneScripts(next, validScenes, originalItems, true);
     if (typeof hookText === 'string' && hookText.trim()) {
       setProjectStorageItem(recapStorageKey, JSON.stringify({ hookScript: hookText.trim(), provider: 'gemini-import' }));
       setGeneratedHookScript(hookText.trim());
@@ -1233,6 +1238,34 @@ export default function ScriptStudio({
             <FileText size={17} /> Import Gemini Burmese JSON + Hook
           </button>
         </div>
+
+        {originalItems.length > 0 && Object.keys(importedTranslations).length > 0 && (
+          <div className="panel" style={{ marginTop: '20px' }}>
+            <div className="section-heading">
+              <div>
+                <h2>Burmese Translation Items</h2>
+                <p>{originalItems.filter((item) => Boolean(importedTranslations[item.id]?.trim())).length} / {originalItems.length} Original IDs</p>
+              </div>
+              <FileText size={20} />
+            </div>
+            <div className="scene-list">
+              {originalItems.map((item, index) => (
+                <div className="panel" key={item.id} style={{ marginBottom: '10px' }}>
+                  <div className="section-heading">
+                    <div>
+                      <strong>Translation {String(index + 1).padStart(2, '0')}</strong>
+                      <p>{formatTime(item.start)} – {formatTime(item.end)}</p>
+                    </div>
+                    <small>{item.id}</small>
+                  </div>
+                  <p style={{ whiteSpace: 'pre-wrap', lineHeight: 1.8, marginBottom: 0 }}>
+                    {importedTranslations[item.id] || 'ဘာသာပြန်စာသား မရှိသေးပါ။'}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="section-heading" style={{ marginTop: '20px' }}>
           <div>
