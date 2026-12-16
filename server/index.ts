@@ -1330,7 +1330,8 @@ async function startFreeOriginalExtraction(
       '-frames:v', String(frameCount), '-q:v', '5', framePrefix + '-%03d.jpg'
     ]);
     const visionModel = process.env.GROQ_VISION_MODEL || 'meta-llama/llama-4-scout-17b-16e-instruct';
-    for (let batchStart = 0; batchStart < frameCount; batchStart += 5) {
+    // The configured Groq vision model accepts at most 3 images per request.
+    for (let batchStart = 0; batchStart < frameCount; batchStart += 3) {
       const content: Array<Record<string, unknown>> = [{
         type: 'text',
         text: [
@@ -1339,7 +1340,7 @@ async function startFreeOriginalExtraction(
           'Do not translate, summarize, infer, repair, or guess. Omit every partially hidden, blurry, clipped, or uncertain line. Prefer subtitle for dialogue captions and on_screen_text for other visible source text. Do not describe the scene. Return {"items":[]} if none are clearly readable.'
         ].join('\\n')
       }];
-      for (let i = batchStart; i < Math.min(frameCount, batchStart + 5); i++) {
+      for (let i = batchStart; i < Math.min(frameCount, batchStart + 3); i++) {
         const framePath = framePrefix + '-' + String(i + 1).padStart(3, '0') + '.jpg';
         if (!existsSync(framePath)) continue;
         const frameBytes = readFileSync(framePath);
