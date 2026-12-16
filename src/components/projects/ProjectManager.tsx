@@ -295,7 +295,7 @@ export default function ProjectManager({
 
     try {
       if (!targetProject) {
-        const baseName = file.name.replace(/\\.[^.]+$/, '').trim() || 'Movie Recap';
+        const baseName = file.name.replace(/\.[^.]+$/, '').trim() || 'Movie Recap';
         targetProject = await projectService.create({
           name: baseName.slice(0, 100),
           description: 'Automatically created from uploaded movie video.'
