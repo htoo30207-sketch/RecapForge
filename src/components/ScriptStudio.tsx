@@ -649,16 +649,24 @@ export default function ScriptStudio({
     let skipped = 0;
     for (const original of sourceItems) {
       const translated = translations[original.id];
-      if (!translated || typeof original.start !== 'number' || typeof original.end !== 'number' || original.end <= original.start) { if (translated) skipped += 1; continue; }
-      // Assign each complete source line to the scene containing its start timestamp. This preserves lines that naturally cross a detected scene boundary without splitting or rewriting the translation.
+      if (!translated?.trim() || typeof original.start !== 'number' || !Number.isFinite(original.start)) { if (translated) skipped += 1; continue; }
+      // Use the verified start timestamp as the anchor. A line may cross a scene boundary; keep it whole in the scene where it begins.
       const matches = sourceScenes.filter(scene => original.start! >= scene.start && original.start! < scene.end);
       if (matches.length !== 1) { skipped += 1; continue; }
-      const entries = grouped.get(matches[0].id) || []; entries.push({ start: original.start, text: translated }); grouped.set(matches[0].id, entries);
+      const entries = grouped.get(matches[0].id) || []; entries.push({ start: original.start, text: translated.trim() }); grouped.set(matches[0].id, entries);
     }
     const nextScripts = { ...scripts }; let applied = 0;
     for (const [sceneId, entries] of grouped) {
-      if ((nextScripts[sceneId] || '').trim()) continue;
-      nextScripts[sceneId] = entries.sort((x,y) => x.start-y.start).map(x => x.text).join('\n'); applied += entries.length;
+      const existing = (nextScripts[sceneId] || '').split(/\\r?\\n/u).map(line => line.trim()).filter(Boolean);
+      const known = new Set(existing);
+      const additions = entries.sort((x,y) => x.start-y.start).map(entry => entry.text).filter(line => {
+        if (known.has(line)) return false;
+        known.add(line);
+        return true;
+      });
+      if (!additions.length) continue;
+      nextScripts[sceneId] = [...existing, ...additions].join('\\n');
+      applied += additions.length;
     }
     if (applied) persistScripts(nextScripts, sourceScenes);
     return { applied, skipped };
