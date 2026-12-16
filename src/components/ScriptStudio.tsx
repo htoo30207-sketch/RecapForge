@@ -9,6 +9,7 @@ import {
   FileText,
   Sparkles,
   Download,
+  Copy,
 } from 'lucide-react';
 
 import type { RecapProject } from '../types/project';
@@ -390,17 +391,12 @@ export default function ScriptStudio({
   const [loading, setLoading] = useState(false);
   const [projectDataReady, setProjectDataReady] = useState(false);
   const [extracting, setExtracting] = useState(false);
-  const [translating, setTranslating] = useState(false);
-  const [translationProgress, setTranslationProgress] = useState(0);
   const autoStartedProjectRef = useRef<string | null>(null);
-  const autoTranslationStartedProjectRef = useRef<string | null>(null);
   const [extractionStatus, setExtractionStatus] = useState('');
   const [extractionProgress, setExtractionProgress] = useState(0);
   const [extractionStage, setExtractionStage] = useState('');
   const [generatedHookScript, setGeneratedHookScript] = useState('');
   const [translationJson, setTranslationJson] = useState('');
-  const [hookGenerating, setHookGenerating] = useState(false);
-  const hookGenerationStartedProjectRef = useRef<string | null>(null);
   const extractionProvider = 'cloudflare';
 
   useEffect(() => {
@@ -410,9 +406,9 @@ export default function ScriptStudio({
       hookText: generatedHookScript,
       mainStoryReady: true,
       extracting,
-      generatingRecap: hookGenerating,
+      generatingRecap: false,
     });
-  }, [onWorkflowStatusChange, originalItems.length, generatedHookScript, extracting, hookGenerating]);
+  }, [onWorkflowStatusChange, originalItems.length, generatedHookScript, extracting]);
 
   const sceneStorageKey = project
     ? `recapforge-scenes-${project.id}`
@@ -583,47 +579,6 @@ export default function ScriptStudio({
     void extractOriginalScript();
   }, [autoStartExtraction, project?.id, video?.file, projectDataReady, loading, extracting, originalItems.length]);
 
-  useEffect(() => {
-    if (
-      !project ||
-      !projectDataReady ||
-      loading ||
-      translating ||
-      !originalItems.length ||
-      autoTranslationStartedProjectRef.current === project.id
-    ) {
-      return;
-    }
-
-    let saved: Record<string, string> = {};
-    try {
-      const raw = getProjectStorageItem(`recapforge-translations-${project.id}`);
-      const parsed = raw ? JSON.parse(raw) : {};
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        saved = parsed as Record<string, string>;
-      }
-    } catch {
-      saved = {};
-    }
-    const hasMissing = originalItems.some((item) => !(
-      typeof saved[item.id] === 'string' && saved[item.id].trim()
-    ));
-    if (!hasMissing) {
-      setImportedTranslations(saved);
-      applyTranslationsToSceneScripts(saved);
-      if (originalItems.length && !generatedHookScript.trim()) {
-        void generateOpeningHookAutomatically(originalItems, saved).catch((error) => {
-          console.error('Automatic Opening Hook retry failed:', error);
-          setMessage(error instanceof Error ? error.message : 'Opening Hook ထုတ်လုပ်မှု မအောင်မြင်ပါ။');
-        });
-      }
-      return;
-    }
-
-    autoTranslationStartedProjectRef.current = project.id;
-    void translateOriginalScriptAutomatically(originalItems).catch((error) => {
-      console.error('Automatic Burmese translation retry failed:', error);
-    });
   }, [project?.id, projectDataReady, loading, translating, originalItems, generatedHookScript, validScenes.length]);
 
   function updateScript(sceneId: string, text: string) {
@@ -675,22 +630,6 @@ export default function ScriptStudio({
     return { applied, skipped };
   }
 
-  async function generateOpeningHookAutomatically(items: OriginalScriptItem[], translations: Record<string, string>) {
-    // The ref is the synchronous lock. Do not use React state here: after a re-extraction,
-    // setGeneratedHookScript('') is not visible until the next render and can suppress the new Hook.
-    if (!project || !recapStorageKey || hookGenerationStartedProjectRef.current === project.id) return;
-    try { const cached = getProjectStorageItem(recapStorageKey); const parsed = cached ? JSON.parse(cached) : null; if (typeof parsed?.hookScript === 'string' && parsed.hookScript.trim()) { setGeneratedHookScript(parsed.hookScript); return; } } catch { /* regenerate if cached hook is unreadable */ }
-    const translatedItems = items.filter(item => translations[item.id]?.trim()).map(item => ({ id: item.id, text: translations[item.id] }));
-    if (!translatedItems.length) return;
-    hookGenerationStartedProjectRef.current = project.id; setHookGenerating(true);
-    try {
-      const response = await fetch(`${API_URL}/api/ai/generate-opening-hook`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ items: translatedItems, scriptStyle, voiceTone, hookDuration: 10 }), signal: AbortSignal.timeout(180000) });
-      const payload = await readResponse(response);
-      if (!response.ok || payload.success !== true || typeof payload.hookScript !== 'string' || !payload.hookScript.trim()) throw new Error(payload.error || `Opening Hook ထုတ်လုပ်မှု မအောင်မြင်ပါ။ HTTP ${response.status}`);
-      const hook = payload.hookScript.trim(); setProjectStorageItem(recapStorageKey, JSON.stringify({ hookScript: hook, provider: 'cloudflare-workers-ai' })); setGeneratedHookScript(hook); setMessage('Opening Hook ကို အလိုအလျောက် ထုတ်လုပ်ပြီး သိမ်းပြီးပါပြီ။');
-    } catch (error) { hookGenerationStartedProjectRef.current = null; throw error; } finally { setHookGenerating(false); }
-  }
-
   function saveOriginalItems(items: OriginalScriptItem[]) {
     if (!project || !originalStorageKey) return;
 
@@ -740,11 +679,7 @@ export default function ScriptStudio({
     URL.revokeObjectURL(url);
   }
 
-  function downloadChatGPTTranslationPack() {
-    if (!originalItems.length) {
-      setMessage('ChatGPT အတွက် ထုတ်ယူရန် Original Script မရှိသေးပါ။');
-      return;
-    }
+  function buildChatGPTTranslationPrompt(): string {
     const payload = {
       project: project?.name || 'RecapForge',
       scriptStyle,
@@ -756,30 +691,57 @@ export default function ScriptStudio({
         originalText: item.text,
       })),
       requiredOutput: {
-        translations: [{ id: 'မူရင်း ID အတိုင်း', text: 'မြန်မာဘာသာပြန်' }],
+        translations: originalItems.map((item) => ({ id: item.id, text: 'မြန်မာဘာသာပြန်' })),
         openingHook: { text: 'မြန်မာဘာသာဖြင့် သီးခြား Opening Hook' },
       },
     };
-    const prompt = [
+    return [
       'သင်သည် မြန်မာ Movie Recap ဘာသာပြန်ပညာရှင်ဖြစ်သည်။',
-      'အောက်ပါ Original Script ကို သဘာဝကျသော မြန်မာစကားပြောဟန်ဖြင့် တိကျစွာ ဘာသာပြန်ပါ။',
+      'အောက်ပါ Original Script အားလုံးကို သဘာဝကျသော မြန်မာစကားပြောဟန်ဖြင့် တိကျစွာ ဘာသာပြန်ပါ။',
       'အဓိပ္ပာယ်၊ ဖြစ်ရပ်အစဉ်၊ အမည်၊ အရေအတွက်၊ အငြင်း၊ အကြောင်းရင်းနှင့် ရလဒ်ကို မပြောင်းပါနှင့်။ မူရင်းတွင်မပါသော အချက်အလက် မတီထွင်ပါနှင့်။',
       'ID၊ အစဉ်၊ Timestamp များကို မပြောင်းပါနှင့်။ Original Script စာသားကို မပြင်ပါနှင့်။',
       'မြန်မာစကားပြောဟန် SOV ဖြင့် ရေးပါ။ စာပေဆန်သော သည်၊ ၏၊ ၍ အသုံးများကို ရှောင်ပါ။',
       'မြန်မာစာသားသာ အသုံးပြုပါ။ ASCII အင်္ဂလိပ်အက္ခရာနှင့် ASCII ဂဏန်း မသုံးပါနှင့်။',
-      'Opening Hook ကို Main Story ဘာသာပြန်များနှင့် သီးခြားထုတ်ပါ။ မူရင်းအချက်အလက်ကိုသာ အသုံးပြုပြီး စိတ်ဝင်စားဖွယ် အဖွင့်စာသား ၁-၂ ကြောင်းရေးပါ။',
-      'အဖြေကို JSON သာ ပြန်ပေးပါ။ Markdown code fence မထည့်ပါနှင့်။',
-      'JSON ပုံစံမှာ {"translations":[{"id":"မူရင်း ID","text":"မြန်မာဘာသာပြန်"}],"openingHook":{"text":"မြန်မာ Opening Hook"}} ဖြစ်ရမည်။',
-      'translations ထဲတွင် မူရင်း ID တစ်ခုစီအတွက် တစ်ခုစီပါရမည်။ မူရင်း ID အစဉ်အတိုင်းထားပါ။ openingHook ကို translations ထဲ မထည့်ပါနှင့်။',
-      '',
+      'Opening Hook ကို Main Story ဘာသာပြန်များနှင့် သီးခြားထုတ်ပါ။ မူရင်းအချက်အလက်ကိုသာ အသုံးပြု၍ စိတ်ဝင်စားဖွယ် အဖွင့် ၁-၂ ကြောင်းရေးပါ။',
+      'မူရင်း Original Script item တစ်ခုချင်းစီအတွက် translations ထဲတွင် ID တူညီစွာ တစ်ခုစီ ထည့်ပါ။ တစ်ခုမျှ မချန်ပါနှင့်။',
+      'အဖြေကို JSON သာ ပြန်ပေးပါ။ Markdown code fence သို့မဟုတ် အခြားရှင်းလင်းချက် မထည့်ပါနှင့်။',
+      'JSON ပုံစံ: {"translations":[{"id":"မူရင်း ID","text":"မြန်မာဘာသာပြန်"}],"openingHook":{"text":"မြန်မာ Opening Hook"}}',
       'SOURCE DATA:',
       JSON.stringify(payload, null, 2),
-    ].join('\n');
-    const blob = new Blob([prompt], { type: 'text/plain;charset=utf-8' });
+    ].join('\\n');
+  }
+
+  async function copyChatGPTTranslationPrompt() {
+    if (!originalItems.length) { setMessage('Copy လုပ်ရန် Original Script မရှိသေးပါ။'); return; }
+    try {
+      await navigator.clipboard.writeText(buildChatGPTTranslationPrompt());
+      setMessage('Original Script၊ Timestamp၊ ID နဲ့ Hook Prompt ကို Copy လုပ်ပြီးပါပြီ။ ChatGPT ထဲ Paste လုပ်ပါ။');
+    } catch {
+      setMessage('Clipboard Copy မအောင်မြင်ပါ။ Download ခလုတ်ကို အသုံးပြုပါ။');
+    }
+  }
+
+  async function copyOriginalScriptText() {
+    if (!originalItems.length) { setMessage('Copy လုပ်ရန် Original Script မရှိသေးပါ။'); return; }
+    const content = originalItems.map((item) => {
+      const time = typeof item.start === 'number' ? '[' + formatTime(item.start) + (typeof item.end === 'number' ? ' - ' + formatTime(item.end) : '') + '] ' : '';
+      return item.id + ' ' + time + item.text;
+    }).join('\\n');
+    try {
+      await navigator.clipboard.writeText(content);
+      setMessage('Original Script ' + originalItems.length + ' ခုကို Copy လုပ်ပြီးပါပြီ။');
+    } catch {
+      setMessage('Copy မအောင်မြင်ပါ။ Download Original Script TXT ကို သုံးပါ။');
+    }
+  }
+
+  function downloadChatGPTTranslationPack() {
+    if (!originalItems.length) { setMessage('ChatGPT အတွက် ထုတ်ယူရန် Original Script မရှိသေးပါ။'); return; }
+    const blob = new Blob([buildChatGPTTranslationPrompt()], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
-    anchor.download = `${project?.name || 'recapforge'}-chatgpt-translation-prompt.txt`;
+    anchor.download = (project?.name || 'recapforge') + '-chatgpt-translation-prompt.txt';
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
@@ -870,95 +832,6 @@ export default function ScriptStudio({
     } catch (error) {
       console.error('Scene reload failed:', error);
       setMessage('Scene ပြန်ဖတ်ရာမှာ အမှားဖြစ်နေပါတယ်။');
-    }
-  }
-
-  async function translateOriginalScriptAutomatically(items: OriginalScriptItem[], detectedScenes: SceneItem[] = validScenes) {
-    if (!project || !items.length || translating) return;
-    autoTranslationStartedProjectRef.current = project.id;
-    setTranslating(true);
-    setTranslationProgress(0);
-    setMessage('Original Script ပြီးပါပြီ။ မြန်မာဘာသာသို့ အလိုအလျောက် ပြန်ဆိုနေပါတယ်။');
-
-    let savedTranslations: Record<string, string> = {};
-    try {
-      const saved = getProjectStorageItem(`recapforge-translations-${project.id}`);
-      const parsed = saved ? JSON.parse(saved) : {};
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        savedTranslations = Object.entries(parsed).reduce<Record<string, string>>((valid, [id, value]) => {
-          if (typeof value === 'string' && value.trim()) valid[id] = value;
-          return valid;
-        }, {});
-      }
-    } catch {
-      savedTranslations = {};
-    }
-    const next: Record<string, string> = { ...savedTranslations };
-    const pendingItems = items.filter((item) => !next[item.id]);
-    if (!pendingItems.length) {
-      setImportedTranslations(next); setTranslationProgress(100);
-      const mapped = applyTranslationsToSceneScripts(next, detectedScenes, items);
-      setMessage(`ဘာသာပြန်ပြီးပါပြီ။ Scene ထဲ ${mapped.applied} ခု အလိုအလျောက် သိမ်းပြီးပါပြီ။`);
-      await generateOpeningHookAutomatically(items, next); return;
-    }
-
-    const batchSize = 4;
-    const totalBatches = Math.ceil(pendingItems.length / batchSize);
-
-    try {
-      for (let offset = 0; offset < pendingItems.length; offset += batchSize) {
-        const batch = pendingItems.slice(offset, offset + batchSize);
-        const response = await fetch(`${API_URL}/api/ai/translate-original-script`, {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify({
-            items: batch.map((item) => ({ id: item.id, text: item.text })),
-            scriptStyle,
-            voiceTone,
-          }),
-          signal: AbortSignal.timeout(210000),
-        });
-        const payload = await readResponse(response);
-        if (!response.ok || payload.success !== true || !Array.isArray(payload.translations)) {
-          throw new Error(payload.error || `ဘာသာပြန် API မအောင်မြင်ပါ။ HTTP ${response.status}`);
-        }
-
-        const expectedIds = batch.map((item) => item.id);
-        const translated = payload.translations as Array<{ id?: unknown; text?: unknown }>;
-        if (
-          translated.length !== expectedIds.length ||
-          translated.some((entry, index) =>
-            entry?.id !== expectedIds[index] ||
-            typeof entry?.text !== 'string' ||
-            !entry.text.trim()
-          )
-        ) {
-          throw new Error('AI ဘာသာပြန်အဖြေမှာ ID မကိုက်ညီပါ။ ဒီအပိုင်းကို မသိမ်းထားပါ။');
-        }
-
-        translated.forEach((entry) => {
-          next[entry.id as string] = (entry.text as string).trim();
-        });
-        setProjectStorageItem(`recapforge-translations-${project.id}`, JSON.stringify(next));
-        const completed = Math.min(totalBatches, Math.floor(offset / batchSize) + 1);
-        setTranslationProgress(Math.round((completed / totalBatches) * 100));
-        setMessage(`မြန်မာဘာသာပြန်နေပါတယ်။ ${Math.min(Object.keys(next).length, items.length)} / ${items.length} ခု ပြီးပါပြီ။`);
-      }
-
-      setImportedTranslations(next);
-      const mapped = applyTranslationsToSceneScripts(next, detectedScenes, items);
-      setMessage(`အလိုအလျောက်ဘာသာပြန်ပြီးပါပြီ။ ${Object.keys(next).length} / ${items.length} ခု၊ Scene ထဲ ${mapped.applied} ခု သိမ်းပြီးပါပြီ။`);
-      await generateOpeningHookAutomatically(items, next);
-    } catch (error) {
-      setImportedTranslations(next);
-      setMessage(
-        (error instanceof Error ? error.message : 'အလိုအလျောက်ဘာသာပြန်မှု မအောင်မြင်ပါ။') +
-        ` ပြီးစီးထားသော ${Object.keys(next).length} ခုကို သိမ်းထားပြီး ကျန်တာကို ပြန်စနိုင်ပါတယ်။`
-      );
-      throw error;
-    } finally {
-      setTranslating(false);
     }
   }
 
@@ -1068,7 +941,7 @@ export default function ScriptStudio({
       setExtractionProgress(100);
       setExtractionStage('Original Script ထုတ်ယူမှု ပြီးဆုံးပါပြီ။');
 
-      await translateOriginalScriptAutomatically(items, detectedScenes);
+      setMessage(`Original Script ${items.length} ခု ထုတ်ယူပြီးပါပြီ။ ChatGPT အတွက် Copy လုပ်ပြီး မြန်မာဘာသာပြန်နိုင်ပါပြီ။`);
     } catch (error) {
       console.error('Original Script Extraction failed:', error);
 
@@ -1191,6 +1064,9 @@ export default function ScriptStudio({
               <Download size={17} />
               Download Original Script TXT
             </button>
+            <button className="primary-button" onClick={copyOriginalScriptText} style={{ width: '100%', marginTop: '8px' }}>
+              <Copy size={17} /> Copy Original Script
+            </button>
           )}
         </div>
 
@@ -1267,9 +1143,8 @@ export default function ScriptStudio({
 
         <div className="panel" style={{ marginTop: '22px' }}>
           <h3><Sparkles size={17} /> Opening Hook — Automatic</h3>
-          {hookGenerating ? <p className="setting-note">Cloudflare AI က Opening Hook ကို ထုတ်လုပ်နေပါတယ်...</p> :
-            generatedHookScript.trim() ? <p style={{ whiteSpace: 'pre-wrap', lineHeight: 1.8 }}>{generatedHookScript}</p> :
-            <p className="setting-note">ဘာသာပြန်ပြီးတာနဲ့ Hook ကို အလိုအလျောက် ထုတ်လုပ်ပြီး Project ထဲ သိမ်းပါမယ်။</p>}
+          {generatedHookScript.trim() ? <p style={{ whiteSpace: 'pre-wrap', lineHeight: 1.8 }}>{generatedHookScript}</p> :
+            <p className="setting-note">ChatGPT မှ Opening Hook ကို ပြန်ထည့်ပြီး Import လုပ်ပါ။</p>}
         </div>
 
         <div className="panel" style={{ marginTop: '22px' }}>
@@ -1281,39 +1156,17 @@ export default function ScriptStudio({
           <p>Script Style: <strong>{scriptStyle}</strong></p>
           <p>Voice Tone: <strong>{voiceTone}</strong></p>
 
-          <p className="setting-note">ChatGPT API ကို အဓိကအသုံးပြုပြီး Original Script ကို မြန်မာဘာသာပြန်ကာ Timestamp အလိုက် Scene ထဲ အလိုအလျောက် ထည့်သိမ်းပါမယ်။ API Key မရှိသေးလျှင် လက်ရှိ Cloudflare AI ကို fallback အဖြစ် ဆက်သုံးပါမယ်။</p>
-
-          {translating && (
-            <div className="setting-note" role="status" aria-live="polite" style={{ marginTop: '12px', padding: '12px', border: '1px solid var(--border-color, #444)', borderRadius: '10px' }}>
-              <strong>Automatic Burmese Translation</strong>
-              <p style={{ margin: '6px 0' }}>AI API ဖြင့် ဘာသာပြန်နေပါတယ်။ {translationProgress}%</p>
-              <div style={{ height: '8px', borderRadius: '8px', background: 'var(--border-color, #444)', overflow: 'hidden' }}>
-                <div style={{ width: `${translationProgress}%`, height: '100%', background: 'var(--accent-color, #7c6cff)', transition: 'width 180ms ease' }} />
-              </div>
-            </div>
-          )}
-          <p className="setting-note">
-            Original Script ရရှိပြီးတာနဲ့ Render Backend ရှိ OPENAI_API_KEY ကို အသုံးပြုပြီး ChatGPT API ဖြင့် မူရင်း ID၊ Timestamp နှင့် Original Script ကို မပြောင်းလဲဘဲ မြန်မာဘာသာပြန်ပါမယ်။ OPENAI_API_KEY မထည့်ရသေးလျှင် Cloudflare AI fallback ကို သုံးပါမယ်။ မအောင်မြင်တဲ့အပိုင်းကို ပြန်စနိုင်ပါတယ်။
-          </p>
-          {originalItems.length > 0 && originalItems.some((item) => !importedTranslations[item.id]?.trim()) && (
-            <button
-              className="primary-button"
-              onClick={() => void translateOriginalScriptAutomatically(originalItems)}
-              disabled={translating || extracting}
-              style={{ marginTop: '12px' }}
-            >
-              <RefreshCw size={17} />
-              {' '}မြန်မာဘာသာပြန်မှု ပြန်စရန်
-            </button>
-          )}
-          
+          <p className="setting-note">Cloudflare AI ကို Original Script ထုတ်ယူရန်သာ အသုံးပြုပါတယ်။ မြန်မာဘာသာပြန်ခြင်းနဲ့ Opening Hook ကို ChatGPT မှာ ကိုယ်တိုင်ပြုလုပ်ပြီး အောက်ကနေ Import လုပ်ပါ။</p>
         </div>
 
         <div className="panel" style={{ marginTop: '20px' }}>
           <h3><Sparkles size={17} /> ChatGPT မှ ဘာသာပြန်ပြီး ပြန်ထည့်ရန်</h3>
           <p className="setting-note">Original Script နဲ့ Timestamp တွေပါဝင်တဲ့ Prompt ကို Download လုပ်ပြီး ChatGPT မှာ ဘာသာပြန်ပါ။ ChatGPT ရဲ့ JSON အဖြေကို အောက်မှာ Paste လုပ်ပြီး Import နှိပ်ပါ။ Hook ကိုလည်း သီးခြားသိမ်းပေးပါမယ်။</p>
-          <button className="primary-button" onClick={downloadChatGPTTranslationPack} disabled={!originalItems.length || translating || extracting} style={{ width: '100%' }}>
-            <Download size={17} /> ChatGPT Translation + Hook Prompt Download
+          <button className="primary-button" onClick={copyChatGPTTranslationPrompt} disabled={!originalItems.length || extracting} style={{ width: '100%' }}>
+            <Copy size={17} /> ChatGPT အတွက် Original Script + Hook ကို Copy လုပ်ရန်
+          </button>
+          <button className="primary-button" onClick={downloadChatGPTTranslationPack} disabled={!originalItems.length || extracting} style={{ width: '100%', marginTop: '8px' }}>
+            <Download size={17} /> Prompt TXT Download
           </button>
           <textarea
             value={translationJson}
