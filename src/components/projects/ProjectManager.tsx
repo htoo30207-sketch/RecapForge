@@ -148,12 +148,6 @@ export default function ProjectManager({
 
   function openFilePicker() {
     if (loading) return;
-
-    if (!activeProject) {
-      setError('အရင်ဆုံး Project တစ်ခုကို ဖွင့်ပေးပါ။');
-      return;
-    }
-
     fileInputRef.current?.click();
   }
 
@@ -274,7 +268,7 @@ export default function ProjectManager({
   ) {
     const file = event.target.files?.[0];
 
-    if (!file || !activeProject) return;
+    if (!file) return;
 
     setLoading(true);
     setVideoImporting(true);
@@ -284,11 +278,21 @@ export default function ProjectManager({
 
     let imported: ImportedVideo | null = null;
     let localSaveWarning = '';
+    let targetProject = activeProject;
 
     try {
-      imported = await importVideo(file, activeProject.id);
+      if (!targetProject) {
+        const baseName = file.name.replace(/\\.[^.]+$/, '').trim() || 'Movie Recap';
+        targetProject = await projectService.create({
+          name: baseName.slice(0, 100),
+          description: 'Automatically created from uploaded movie video.'
+        });
+        setActiveProject(targetProject);
+        onOpenProject?.(targetProject);
+      }
+      imported = await importVideo(file, targetProject.id);
       try {
-        await saveProjectVideo(activeProject.id, imported.file);
+        await saveProjectVideo(targetProject.id, imported.file);
       } catch (storageError) {
         console.warn('Project video could not be saved in browser storage:', storageError);
         localSaveWarning = 'Video ကို Project ထဲမှာ ထည့်ပြီးပါပြီ။ ဖုန်း Browser Storage မှာ မသိမ်းနိုင်လို့ နောက်တစ်ကြိမ်ဖွင့်တဲ့အခါ Video ကို ပြန်ရွေးရနိုင်ပါတယ်။';
@@ -301,7 +305,7 @@ export default function ProjectManager({
       setVideoImportProgress(85);
       setVideoImportStage('Project ထဲမှာ Video အချက်အလက်ကို သိမ်းနေပါတယ်။');
       const updatedProject = await projectService.saveVideo(
-        activeProject.id,
+        targetProject.id,
         {
           name: imported.name,
           size: imported.size,
@@ -433,16 +437,7 @@ export default function ProjectManager({
           </div>
         </div>
 
-        <button
-          className="pm-primary-button"
-          onClick={() => {
-            setShowCreate(true);
-            setError('');
-          }}
-        >
-          <FolderPlus size={18} />
-          New Project
-        </button>
+        <span className="pm-upload-only-label">Upload video to start</span>
       </div>
 
       {error && (
@@ -684,7 +679,7 @@ export default function ProjectManager({
                 event.preventDefault();
                 event.currentTarget.classList.remove('is-dragging');
                 const file = event.dataTransfer.files?.[0];
-                if (!file || loading || !activeProject) return;
+                if (!file || loading) return;
                 const transfer = new DataTransfer();
                 transfer.items.add(file);
                 if (fileInputRef.current) {
@@ -709,7 +704,14 @@ export default function ProjectManager({
           )}
         </section>
       ) : (
-        <section className="pm-project-section">
+        <section className="pm-editor-panel pm-first-upload-panel">
+          <div className="pm-editor-header"><div><h2>Upload Movie Video</h2><p>Video တစ်ခုရွေးလိုက်ရုံနဲ့ Project ကို အလိုအလျောက်ဖန်တီးပြီး Workflow စတင်ပါမယ်။</p></div></div>
+          <input ref={fileInputRef} type="file" accept=".mp4,.webm,.mov,.mkv,video/mp4,video/webm,video/quicktime,video/x-matroska" style={{ display: 'none' }} onChange={handleVideoSelect} />
+          <div className="pm-upload-box pm-upload-dropzone" role="button" tabIndex={loading ? -1 : 0} aria-label="Upload movie video" aria-disabled={loading} onClick={openFilePicker} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openFilePicker(); } }}>
+            <span className="pm-upload-plus"><Upload size={25} strokeWidth={2.2} /></span><h3>{loading ? 'Video ကို ပြင်ဆင်နေပါတယ်...' : 'Choose Movie Video'}</h3><p>Video ဖိုင်ကို ရွေးပါ။ Project နာမည်နဲ့ အဆင့်ဆင့် Workflow ကို အလိုအလျောက် စီစဉ်ပေးပါမယ်။</p><span className="pm-upload-formats">MP4 · MOV · MKV · WebM</span><span className="pm-upload-select-label">{loading ? 'Please Wait...' : 'Select Video'}</span>
+          </div>
+          {videoImporting && <div className="pm-video-import-progress"><div className="pm-video-import-progress-heading"><strong>{videoImportStage}</strong><span>{videoImportProgress}%</span></div><div className="pm-video-import-progress-track"><span style={{width:`${videoImportProgress}%`}} /></div></div>}
+        </section>
           <div className="pm-section-title">
             <h2>All Projects</h2>
             <span>{filteredProjects.length} projects</span>
