@@ -705,129 +705,48 @@ export default function ProjectManager({
         </section>
       ) : (
         <section className="pm-editor-panel pm-first-upload-panel">
-          <div className="pm-editor-header"><div><h2>Upload Movie Video</h2><p>Video တစ်ခုရွေးလိုက်ရုံနဲ့ Project ကို အလိုအလျောက်ဖန်တီးပြီး Workflow စတင်ပါမယ်။</p></div></div>
-          <input ref={fileInputRef} type="file" accept=".mp4,.webm,.mov,.mkv,video/mp4,video/webm,video/quicktime,video/x-matroska" style={{ display: 'none' }} onChange={handleVideoSelect} />
-          <div className="pm-upload-box pm-upload-dropzone" role="button" tabIndex={loading ? -1 : 0} aria-label="Upload movie video" aria-disabled={loading} onClick={openFilePicker} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openFilePicker(); } }}>
-            <span className="pm-upload-plus"><Upload size={25} strokeWidth={2.2} /></span><h3>{loading ? 'Video ကို ပြင်ဆင်နေပါတယ်...' : 'Choose Movie Video'}</h3><p>Video ဖိုင်ကို ရွေးပါ။ Project နာမည်နဲ့ အဆင့်ဆင့် Workflow ကို အလိုအလျောက် စီစဉ်ပေးပါမယ်။</p><span className="pm-upload-formats">MP4 · MOV · MKV · WebM</span><span className="pm-upload-select-label">{loading ? 'Please Wait...' : 'Select Video'}</span>
-          </div>
-          {videoImporting && <div className="pm-video-import-progress"><div className="pm-video-import-progress-heading"><strong>{videoImportStage}</strong><span>{videoImportProgress}%</span></div><div className="pm-video-import-progress-track"><span style={{width:`${videoImportProgress}%`}} /></div></div>}
-        </section>
-          <div className="pm-section-title">
-            <h2>All Projects</h2>
-            <span>{filteredProjects.length} projects</span>
-          </div>
-
-          {loading && projects.length === 0 ? (
-            <div className="pm-empty">
-              <RefreshCw size={35} />
-              <h3>Loading Projects...</h3>
+          <div className="pm-editor-header">
+            <div>
+              <h2>Upload Movie Video</h2>
+              <p>Video တစ်ခုရွေးလိုက်ရုံနဲ့ Project ကို အလိုအလျောက်ဖန်တီးပြီး Workflow စတင်ပါမယ်။</p>
             </div>
-          ) : filteredProjects.length === 0 ? (
-            <div className="pm-empty">
-              <Film size={45} />
-
-              <h3>
-                {search ? 'No matching projects' : 'No Projects Yet'}
-              </h3>
-
-              <p>
-                Create your first project and start making movie recaps.
-              </p>
-
-              {!search && (
-                <button
-                  className="pm-primary-button"
-                  onClick={() => setShowCreate(true)}
-                >
-                  <FolderPlus size={17} />
-                  Create Your First Project
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="pm-project-grid">
-              {filteredProjects.map((project) => (
-                <article className="pm-project-card" key={project.id}>
-                  <div className="pm-project-cover">
-                    <Film size={38} />
-
-                    <span className={`pm-status ${project.status}`}>
-                      {project.status}
-                    </span>
-                  </div>
-
-                  <div className="pm-project-content">
-                    {editingId === project.id ? (
-                      <div className="pm-edit-row">
-                        <input
-                          value={editName}
-                          onChange={(event) => setEditName(event.target.value)}
-                        />
-
-                        <button
-                          onClick={() => void saveEdit(project.id)}
-                          title="Save name"
-                          disabled={loading}
-                        >
-                          <Save size={17} />
-                        </button>
-
-                        <button
-                          onClick={() => setEditingId(null)}
-                          title="Cancel"
-                        >
-                          <X size={17} />
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="pm-project-title">
-                        <h3>{project.name}</h3>
-
-                        <div className="pm-card-actions">
-                          <button
-                            onClick={() => startEditing(project)}
-                            title="Rename project"
-                          >
-                            <Pencil size={16} />
-                          </button>
-
-                          <button
-                            onClick={() => void deleteProject(project)}
-                            title="Delete project"
-                            disabled={loading}
-                          >
-                            <Trash2 size={16} />
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    <p className="pm-description">
-                      {project.description || 'No description'}
-                    </p>
-
-                    <div className="pm-project-meta">
-                      <span>
-                        <Clock size={14} />
-                        {new Date(project.updatedAt).toLocaleDateString()}
-                      </span>
-
-                      <span>
-                        <FileVideo size={14} />
-                        {project.videoName ? 'Video added' : 'No video'}
-                      </span>
-                    </div>
-
-                    <button
-                      className="pm-open-button"
-                      onClick={() => openProject(project)}
-                    >
-                      <Play size={15} />
-                      Open Project
-                    </button>
-                  </div>
-                </article>
-              ))}
+          </div>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".mp4,.webm,.mov,.mkv,video/mp4,video/webm,video/quicktime,video/x-matroska"
+            style={{ display: 'none' }}
+            onChange={handleVideoSelect}
+          />
+          <div
+            className="pm-upload-box pm-upload-dropzone"
+            role="button"
+            tabIndex={loading ? -1 : 0}
+            aria-label="Upload movie video"
+            aria-disabled={loading}
+            onClick={openFilePicker}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                openFilePicker();
+              }
+            }}
+          >
+            <span className="pm-upload-plus"><Upload size={25} strokeWidth={2.2} /></span>
+            <h3>{loading ? 'Video ကို ပြင်ဆင်နေပါတယ်...' : 'Choose Movie Video'}</h3>
+            <p>Video ဖိုင်ကို ရွေးပါ။ Project နာမည်နဲ့ Workflow ကို အလိုအလျောက် စီစဉ်ပေးပါမယ်။</p>
+            <span className="pm-upload-formats">MP4 · MOV · MKV · WebM</span>
+            <span className="pm-upload-select-label">{loading ? 'Please Wait...' : 'Select Video'}</span>
+          </div>
+          {videoImporting && (
+            <div className="pm-video-import-progress" role="status" aria-live="polite">
+              <div className="pm-video-import-progress-heading">
+                <strong>{videoImportStage}</strong>
+                <span>{videoImportProgress}%</span>
+              </div>
+              <div className="pm-video-import-progress-track">
+                <span style={{ width: `${videoImportProgress}%` }} />
+              </div>
             </div>
           )}
         </section>
