@@ -650,7 +650,8 @@ export default function ScriptStudio({
     for (const original of sourceItems) {
       const translated = translations[original.id];
       if (!translated || typeof original.start !== 'number' || typeof original.end !== 'number' || original.end <= original.start) { if (translated) skipped += 1; continue; }
-      const matches = sourceScenes.filter(scene => original.start! >= scene.start - 0.03 && original.end! <= scene.end + 0.03);
+      // Assign each complete source line to the scene containing its start timestamp. This preserves lines that naturally cross a detected scene boundary without splitting or rewriting the translation.
+      const matches = sourceScenes.filter(scene => original.start! >= scene.start && original.start! < scene.end);
       if (matches.length !== 1) { skipped += 1; continue; }
       const entries = grouped.get(matches[0].id) || []; entries.push({ start: original.start, text: translated }); grouped.set(matches[0].id, entries);
     }
