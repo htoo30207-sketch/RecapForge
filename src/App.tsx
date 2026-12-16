@@ -1095,7 +1095,6 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
           {true && (
             <section id="scene-detector" className="single-page-section">
             <SceneDetector
-            <SceneDetector
               video={importedVideo}
               project={activeVideoProject}
             />
@@ -1104,7 +1103,6 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
 
           {true && (
             <section id="script-studio" className="single-page-section">
-            <ScriptStudio
             <ScriptStudio
               project={activeVideoProject}
               video={importedVideo}
@@ -1117,7 +1115,6 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
 
           {true && (
             <section id="voice-studio" className="single-page-section">
-            <div className="space-y-3">
             <div className="space-y-3">
               <TTSVoicePanel
                 initialText={importedVoiceText}
@@ -1142,13 +1139,11 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                 အသံထုတ်လုပ်မှုမှာ Microsoft Edge Read Aloud ကို အသုံးပြုပါတယ်။ ဝန်ဆောင်မှုရရှိနိုင်မှုနှင့် အခမဲ့အသုံးပြုခွင့်ကို အာမမခံနိုင်ပါ။
               </p>
             </div>
-            </div>
             </section>
           )}
 
           {true && (
             <section id="subtitle-editor" className="single-page-section">
-            <div className="space-y-3">
             <div className="space-y-3">
               <BurmeseSubtitleStudio
                 onSubtitlesChange={setSubtitleCues}
@@ -1159,13 +1154,11 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                 လက်ရှိ Session တွင် Subtitle {subtitleCues.length} ခု ပြင်ဆင်ထားပါတယ်။ Export Studio မှ Include Subtitles ဖွင့်ပြီး MP4/WebM ထဲ Burn-in လုပ်နိုင်ပါတယ်။
               </p>
             </div>
-            </div>
             </section>
           )}
 
           {true && (
             <section id="video-editor" className="single-page-section">
-            <div className="space-y-3">
             <div className="space-y-3">
               <VideoEffectsPanel onSettingsChange={setVideoEffects} onLogoFileChange={setExportLogoFile} />
               <p className="setting-note">
@@ -1174,13 +1167,11 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                   : 'Video Effect များကို ရွေးချယ်ပြီး Export လုပ်နိုင်ပါတယ်။ Final aspect ratio ကို Export Studio ရှိ Platform Preset က သတ်မှတ်ပါတယ်။'}
               </p>
             </div>
-            </div>
             </section>
           )}
 
           {true && (
             <section id="export-studio" className="single-page-section">
-            <div className="space-y-3">
             <div className="space-y-3">
               <ExportStudioPanel
                 isExporting={exporting}
@@ -1203,7 +1194,6 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                   ရွေးထားသော Export ကြာချိန် - {exportSettings.duration} မိနစ်။
                 </p>
               )}
-            </div>
             </div>
             </section>
           )}
