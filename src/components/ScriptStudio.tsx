@@ -256,7 +256,8 @@ function getUploadMimeType(file: File): string {
 }
 
 async function uploadVideoForExtraction(
-  file: File
+  file: File,
+  provider: string
 ): Promise<string> {
   const mimeType = getUploadMimeType(file);
   if (!mimeType) {
@@ -271,6 +272,7 @@ async function uploadVideoForExtraction(
       headers: {
         'Content-Type': mimeType,
         'X-File-Name': encodeURIComponent(file.name),
+        'X-Extraction-Provider': provider,
       },
       body: file,
       signal: AbortSignal.timeout(30 * 60 * 1000),
@@ -386,6 +388,7 @@ export default function ScriptStudio({
   const [generatingRecap, setGeneratingRecap] = useState(false);
   const [recapModel, setRecapModel] = useState('');
   const [recapProvider, setRecapProvider] = useState('free-auto');
+  const [extractionProvider, setExtractionProvider] = useState('free-auto');
 
   const sceneStorageKey = project
     ? `recapforge-scenes-${project.id}`
@@ -899,7 +902,7 @@ export default function ScriptStudio({
     setMessage('Video ကို Backend ဆီ ပို့နေပါတယ်။');
 
     try {
-      const jobId = await uploadVideoForExtraction(video.file);
+      const jobId = await uploadVideoForExtraction(video.file, extractionProvider);
 
       setMessage('Gemini က Video ထဲက မူရင်းစာသားတွေကို စစ်ဆေးနေပါတယ်။');
       setExtractionStatus('processing');
@@ -910,10 +913,10 @@ export default function ScriptStudio({
           setExtractionStatus(status);
 
           if (status === 'uploading') {
-            setMessage('Video ကို Gemini ဆီ တင်နေပါတယ်။');
+            setMessage(extractionProvider === 'gemini' ? 'Video ကို Gemini ဆီ တင်နေပါတယ်။' : 'Video ကို Groq Free AI အတွက် ပြင်ဆင်နေပါတယ်။');
           } else {
             setMessage(
-              'Gemini က ရှင်းလင်းစွာ ကြားရ၊ ဖတ်ရတဲ့ မူရင်းစာသားတွေကို ထုတ်ယူနေပါတယ်။'
+              (extractionProvider === 'gemini' ? 'Gemini က ရှင်းလင်းစွာ ကြားရ၊ ဖတ်ရတဲ့ မူရင်းစာသားတွေကို ထုတ်ယူနေပါတယ်။' : 'Groq က ရှင်းလင်းစွာ ကြားရ၊ ဖတ်ရတဲ့ မူရင်းစာသားတွေကို ထုတ်ယူနေပါတယ်။')
             );
           }
         }
@@ -998,6 +1001,18 @@ export default function ScriptStudio({
             Original Script ကို ဘာသာပြန်ခြင်း၊ ပြန်ရေးခြင်း
             မလုပ်ရပါ။
           </p>
+
+          <label className="field-label" style={{ display: 'block', marginTop: '12px' }}>ORIGINAL SCRIPT AI PROVIDER</label>
+          <select
+            value={extractionProvider}
+            onChange={(event) => setExtractionProvider(event.target.value)}
+            disabled={extracting}
+            style={{ width: '100%', padding: '12px', borderRadius: '10px', background: 'var(--input-bg, transparent)', color: 'inherit', border: '1px solid var(--border-color, #444)', marginBottom: '12px' }}
+          >
+            <option value="free-auto">Free Auto (Groq Whisper + Groq Vision)</option>
+            <option value="groq">Groq Free</option>
+            <option value="gemini">Gemini (Existing)</option>
+          </select>
 
           <button
             className="primary-button"
