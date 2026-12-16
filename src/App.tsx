@@ -112,6 +112,64 @@ const styles = [
   'Story Recap Style',
 ];
 
+
+const VOICE_ASSET_DB = 'recapforge-project-assets';
+const VOICE_ASSET_STORE = 'voice-audio';
+
+type SavedVoiceAsset = {
+  projectId: string;
+  blob: Blob;
+  fileName: string;
+  updatedAt: number;
+};
+
+function openVoiceAssetDatabase(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('ဒီ Browser မှာ IndexedDB ကို မရရှိပါ။'));
+      return;
+    }
+    const request = indexedDB.open(VOICE_ASSET_DB, 1);
+    request.onupgradeneeded = () => {
+      const database = request.result;
+      if (!database.objectStoreNames.contains(VOICE_ASSET_STORE)) {
+        database.createObjectStore(VOICE_ASSET_STORE, { keyPath: 'projectId' });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('Project Asset Database ကို ဖွင့်မရပါ။'));
+  });
+}
+
+async function saveVoiceAsset(projectId: string, blob: Blob, fileName: string): Promise<void> {
+  const database = await openVoiceAssetDatabase();
+  await new Promise<void>((resolve, reject) => {
+    const transaction = database.transaction(VOICE_ASSET_STORE, 'readwrite');
+    transaction.objectStore(VOICE_ASSET_STORE).put({
+      projectId,
+      blob,
+      fileName,
+      updatedAt: Date.now(),
+    } satisfies SavedVoiceAsset);
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error || new Error('Voice Audio ကို သိမ်းမရပါ။'));
+    transaction.onabort = () => reject(transaction.error || new Error('Voice Audio သိမ်းဆည်းမှု ပျက်သွားပါတယ်။'));
+  });
+  database.close();
+}
+
+async function loadVoiceAsset(projectId: string): Promise<SavedVoiceAsset | null> {
+  const database = await openVoiceAssetDatabase();
+  const result = await new Promise<SavedVoiceAsset | null>((resolve, reject) => {
+    const transaction = database.transaction(VOICE_ASSET_STORE, 'readonly');
+    const request = transaction.objectStore(VOICE_ASSET_STORE).get(projectId);
+    request.onsuccess = () => resolve((request.result as SavedVoiceAsset | undefined) || null);
+    request.onerror = () => reject(request.error || new Error('Saved Voice Audio ကို ဖတ်မရပါ။'));
+  });
+  database.close();
+  return result;
+}
+
 function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string }) {
   const [activePage, setActivePage] = useState('Dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -175,6 +233,41 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
   const [exporting, setExporting] = useState(false);
   const [exportDownloadUrl, setExportDownloadUrl] = useState('');
   const [exportDownloadName, setExportDownloadName] = useState('recapforge-export.mp4');
+
+  useEffect(() => {
+    const projectId = activeVideoProject?.id;
+    if (!projectId) return;
+    try {
+      const savedEffects = localStorage.getItem(`recapforge-video-effects-${projectId}`);
+      setVideoEffects(savedEffects ? JSON.parse(savedEffects) as VideoEffectsSettings : null);
+      const savedExportSettings = localStorage.getItem(`recapforge-export-settings-${projectId}`);
+      setExportSettings(savedExportSettings ? JSON.parse(savedExportSettings) as ExportSettings : null);
+    } catch (error) {
+      console.warn('Saved project editor/export settings could not be restored:', error);
+      setVideoEffects(null);
+      setExportSettings(null);
+    }
+  }, [activeVideoProject?.id]);
+
+  useEffect(() => {
+    const projectId = activeVideoProject?.id;
+    if (!projectId || !videoEffects) return;
+    try {
+      localStorage.setItem(`recapforge-video-effects-${projectId}`, JSON.stringify(videoEffects));
+    } catch (error) {
+      console.warn('Video Editor settings could not be saved:', error);
+    }
+  }, [activeVideoProject?.id, videoEffects]);
+
+  useEffect(() => {
+    const projectId = activeVideoProject?.id;
+    if (!projectId || !exportSettings) return;
+    try {
+      localStorage.setItem(`recapforge-export-settings-${projectId}`, JSON.stringify(exportSettings));
+    } catch (error) {
+      console.warn('Export settings could not be saved:', error);
+    }
+  }, [activeVideoProject?.id, exportSettings]);
 
   useEffect(() => {
     return () => {
@@ -403,6 +496,10 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
       if (!audioBlob.size) throw new Error('ထုတ်ပေးလာသော MP3 ဖိုင်မှာ ဗလာဖြစ်နေပါတယ်။');
       setVoiceProgress(100);
       setVoiceAudioBlob(audioBlob);
+      if (activeVideoProject?.id) {
+        void saveVoiceAsset(activeVideoProject.id, audioBlob, fileName || 'recapforge-voice.mp3')
+          .catch((storageError) => console.warn('Voice Audio browser save failed:', storageError));
+      }
       const nextUrl = URL.createObjectURL(audioBlob);
       setVoiceAudioUrl((previous) => {
         if (previous) URL.revokeObjectURL(previous);
@@ -425,6 +522,31 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
       if (voiceAudioUrl) URL.revokeObjectURL(voiceAudioUrl);
     };
   }, [voiceAudioUrl]);
+
+  async function restoreSavedVoiceAudio(projectId: string) {
+    try {
+      const saved = await loadVoiceAsset(projectId);
+      if (!saved) {
+        setVoiceAudioBlob(null);
+        setVoiceAudioName('recapforge-voice.mp3');
+        setVoiceAudioUrl((previous) => {
+          if (previous) URL.revokeObjectURL(previous);
+          return '';
+        });
+        return;
+      }
+      setVoiceAudioBlob(saved.blob);
+      setVoiceAudioName(saved.fileName || 'recapforge-voice.mp3');
+      const nextUrl = URL.createObjectURL(saved.blob);
+      setVoiceAudioUrl((previous) => {
+        if (previous) URL.revokeObjectURL(previous);
+        return nextUrl;
+      });
+      setVoiceNotice('ဒီ Project အတွက် သိမ်းထားတဲ့ Voice Over ကို ပြန်ဖွင့်ထားပါတယ်။');
+    } catch (error) {
+      console.warn('Saved project voice could not be restored:', error);
+    }
+  }
 
   async function refreshProjects() {
     try {
@@ -986,7 +1108,9 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                   setVoiceAudioBlob(null);
                   setVoiceAudioUrl('');
                   setVideoEffects(null);
+                  setExportSettings(null);
                   setExportDownloadUrl('');
+                  void restoreSavedVoiceAudio(project.id);
                 }
 
                 void refreshProjects();
@@ -1007,7 +1131,9 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                   setVoiceAudioBlob(null);
                   setVoiceAudioUrl('');
                   setVideoEffects(null);
+                  setExportSettings(null);
                   setExportDownloadUrl('');
+                  void restoreSavedVoiceAudio(project.id);
                 }
               }}
             />
