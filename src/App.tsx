@@ -994,7 +994,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                 {importedBurmeseScenes.length
                   ? `Original ID နှင့် Timestamp ပါသော ဘာသာပြန်စာသား ${importedBurmeseScenes.length} ခုကို Voice Studio ထဲ ထည့်ထားပါတယ်။`
                   : 'Script Studio မှ ChatGPT Burmese JSON ကို Import လုပ်ပြီးမှ ဒီနေရာမှာ စာသားပေါ်လာပါမယ်။'}
-                အသံထုတ်လုပ်မှုမှာ Microsoft Edge Read Aloud ကို အသုံးပြုပါတယ်။ ဝန်ဆောင်မှုရရှိနိုင်မှုနှင့် အခမဲ့အသုံးပြုခွင့်ကို အာမမခံနိုင်ပါ။
+                Thiha နှင့် Nilar ကို Microsoft Edge TTS၊ Gemini အသံ ၃၀ မျိုးကို GEMINI_API_KEY ချိတ်ဆက်ထားပါက Gemini 3.8 Flash TTS မှ ထုတ်ပေးပါတယ်။ Gemini အသုံးပြုမှုသည် API Key ၏ Free/Paid quota နှင့် account permission အပေါ် မူတည်ပါတယ်။
               </p>
             </div>
           )}
