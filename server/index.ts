@@ -138,6 +138,10 @@ interface ExtractionJob {
     items: OriginalScriptItem[];
     model: string;
     totalItems: number;
+    totalChunks?: number;
+    processedChunks?: number;
+    videoDurationSeconds?: number;
+    completenessCheck?: string;
   };
 }
 
@@ -332,10 +336,9 @@ function mergeVerifiedOriginalItems(
         .normalize('NFKC')
         .replace(/\\s+/gu, '')
         .replace(/[，。！？、,.!?：:；;]/gu, '');
-      const timeDistance = Math.abs(existing.startSeconds - item.startSeconds);
-      const overlaps = item.startSeconds <= existing.endSeconds + 0.75 &&
-        existing.startSeconds <= item.endSeconds + 0.75;
-      return normalized === existingText && (overlaps || timeDistance <= 1.5);
+      const overlaps = item.startSeconds < existing.endSeconds - 0.05 &&
+        existing.startSeconds < item.endSeconds - 0.05;
+      return normalized === existingText && overlaps;
     });
     if (duplicateIndex < 0) {
       merged.push(item);
