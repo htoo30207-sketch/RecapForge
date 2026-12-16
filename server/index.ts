@@ -254,7 +254,7 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
  
-const EXTRACTION_CHUNK_SECONDS = 45;
+const EXTRACTION_CHUNK_SECONDS = 30;
 const EXTRACTION_CHUNK_OVERLAP_SECONDS = 1.5;
 
 async function runMediaCommand(command: string, args: string[]): Promise<string> {
@@ -742,6 +742,12 @@ async function startGeminiExtraction(
     '1. Clearly audible spoken dialogue.',
     '2. Clearly readable subtitles.',
     '3. Clearly readable on-screen text that is part of the source.',
+    '',
+    'FULL SEGMENT COVERAGE:',
+    'Inspect the entire uploaded video segment from its first frame/audio sample to its final frame/audio sample.',
+    'Do not stop after finding the first few lines. Continue scanning the whole segment and enumerate every distinct complete line that is clearly audible or readable.',
+    'Check spoken dialogue and visible subtitles throughout the entire segment, including brief lines and lines near the beginning or end.',
+    'Timestamps must be relative to this uploaded segment, with the first moment at 0 seconds.',
     '',
     'STRICT ACCURACY RULES:',
     '1. Preserve the original language and original wording exactly.',
@@ -1236,10 +1242,13 @@ app.get('/api/ai/status', (_req: Request, res: Response) => {
     ],
     capabilities: [
       'original-video-text-extraction',
+      'full-video-duration-coverage',
+      'chunked-30-second-extraction',
+      'overlapping-segment-boundary-check',
+      'timestamp-offset-preservation',
       'verified-source-lines',
       'uncertain-content-exclusion',
-      'automatic-gemini-model-fallback',
-      'single-video-upload'
+      'automatic-gemini-model-fallback'
     ]
   });
 });
