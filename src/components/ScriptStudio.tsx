@@ -1,5 +1,5 @@
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Save,
@@ -26,6 +26,7 @@ interface ImportedBurmeseScene {
 
 interface ScriptStudioProps {
   project: RecapProject | null;
+  autoStartExtraction?: boolean;
   video: ImportedVideo | null;
   scriptStyle: string;
   voiceTone: string;
@@ -379,6 +380,7 @@ export default function ScriptStudio({
   voiceTone,
   onImportedTranslationsChange,
   onWorkflowStatusChange,
+  autoStartExtraction = false,
 }: ScriptStudioProps) {
   const [scenes, setScenes] = useState<SceneItem[]>([]);
   const [videoName, setVideoName] = useState('');
@@ -389,6 +391,7 @@ export default function ScriptStudio({
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(false);
   const [extracting, setExtracting] = useState(false);
+  const autoStartedProjectRef = useRef<string | null>(null);
   const [extractionStatus, setExtractionStatus] = useState('');
   const [extractionProgress, setExtractionProgress] = useState(0);
   const [extractionStage, setExtractionStage] = useState('');
@@ -564,6 +567,23 @@ export default function ScriptStudio({
       setLoading(false);
     }
   }, [project?.id]);
+
+  useEffect(() => {
+    if (
+      !autoStartExtraction ||
+      !project ||
+      !video?.file ||
+      loading ||
+      extracting ||
+      originalItems.length > 0 ||
+      autoStartedProjectRef.current === project.id
+    ) {
+      return;
+    }
+
+    autoStartedProjectRef.current = project.id;
+    void extractOriginalScript();
+  }, [autoStartExtraction, project?.id, video?.file, loading, extracting, originalItems.length]);
 
   function updateScript(sceneId: string, text: string) {
     setScripts((previous) => ({
