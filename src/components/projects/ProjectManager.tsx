@@ -40,13 +40,21 @@ interface ProjectManagerProps {
     project: RecapProject
   ) => void;
   onProjectDeleted?: (projectId: string) => void;
+  scriptStyle?: string;
+  voiceTone?: string;
+  onScriptStyleChange?: (value: string) => void;
+  onVoiceToneChange?: (value: string) => void;
 }
 
 export default function ProjectManager({
   onBack,
   onOpenProject,
   onVideoImported,
-  onProjectDeleted
+  onProjectDeleted,
+  scriptStyle = 'Direct Narration Style',
+  voiceTone = 'Deep',
+  onScriptStyleChange,
+  onVoiceToneChange
 }: ProjectManagerProps) {
   const [projects, setProjects] = useState<RecapProject[]>([]);
   const [history, setHistory] = useState<ProjectHistoryItem[]>([]);
@@ -448,6 +456,44 @@ export default function ProjectManager({
           </button>
         </div>
       )}
+
+
+      <section className="pm-editor-panel" aria-label="Workflow preferences">
+        <div className="pm-editor-header">
+          <div>
+            <h2>One Click မစခင် ရွေးချယ်ရန်</h2>
+            <p>Video တင်ပြီးနောက် One Click မနှိပ်ခင် Script Style နဲ့ Voice Over အသံပုံစံကို အရင်ရွေးထားနိုင်ပါတယ်။</p>
+          </div>
+        </div>
+        <div className="pm-workflow-preferences" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
+          <label style={{ display: 'grid', gap: 8, fontWeight: 600 }}>
+            Script Style
+            <select value={scriptStyle} onChange={(event) => onScriptStyleChange?.(event.target.value)} style={{ width: '100%', minHeight: 44, borderRadius: 10, padding: '8px 12px', background: 'var(--panel, #151923)', color: 'inherit', border: '1px solid var(--border, #394150)' }}>
+              <option>Direct Narration Style</option>
+              <option>Storytelling Style</option>
+              <option>Action Style</option>
+              <option>Emotional Style</option>
+              <option>Mystery &amp; Suspense Style</option>
+              <option>Comedy Style</option>
+              <option>Epic Fantasy Style</option>
+              <option>Revenge &amp; Dark Style</option>
+              <option>Fast-Paced TikTok Style</option>
+              <option>Movie Recap Style</option>
+              <option>Story Recap Style</option>
+            </select>
+          </label>
+          <label style={{ display: 'grid', gap: 8, fontWeight: 600 }}>
+            Voice Over Tone
+            <select value={voiceTone} onChange={(event) => onVoiceToneChange?.(event.target.value)} style={{ width: '100%', minHeight: 44, borderRadius: 10, padding: '8px 12px', background: 'var(--panel, #151923)', color: 'inherit', border: '1px solid var(--border, #394150)' }}>
+              <option>Natural</option>
+              <option>Deep</option>
+              <option>Sad</option>
+              <option>Angry</option>
+            </select>
+          </label>
+        </div>
+        <p className="setting-note" style={{ marginTop: 12 }}>ရွေးထားတဲ့ Style နဲ့ Tone ကို Script Studio နဲ့ Voice Over အဆင့်တွေမှာ အသုံးပြုပါမယ်။</p>
+      </section>
 
       {activeProject && (
         <>
