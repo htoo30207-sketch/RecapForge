@@ -93,23 +93,85 @@ function readPlayableVideoDuration(url: string): Promise<number> {
   });
 }
 
-async function transcodePreview(file: File): Promise<{ url: string; duration: number }> {
+async function transcodePreview(file: File, projectId: string): Promise<{ url: string; duration: number }> {
+  if (!projectId) throw new Error('Project မရှိသေးပါ။ Preview ပြောင်းရန် Project ကို ဖွင့်ပါ။');
+
+  // Reuse the backend's resumable 32 MB upload sessions so Cloudflare Pages'
+  // 100 MB request-body limit never receives the entire movie in one request.
+  const initResponse = await fetch(`${API_URL}/api/projects/${encodeURIComponent(projectId)}/export-upload`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fileName: file.name,
+      contentType: file.type || MIME_BY_EXTENSION[file.name.split('.').pop()?.toLowerCase() || ''] || 'video/mp4',
+      size: file.size
+    })
+  });
+  const initData = await initResponse.json().catch(() => ({})) as {
+    success?: boolean; uploadId?: string; chunkSizeBytes?: number; totalBytes?: number; error?: string;
+  };
+  if (!initResponse.ok) throw new Error(initData.error || `Preview Upload ပြင်ဆင်မရပါ။ HTTP ${initResponse.status}`);
+
+  const uploadId = String(initData.uploadId || '');
+  const chunkSizeBytes = Number(initData.chunkSizeBytes);
+  if (!initData.success || !uploadId || !Number.isSafeInteger(chunkSizeBytes) ||
+      chunkSizeBytes <= 0 || chunkSizeBytes > 32 * 1024 * 1024 ||
+      Number(initData.totalBytes) !== file.size) {
+    throw new Error('Preview Upload Session မှန်ကန်စွာ မရရှိပါ။');
+  }
+
+  for (let offset = 0; offset < file.size; offset += chunkSizeBytes) {
+    const chunkEnd = Math.min(file.size, offset + chunkSizeBytes);
+    const chunk = file.slice(offset, chunkEnd);
+    let uploaded = false;
+    let lastError: Error | null = null;
+    for (let attempt = 0; attempt < 2 && !uploaded; attempt++) {
+      try {
+        const response = await fetch(`${API_URL}/api/projects/${encodeURIComponent(projectId)}/export-upload/${uploadId}`, {
+          method: 'PUT',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'Content-Range': `bytes ${offset}-${chunkEnd - 1}/${file.size}`
+          },
+          body: chunk,
+          signal: AbortSignal.timeout(180000)
+        });
+        const data = await response.json().catch(() => ({})) as {
+          success?: boolean; receivedBytes?: number; totalBytes?: number; retryable?: boolean; error?: string;
+        };
+        if (!response.ok) {
+          const error = new Error(data.error || `Preview Video Upload မအောင်မြင်ပါ။ HTTP ${response.status}`);
+          if (attempt === 0 && (data.retryable || response.status === 408 || response.status === 429 || response.status >= 500)) {
+            lastError = error;
+            continue;
+          }
+          throw error;
+        }
+        if (!data.success || Number(data.receivedBytes) !== chunkEnd || Number(data.totalBytes) !== file.size) {
+          throw new Error('Preview Video Upload အပိုင်းတစ်ခု မပြည့်စုံပါ။');
+        }
+        uploaded = true;
+        lastError = null;
+      } catch (error) {
+        lastError = error instanceof Error ? error : new Error('Preview Video Upload မအောင်မြင်ပါ။');
+        if (attempt === 1) throw lastError;
+      }
+    }
+    if (!uploaded) throw lastError || new Error('Preview Video Upload မပြည့်စုံပါ။');
+  }
+
   const response = await fetch(`${API_URL}/api/media/preview-transcode`, {
     method: 'POST',
     credentials: 'include',
-    headers: {
-      'Content-Type': 'application/octet-stream',
-      'X-File-Name': encodeURIComponent(file.name)
-    },
-    body: file
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ projectId, uploadId })
   });
 
   if (!response.ok) {
     const result = await response.json().catch(() => null);
-    throw new Error(
-      result?.error ||
-      `Server က Preview MP4 ပြောင်းမပေးနိုင်ပါ။ (HTTP ${response.status})`
-    );
+    throw new Error(result?.error || `Server က Preview MP4 ပြောင်းမပေးနိုင်ပါ။ (HTTP ${response.status})`);
   }
 
   const blob = await response.blob();
@@ -127,7 +189,7 @@ async function transcodePreview(file: File): Promise<{ url: string; duration: nu
   }
 }
 
-export async function importVideo(file: File): Promise<ImportedVideo> {
+export async function importVideo(file: File, projectId: string): Promise<ImportedVideo> {
   if (!file) throw new Error('Please select a video file');
 
   const extension = file.name.split('.').pop()?.toLowerCase();
@@ -159,7 +221,7 @@ export async function importVideo(file: File): Promise<ImportedVideo> {
       };
     } catch {
       // Keep the original File untouched. Only create a compatible preview copy.
-      const converted = await transcodePreview(file);
+      const converted = await transcodePreview(file, projectId);
       URL.revokeObjectURL(originalUrl);
       return {
         file,
