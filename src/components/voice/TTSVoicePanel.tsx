@@ -66,6 +66,9 @@ export default function TTSVoicePanel({
   const [text, setText] = useState(initialText);
   const [providerStatus, setProviderStatus] = useState<VoiceProviderStatus>({});
   const [statusLoaded, setStatusLoaded] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState('');
+  const [previewError, setPreviewError] = useState('');
 
   const edgeAvailable = providerStatus.edge?.configured !== false;
   const geminiAvailable = providerStatus.gemini?.configured === true;
@@ -88,6 +91,47 @@ export default function TTSVoicePanel({
   useEffect(() => {
     setText(initialText);
   }, [initialText]);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
+
+  const previewVoice = async () => {
+    if (voice.startsWith('my-MM-') ? !edgeAvailable : !geminiAvailable) return;
+    setPreviewing(true);
+    setPreviewError('');
+    try {
+      const response = await fetch(`${apiUrl}/api/voice/generate`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          voice,
+          rate,
+          pitch,
+          volume,
+          text: 'ဒီဇာတ်လမ်းမှာ မထင်မှတ်ထားတဲ့ အဖြစ်အပျက်တစ်ခု ဖြစ်လာခဲ့ပါတယ်။'
+        })
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || `အသံစမ်းသပ်မှု မအောင်မြင်ပါ။ HTTP ${response.status}`);
+      }
+      const blob = await response.blob();
+      if (!blob.size || !(blob.type || '').includes('audio/')) throw new Error('Preview အသံဖိုင် မှန်ကန်မှုမရှိပါ။');
+      const nextUrl = URL.createObjectURL(blob);
+      setPreviewUrl((previous) => {
+        if (previous) URL.revokeObjectURL(previous);
+        return nextUrl;
+      });
+    } catch (error) {
+      setPreviewError(error instanceof Error ? error.message : 'အသံစမ်းသပ်မှု မအောင်မြင်ပါ။');
+    } finally {
+      setPreviewing(false);
+    }
+  };
 
   const handleGenerate = async () => {
     if (!text.trim()) {
@@ -145,6 +189,11 @@ export default function TTSVoicePanel({
               {MYANMAR_VOICES.filter((item) => item.providerKey === 'gemini').map((item) => <option key={item.id} value={item.id} disabled={!geminiAvailable}>{item.name} — {item.character} · {item.gender}</option>)}
             </optgroup>
           </select>
+          <button type="button" onClick={previewVoice} disabled={previewing || isGenerating || (voice.startsWith('my-MM-') ? !edgeAvailable : !geminiAvailable)} className="mt-2 w-full rounded-lg border border-violet-500/40 px-3 py-2 text-sm font-medium text-violet-300 disabled:opacity-50">
+            {previewing ? 'အသံစမ်းထုတ်နေပါတယ်...' : 'ရွေးထားတဲ့အသံကို စမ်းနားထောင်မယ်'}
+          </button>
+          {previewUrl && <audio controls preload="none" src={previewUrl} className="mt-2 w-full" />}
+          {previewError && <p role="alert" className="mt-2 text-xs text-red-300">{previewError}</p>}
           <p className="mt-2 text-xs text-gray-500">{!statusLoaded ? 'Voice Provider အခြေအနေ စစ်ဆေးနေပါတယ်။' : geminiAvailable ? 'Edge မြန်မာအသံ ၂ မျိုးနှင့် Gemini အသံ ၃၀ မျိုး အသုံးပြုနိုင်ပါတယ်။' : 'Edge မြန်မာအသံ ၂ မျိုး အသုံးပြုနိုင်ပါတယ်။ Gemini အသံ ၃၀ မျိုးဖွင့်ရန် Backend တွင် Google Cloud Service Account နှင့် Project ID လိုအပ်ပါတယ်။'}</p>
         </div>
 
