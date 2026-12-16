@@ -1385,6 +1385,183 @@ async function startFreeOriginalExtraction(
 }
 
 // ======================================================
+// CLOUDFLARE WORKERS AI ORIGINAL SCRIPT EXTRACTION
+// Whisper ASR + Moondream 3.1 verified-frame OCR
+// ======================================================
+
+async function startCloudflareOriginalExtraction(
+  chunkPath: string,
+  clipStart: number,
+  clipDuration: number,
+  accountId: string,
+  apiToken: string
+): Promise<{ items: OriginalScriptItem[]; model: string }> {
+  const audioPath = join(tmpdir(), 'recapforge-cf-audio-' + randomUUID() + '.mp3');
+  const framePrefix = join(tmpdir(), 'recapforge-cf-frame-' + randomUUID());
+  const localItems: OriginalScriptItem[] = [];
+  const baseUrl = 'https://api.cloudflare.com/client/v4/accounts/' +
+    encodeURIComponent(accountId) + '/ai/run/';
+
+  try {
+    const audioStream = await runMediaCommand('ffprobe', [
+      '-v', 'error', '-select_streams', 'a:0',
+      '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', chunkPath
+    ]);
+
+    if (audioStream.trim()) {
+      await runMediaCommand('ffmpeg', [
+        '-hide_banner', '-loglevel', 'error', '-y', '-i', chunkPath,
+        '-vn', '-ac', '1', '-ar', '16000', '-b:a', '64k', audioPath
+      ]);
+      const audioBytes = readFileSync(audioPath);
+      if (audioBytes.length) {
+        const response = await fetch(baseUrl + '@cf/openai/whisper-large-v3-turbo', {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer ' + apiToken,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            audio: audioBytes.toString('base64'),
+            task: 'transcribe',
+            condition_on_previous_text: false,
+            no_speech_threshold: 0.6,
+            log_prob_threshold: -0.5
+          }),
+          signal: AbortSignal.timeout(5 * 60 * 1000)
+        });
+        if (!response.ok) {
+          throw new Error('Cloudflare Whisper HTTP ' + response.status + ': ' +
+            (await response.text()).slice(0, 350));
+        }
+        const payload = await response.json() as {
+          result?: {
+            segments?: Array<{
+              start?: number; end?: number; text?: string;
+              avg_logprob?: number; no_speech_prob?: number;
+            }>;
+          };
+          segments?: Array<{
+            start?: number; end?: number; text?: string;
+            avg_logprob?: number; no_speech_prob?: number;
+          }>;
+          success?: boolean;
+          errors?: Array<{ message?: string }>;
+        };
+        if (payload.success === false || payload.errors?.length) {
+          throw new Error('Cloudflare Whisper error: ' +
+            (payload.errors || []).map((item) => item.message || '').join('; '));
+        }
+        const segments = payload.result?.segments || payload.segments || [];
+        for (const segment of segments) {
+          const text = typeof segment.text === 'string' ? segment.text.trim() : '';
+          const start = Number(segment.start);
+          const end = Number(segment.end);
+          const logProbability = Number(segment.avg_logprob);
+          const noSpeechProbability = Number(segment.no_speech_prob);
+          if (!text || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
+          if (!Number.isFinite(logProbability) || logProbability < -0.25 ||
+              (Number.isFinite(noSpeechProbability) && noSpeechProbability > 0.08)) continue;
+          localItems.push({
+            id: randomUUID(),
+            startSeconds: start + clipStart,
+            endSeconds: end + clipStart,
+            sourceType: 'spoken_dialogue',
+            originalText: text,
+            verified: true
+          });
+        }
+      }
+    }
+
+    const frameInterval = 4;
+    const frameCount = Math.ceil(clipDuration / frameInterval);
+    await runMediaCommand('ffmpeg', [
+      '-hide_banner', '-loglevel', 'error', '-y', '-i', chunkPath,
+      '-vf', 'fps=1/' + frameInterval + ',scale=768:-1',
+      '-frames:v', String(frameCount), '-q:v', '5', framePrefix + '-%03d.jpg'
+    ]);
+
+    for (let i = 0; i < frameCount; i++) {
+      const framePath = framePrefix + '-' + String(i + 1).padStart(3, '0') + '.jpg';
+      if (!existsSync(framePath)) continue;
+      const frameBytes = readFileSync(framePath);
+      const timestamp = Math.min(clipDuration, i * frameInterval);
+      const image = 'data:image/jpeg;base64,' + frameBytes.toString('base64');
+      const response = await fetch(baseUrl + '@cf/moondream/moondream3.1-9B-A2B', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + apiToken,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          task: 'query',
+          image,
+          question: [
+            'Read only exact original text that is fully visible and clearly legible in this video frame.',
+            'Do not describe the scene or identify people or objects.',
+            'Do not infer subtitles or reconstruct hidden, blurry, cropped, or partially visible words.',
+            'If no complete text is clearly readable, return exactly {"items":[]}.',
+            'Return JSON only in this exact format: {"items":[{"text":"exact original text","sourceType":"subtitle","confidence":0.99}]}',
+            'Use sourceType subtitle for dialogue captions, otherwise on_screen_text.',
+            'Only include confidence from 0.95 to 1.0 when every character is clearly readable.'
+          ].join(' ')
+        }),
+        signal: AbortSignal.timeout(120000)
+      });
+      if (!response.ok) {
+        throw new Error('Cloudflare Moondream HTTP ' + response.status + ': ' +
+          (await response.text()).slice(0, 350));
+      }
+      const payload = await response.json() as {
+        result?: { response?: string; text?: string; caption?: string };
+        response?: string; text?: string; success?: boolean;
+        errors?: Array<{ message?: string }>;
+      };
+      if (payload.success === false || payload.errors?.length) {
+        throw new Error('Cloudflare Moondream error: ' +
+          (payload.errors || []).map((item) => item.message || '').join('; '));
+      }
+      const output = payload.result?.response || payload.result?.text ||
+        payload.result?.caption || payload.response || payload.text || '';
+      if (!output.trim()) continue;
+      let parsed: { items?: Array<Record<string, unknown>> };
+      try {
+        parsed = extractJson(output) as { items?: Array<Record<string, unknown>> };
+      } catch {
+        // Non-JSON model output is not trusted as verified source text.
+        continue;
+      }
+      for (const item of Array.isArray(parsed.items) ? parsed.items : []) {
+        const text = typeof item.text === 'string' ? item.text.trim() : '';
+        const confidence = Number(item.confidence);
+        const sourceType = item.sourceType;
+        if (!text || !Number.isFinite(confidence) || confidence < 0.95 || confidence > 1 ||
+            (sourceType !== 'subtitle' && sourceType !== 'on_screen_text')) continue;
+        localItems.push({
+          id: randomUUID(),
+          startSeconds: timestamp + clipStart,
+          endSeconds: Math.min(clipDuration, timestamp + frameInterval) + clipStart,
+          sourceType,
+          originalText: text,
+          verified: true
+        });
+      }
+    }
+
+    return {
+      items: localItems,
+      model: '@cf/openai/whisper-large-v3-turbo + @cf/moondream/moondream3.1-9B-A2B'
+    };
+  } finally {
+    await unlink(audioPath).catch(() => undefined);
+    for (let i = 1; i <= Math.ceil(clipDuration / 4); i++) {
+      await unlink(framePrefix + '-' + String(i).padStart(3, '0') + '.jpg').catch(() => undefined);
+    }
+  }
+}
+
+// ======================================================
 // COMPLETE EXTRACTION JOB
 // ======================================================
 
@@ -1393,8 +1570,9 @@ async function processExtractionJob(
   filePath: string,
   fileSize: number,
   mimeType: string,
-  provider: 'free-auto' | 'groq' | 'gemini',
-  apiKey: string
+  provider: 'free-auto' | 'groq' | 'gemini' | 'cloudflare',
+  apiKey: string,
+  cloudflareAccountId?: string
 ): Promise<void> {
   const temporaryChunks: string[] = [];
   const allVerifiedItems: OriginalScriptItem[] = [];
@@ -1479,6 +1657,13 @@ async function processExtractionJob(
           } finally {
             if (uploadedChunk?.name) await deleteGeminiFile(uploadedChunk.name, apiKey);
           }
+        } else if (provider === 'cloudflare') {
+          if (!cloudflareAccountId) throw new Error('CLOUDFLARE_ACCOUNT_ID မရှိပါ။');
+          const extraction = await startCloudflareOriginalExtraction(
+            chunkPath, clipStart, clipDuration, cloudflareAccountId, apiKey
+          );
+          chunkItems = extraction.items;
+          usedModel = extraction.model;
         } else {
           const extraction = await startFreeOriginalExtraction(chunkPath, clipStart, clipDuration, apiKey);
           chunkItems = extraction.items;
@@ -1582,7 +1767,12 @@ app.get('/api/ai/status', (_req: Request, res: Response) => {
     extractionProviders: {
       freeAuto: Boolean(process.env.GROQ_API_KEY),
       groq: Boolean(process.env.GROQ_API_KEY),
-      gemini: Boolean(process.env.GEMINI_API_KEY)
+      gemini: Boolean(process.env.GEMINI_API_KEY),
+      cloudflareWorkersAi: Boolean(
+        process.env.CLOUDFLARE_ACCOUNT_ID &&
+        /^[a-f0-9]{32}$/i.test(process.env.CLOUDFLARE_ACCOUNT_ID) &&
+        isValidProviderApiKey(process.env.CLOUDFLARE_API_TOKEN)
+      )
     },
     translationProviders: {
       cloudflareWorkersAi: Boolean(
@@ -2000,20 +2190,25 @@ app.post(
   '/api/ai/extract-original-script',
   async (req: Request, res: Response) => {
     const requestedProvider = String(req.headers['x-extraction-provider'] || 'free-auto');
-    if (!['free-auto', 'groq', 'gemini'].includes(requestedProvider)) {
+    if (!['free-auto', 'groq', 'gemini', 'cloudflare'].includes(requestedProvider)) {
       res.status(400).json({ success: false, error: 'Original Script Provider ရွေးချယ်မှု မမှန်ပါ။' });
       return;
     }
-    const provider = requestedProvider as 'free-auto' | 'groq' | 'gemini';
+    const provider = requestedProvider as 'free-auto' | 'groq' | 'gemini' | 'cloudflare';
+    const cloudflareAccountId = process.env.CLOUDFLARE_ACCOUNT_ID || '';
     const apiKey = provider === 'gemini'
       ? process.env.GEMINI_API_KEY
-      : process.env.GROQ_API_KEY;
+      : provider === 'cloudflare'
+        ? process.env.CLOUDFLARE_API_TOKEN
+        : process.env.GROQ_API_KEY;
     if (!apiKey) {
       res.status(503).json({
         success: false,
         error: provider === 'gemini'
-          ? 'GEMINI_API_KEY မရှိပါ။ Gemini Provider ကိုရွေးပါ သို့မဟုတ် Free Auto အတွက် GROQ_API_KEY ထည့်ပါ။'
-          : 'GROQ_API_KEY မရှိသေးပါ။ Render Backend Environment မှာ Groq API Key ထည့်ရန်လိုပါတယ်။'
+          ? 'GEMINI_API_KEY မရှိပါ။'
+          : provider === 'cloudflare'
+            ? 'CLOUDFLARE_API_TOKEN မရှိပါ။ Render Backend Environment ကို စစ်ပါ။'
+            : 'GROQ_API_KEY မရှိသေးပါ။ Render Backend Environment မှာ Groq API Key ထည့်ရန်လိုပါတယ်။'
       });
       return;
     }
@@ -2022,7 +2217,18 @@ app.post(
         ', length=' + apiKey.length + ', printableAscii=' + /^[\x21-\x7E]+$/.test(apiKey));
       res.status(503).json({
         success: false,
-        error: 'GROQ_API_KEY ပုံစံမမှန်ပါ။ Render Environment မှာ Groq API Key သက်သက်ကိုသာ ပြန်ထည့်ပါ။ Space၊ စာကြောင်းအသစ်၊ Bullet (•) သို့မဟုတ် အခြားစာသား မပါစေရပါ။'
+        error: provider === 'cloudflare'
+          ? 'CLOUDFLARE_API_TOKEN ပုံစံမမှန်ပါ။ Render Environment မှာ API Token သက်သက်ကိုသာ ထည့်ပါ။'
+          : provider === 'gemini'
+            ? 'GEMINI_API_KEY ပုံစံမမှန်ပါ။'
+            : 'GROQ_API_KEY ပုံစံမမှန်ပါ။'
+      });
+      return;
+    }
+    if (provider === 'cloudflare' && !/^[a-f0-9]{32}$/i.test(cloudflareAccountId)) {
+      res.status(503).json({
+        success: false,
+        error: 'CLOUDFLARE_ACCOUNT_ID မရှိပါ သို့မဟုတ် ပုံစံမမှန်ပါ။ Render Backend Environment ကို စစ်ပါ။'
       });
       return;
     }
@@ -2116,7 +2322,8 @@ app.post(
         fileSize,
         mimeType,
         provider,
-        apiKey
+        apiKey,
+        provider === 'cloudflare' ? cloudflareAccountId : undefined
       );
 
       res.status(202).json({
