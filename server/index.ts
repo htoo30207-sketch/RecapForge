@@ -1467,7 +1467,7 @@ async function processExtractionJob(
       const copyCloudflareStreams = true;
       const chunkPath = join(
         tmpdir(),
-        `recapforge-${job.id}-part-${String(chunkIndex + 1).padStart(4, '0')}.${copyGroqStreams ? 'mkv' : 'mp4'}`
+        `recapforge-${job.id}-part-${String(chunkIndex + 1).padStart(4, '0')}.${copyCloudflareStreams ? 'mkv' : 'mp4'}`
       );
       temporaryChunks.push(chunkPath);
 
@@ -1484,8 +1484,6 @@ async function processExtractionJob(
         clipDuration,
         copyCloudflareStreams
       );
-
-      const chunkName = `${job.fileName}-part-${chunkIndex + 1}.${copyGroqStreams ? 'mkv' : 'mp4'}`;
       console.log(
         `Extraction chunk ${chunkIndex + 1}/${totalChunks}: provider=${provider}, start=${clipStart.toFixed(2)}s, duration=${clipDuration.toFixed(2)}s, bytes=${chunkSize}.`
       );
