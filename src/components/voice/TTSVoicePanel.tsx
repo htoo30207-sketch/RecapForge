@@ -4,7 +4,6 @@ import { useEffect, useState } from 'react';
 export const MYANMAR_VOICES = [
   { id: 'my-MM-ThihaNeural', name: 'Thiha', gender: 'Burmese Male', provider: 'Microsoft Edge TTS' },
   { id: 'my-MM-NilarNeural', name: 'Nilar', gender: 'Burmese Female', provider: 'Microsoft Edge TTS' },
-  { id: 'it-IT-GiuseppeMultilingualNeural', name: 'Giuseppe', gender: 'Male · Multilingual', provider: 'Microsoft Edge TTS' },
   { id: 'Charon', name: 'Charon', gender: 'Deep Male', provider: 'Gemini 3.8 Flash TTS' },
   { id: 'Kore', name: 'Kore', gender: 'Female', provider: 'Gemini 3.8 Flash TTS' },
   { id: 'Fenrir', name: 'Fenrir', gender: 'Intense Male', provider: 'Gemini 3.8 Flash TTS' },
@@ -149,8 +148,7 @@ export default function TTSVoicePanel({
       </div>
 
       <p className="mt-4 text-xs leading-5 text-gray-500">
-        Thiha၊ Nilar နှင့် Giuseppe ကို Microsoft Edge Read Aloud ဝန်ဆောင်မှုမှ MP3 ထုတ်ပေးပါမယ်။
-        အခမဲ့အသုံးပြုခွင့်နှင့် ဝန်ဆောင်မှုရရှိနိုင်မှုကို အာမမခံနိုင်ပါ။
+        Thiha နှင့် Nilar ကို Microsoft Edge TTS မှ MP3 ထုတ်ပေးပါမယ်။ Charon, Kore, Fenrir နှင့် Puck ကို Gemini 3.8 Flash TTS မှ ထုတ်ပေးပါမယ်။ Gemini အသံများအတွက် Backend တွင် Google Cloud Service Account ချိတ်ဆက်ထားရန် လိုအပ်ပါတယ်။
       </p>
     </section>
   );
