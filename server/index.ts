@@ -1234,11 +1234,23 @@ async function startFreeOriginalExtraction(
   const localItems: OriginalScriptItem[] = [];
   const models: string[] = [];
   try {
-    await runMediaCommand('ffmpeg', [
-      '-hide_banner', '-loglevel', 'error', '-y', '-i', chunkPath,
-      '-vn', '-ac', '1', '-ar', '16000', '-b:a', '64k', audioPath
-    ]);
-    const audioBytes = readFileSync(audioPath);
+    let audioBytes = Buffer.alloc(0);
+    try {
+      const audioStream = await runMediaCommand('ffprobe', [
+        '-v', 'error', '-select_streams', 'a:0',
+        '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', chunkPath
+      ]);
+      if (audioStream.trim()) {
+        await runMediaCommand('ffmpeg', [
+          '-hide_banner', '-loglevel', 'error', '-y', '-i', chunkPath,
+          '-vn', '-ac', '1', '-ar', '16000', '-b:a', '64k', audioPath
+        ]);
+        audioBytes = readFileSync(audioPath);
+      }
+    } catch (audioError) {
+      console.warn('Groq audio extraction skipped; continuing with visual text OCR:',
+        audioError instanceof Error ? audioError.message : String(audioError));
+    }
     if (audioBytes.length > 0) {
       const form = new FormData();
       form.append('file', new Blob([new Uint8Array(audioBytes)], { type: 'audio/mpeg' }), 'audio.mp3');
