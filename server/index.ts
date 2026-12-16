@@ -64,7 +64,7 @@ app.use(cors({
     'X-Export-Resolution', 'X-Export-Format', 'X-Export-Quality', 'X-Export-Platform',
     'X-Subtitle-Token', 'X-Voice-Token', 'X-Music-Token', 'X-Logo-Token',
     'X-Music-Volume', 'X-Logo-Opacity', 'X-Logo-Position',
-    'X-Effect-Brightness', 'X-Effect-Contrast', 'X-Effect-Saturation',
+    'X-Effect-Ratio', 'X-Effect-Brightness', 'X-Effect-Contrast', 'X-Effect-Saturation',
     'X-Effect-Blur', 'X-Effect-Rotation', 'X-Effect-Flip-Horizontal',
     'X-Effect-Flip-Vertical', 'X-Effect-Zoom', 'X-Effect-Position-X',
     'X-Effect-Position-Y', 'X-Effect-Watermark-Enabled',
@@ -310,6 +310,24 @@ async function getVideoDurationSeconds(filePath: string): Promise<number> {
     throw new Error('Video ကြာချိန်ကို ffprobe ဖြင့် မဖတ်နိုင်ပါ။');
   }
   return duration;
+}
+
+async function getVideoDimensions(filePath: string): Promise<{ width: number; height: number }> {
+  const output = await runMediaCommand('ffprobe', [
+    '-v', 'error',
+    '-select_streams', 'v:0',
+    '-show_entries', 'stream=width,height',
+    '-of', 'json',
+    filePath
+  ]);
+  const parsed = JSON.parse(output);
+  const stream = Array.isArray(parsed?.streams) ? parsed.streams[0] : null;
+  const width = Number(stream?.width);
+  const height = Number(stream?.height);
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    throw new Error('Video အကျယ်/အမြင့်ကို ffprobe ဖြင့် မဖတ်နိုင်ပါ။');
+  }
+  return { width, height };
 }
 
 
@@ -3018,8 +3036,20 @@ app.post('/api/projects/:id/export', async (req: Request, res: Response) => {
     }
 
     const height = resolution === '720p' ? 720 : 1080;
-    const width = height * (platform === 'tiktok' || platform === 'shorts' ? 9 / 16 : 16 / 9);
-    const targetWidth = Math.round(width / 2) * 2;
+    const platformAspectRatio = platform === 'tiktok' || platform === 'shorts' ? 9 / 16 : 16 / 9;
+    const requestedRatio = String(req.headers['x-effect-ratio'] || 'platform');
+    const fixedAspectRatios: Record<string, number> = {
+      '9:16': 9 / 16,
+      '16:9': 16 / 9,
+      '1:1': 1,
+      '4:3': 4 / 3
+    };
+    let outputAspectRatio = fixedAspectRatios[requestedRatio] || platformAspectRatio;
+    if (requestedRatio === 'custom') {
+      const sourceDimensions = await getVideoDimensions(inputPath);
+      outputAspectRatio = sourceDimensions.width / sourceDimensions.height;
+    }
+    const targetWidth = Math.max(2, Math.round((height * outputAspectRatio) / 2) * 2);
     const targetHeight = height;
     const readNumber = (name: string, fallback: number, min: number, max: number) => {
       const raw = Number(req.headers[name] ?? fallback);
