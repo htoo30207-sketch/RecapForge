@@ -1431,10 +1431,11 @@ async function startFreeOriginalExtraction(
     ]);
     const visionModel = process.env.GROQ_VISION_MODEL || 'meta-llama/llama-4-scout-17b-16e-instruct';
     // The configured Groq vision model accepts at most 3 images per request.
-    for (let batchStart = 0; batchStart < frameCount; batchStart += 3) {
+    const cloudflareOcrConcurrency = 6;
+    for (let batchStart = 0; batchStart < frameCount; batchStart += cloudflareOnly && cloudflare ? cloudflareOcrConcurrency : 3) {
       if (cloudflareOnly && cloudflare) {
         const frameTasks = Array.from(
-          { length: Math.min(3, frameCount - batchStart) },
+          { length: Math.min(cloudflareOcrConcurrency, frameCount - batchStart) },
           (_, offset) => batchStart + offset
         ).map(async (frameIndex) => {
           const framePath = framePrefix + '-' + String(frameIndex + 1).padStart(3, '0') + '.jpg';
@@ -1444,11 +1445,11 @@ async function startFreeOriginalExtraction(
             framePath, timestamp, clipDuration, cloudflare.accountId, cloudflare.apiToken
           );
         });
-        // Process up to three independent frames concurrently; keep a small
-        // concurrency cap to avoid overwhelming the free instance or OCR endpoint.
+        // Six independent frames per wave reduce sequential OCR wait time while
+        // keeping concurrency bounded for Cloudflare's free Workers AI limits.
         const frameResults = await Promise.all(frameTasks);
         for (const items of frameResults) localItems.push(...items);
-        models.push('@cf/moondream/moondream3.1-9B-A2B (selected, parallel x3)');
+        models.push('@cf/moondream/moondream3.1-9B-A2B (selected, parallel x6)');
         continue;
       }
       const content: Array<Record<string, unknown>> = [{
