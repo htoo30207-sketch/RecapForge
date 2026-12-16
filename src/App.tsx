@@ -676,7 +676,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
       heading: 'PRODUCTION WORKFLOW',
       items: [
         { name: 'My Projects', label: '1. Upload Video', icon: FolderOpen },
-        { name: 'Script Studio', label: '2. Original Script · Manual Hook', icon: FileText },
+        { name: 'Script Studio', label: '2. Original Script · Auto Translation & Hook', icon: FileText },
         { name: 'Voice Studio', label: '3. Voice Over', icon: Mic2 },
         { name: 'Video Editor', label: '4. Video Editor', icon: Scissors },
         { name: 'Export Studio', label: '5. Final Export', icon: Download },
