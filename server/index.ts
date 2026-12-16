@@ -1449,70 +1449,96 @@ async function processExtractionJob(
       `Starting complete original-script extraction: ${job.fileName}, duration=${durationSeconds.toFixed(2)}s, chunks=${totalChunks}, uploadBytes=${fileSize}.`
     );
 
-    for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
-      const coreStart = chunkIndex * EXTRACTION_CHUNK_SECONDS;
-      const clipStart = Math.max(
-        0,
-        coreStart - (chunkIndex > 0 ? EXTRACTION_CHUNK_OVERLAP_SECONDS : 0)
-      );
-      const coreEnd = Math.min(
-        durationSeconds,
-        (chunkIndex + 1) * EXTRACTION_CHUNK_SECONDS
-      );
-      const clipEnd = Math.min(
-        durationSeconds,
-        coreEnd + (chunkIndex < totalChunks - 1 ? EXTRACTION_CHUNK_OVERLAP_SECONDS : 0)
-      );
-      const clipDuration = clipEnd - clipStart;
-      const copyCloudflareStreams = true;
-      const chunkPath = join(
-        tmpdir(),
-        `recapforge-${job.id}-part-${String(chunkIndex + 1).padStart(4, '0')}.${copyCloudflareStreams ? 'mkv' : 'mp4'}`
-      );
-      temporaryChunks.push(chunkPath);
+    // Process two independent video chunks at once. This overlaps Cloudflare
+    // Whisper/OCR requests while keeping CPU, memory and provider load bounded
+    // for the free Render instance.
+    const EXTRACTION_CHUNK_CONCURRENCY = 2;
+    let nextChunkIndex = 0;
+    let completedChunks = 0;
 
-      const progressBefore = 8 + Math.floor((chunkIndex / totalChunks) * 78);
-      job.progress = progressBefore;
-      job.progressStage = `Video အပိုင်း ${chunkIndex + 1}/${totalChunks} ကို အမြန်ပြင်ဆင်နေပါတယ်။`;
-      job.updatedAt = new Date().toISOString();
+    const processNextChunk = async (): Promise<void> => {
+      while (true) {
+        const chunkIndex = nextChunkIndex++;
+        if (chunkIndex >= totalChunks) return;
 
-      console.log(`Preparing extraction chunk ${chunkIndex + 1}/${totalChunks}: mode=${copyCloudflareStreams ? 'stream-copy' : 'transcode'}.`);
-      const chunkSize = await createExtractionChunk(
-        filePath,
-        chunkPath,
-        clipStart,
-        clipDuration,
-        copyCloudflareStreams
-      );
-      console.log(
-        `Extraction chunk ${chunkIndex + 1}/${totalChunks}: provider=${provider}, start=${clipStart.toFixed(2)}s, duration=${clipDuration.toFixed(2)}s, bytes=${chunkSize}.`
-      );
+        const coreStart = chunkIndex * EXTRACTION_CHUNK_SECONDS;
+        const clipStart = Math.max(
+          0,
+          coreStart - (chunkIndex > 0 ? EXTRACTION_CHUNK_OVERLAP_SECONDS : 0)
+        );
+        const coreEnd = Math.min(
+          durationSeconds,
+          (chunkIndex + 1) * EXTRACTION_CHUNK_SECONDS
+        );
+        const clipEnd = Math.min(
+          durationSeconds,
+          coreEnd + (chunkIndex < totalChunks - 1 ? EXTRACTION_CHUNK_OVERLAP_SECONDS : 0)
+        );
+        const clipDuration = clipEnd - clipStart;
+        const chunkPath = join(
+          tmpdir(),
+          `recapforge-${job.id}-part-${String(chunkIndex + 1).padStart(4, '0')}.mkv`
+        );
+        temporaryChunks.push(chunkPath);
 
-      try {
         job.progress = Math.min(
           88,
-          10 + Math.floor(((chunkIndex + 0.5) / totalChunks) * 78)
+          8 + Math.floor((completedChunks / totalChunks) * 80)
         );
-        job.progressStage = `Cloudflare Whisper နဲ့ Cloudflare OCR က Video အပိုင်း ${chunkIndex + 1}/${totalChunks} ကို စစ်ဆေးနေပါတယ်။`;
+        job.progressStage = `Cloudflare နဲ့ Video အပိုင်းများကို တစ်ပြိုင်နက် စစ်ဆေးနေပါတယ်။ ပြီးစီးမှု ${completedChunks}/${totalChunks}`;
         job.updatedAt = new Date().toISOString();
 
-        const extraction = await startCloudflareOriginalExtraction(chunkPath, clipStart, clipDuration, cloudflare);
-        const chunkItems = extraction.items;
-        const usedModel = extraction.model;
-        allVerifiedItems.push(...chunkItems);
-        modelCounts.set(usedModel, (modelCounts.get(usedModel) || 0) + 1);
-        console.log(`Original extraction chunk ${chunkIndex + 1}/${totalChunks} completed: ${chunkItems.length} verified lines using ${usedModel}.`);
-      } finally {
-        await unlink(chunkPath).catch(() => undefined);
-      }
+        console.log(`Preparing extraction chunk ${chunkIndex + 1}/${totalChunks}: mode=stream-copy.`);
+        try {
+          const chunkSize = await createExtractionChunk(
+            filePath,
+            chunkPath,
+            clipStart,
+            clipDuration,
+            true
+          );
+          console.log(
+            `Extraction chunk ${chunkIndex + 1}/${totalChunks}: provider=${provider}, start=${clipStart.toFixed(2)}s, duration=${clipDuration.toFixed(2)}s, bytes=${chunkSize}.`
+          );
 
-      job.progress = Math.min(
-        90,
-        10 + Math.floor(((chunkIndex + 1) / totalChunks) * 80)
-      );
-      job.progressStage = `Video အပိုင်း ${chunkIndex + 1}/${totalChunks} ပြီးပါပြီ။ နောက်အပိုင်းကို ဆက်စစ်နေပါတယ်။`;
-      job.updatedAt = new Date().toISOString();
-    }
+          job.progress = Math.min(
+            88,
+            10 + Math.floor((completedChunks / totalChunks) * 78)
+          );
+          job.progressStage = `Cloudflare Whisper နဲ့ OCR က Video အပိုင်း ${chunkIndex + 1}/${totalChunks} ကို စစ်ဆေးနေပါတယ်။`;
+          job.updatedAt = new Date().toISOString();
+
+          const extraction = await startCloudflareOriginalExtraction(
+            chunkPath, clipStart, clipDuration, cloudflare
+          );
+          allVerifiedItems.push(...extraction.items);
+          modelCounts.set(
+            extraction.model,
+            (modelCounts.get(extraction.model) || 0) + 1
+          );
+          console.log(
+            `Original extraction chunk ${chunkIndex + 1}/${totalChunks} completed: ${extraction.items.length} verified lines using ${extraction.model}.`
+          );
+        } finally {
+          await unlink(chunkPath).catch(() => undefined);
+        }
+
+        completedChunks++;
+        job.progress = Math.min(
+          90,
+          10 + Math.floor((completedChunks / totalChunks) * 80)
+        );
+        job.progressStage = `Video အပိုင်း ${completedChunks}/${totalChunks} ပြီးပါပြီ။ ကျန်အပိုင်းများကို ဆက်စစ်နေပါတယ်။`;
+        job.updatedAt = new Date().toISOString();
+      }
+    };
+
+    await Promise.all(
+      Array.from(
+        { length: Math.min(EXTRACTION_CHUNK_CONCURRENCY, totalChunks) },
+        () => processNextChunk()
+      )
+    );
 
     job.progress = 94;
     job.progressStage = 'အပိုင်းအားလုံးမှ ရလာတဲ့ Script တွေကို အချိန်အစဉ်လိုက် စုစည်းပြီး ထပ်နေမှုကို စစ်ဆေးနေပါတယ်။';
