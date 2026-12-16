@@ -12,6 +12,11 @@ export const MYANMAR_VOICES = [
     name: 'Nilar',
     gender: 'Female',
   },
+  {
+    id: 'it-IT-GiuseppeMultilingualNeural',
+    name: 'Giuseppe',
+    gender: 'Male · Multilingual',
+  },
 ] as const;
 
 interface TTSVoicePanelProps {
@@ -152,7 +157,7 @@ export default function TTSVoicePanel({
       </div>
 
       <p className="mt-4 text-xs leading-5 text-gray-500">
-        Thiha နှင့် Nilar ကို Microsoft Edge Read Aloud ဝန်ဆောင်မှုမှ MP3 ထုတ်ပေးပါမယ်။
+        Thiha၊ Nilar နှင့် Giuseppe ကို Microsoft Edge Read Aloud ဝန်ဆောင်မှုမှ MP3 ထုတ်ပေးပါမယ်။
         အခမဲ့အသုံးပြုခွင့်နှင့် ဝန်ဆောင်မှုရရှိနိုင်မှုကို အာမမခံနိုင်ပါ။
       </p>
     </section>
