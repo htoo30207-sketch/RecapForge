@@ -737,7 +737,7 @@ export default function ScriptStudio({
       'သင်သည် မြန်မာ Movie Recap နှင့် Storytelling Style ကျွမ်းကျင်သော ဘာသာပြန်ပညာရှင်ဖြစ်သည်။',
       'SOURCE DATA ထဲရှိ scriptStyle နှင့် voiceTone ကို အရင်ဖတ်ပြီး သက်ဆိုင်ရာ စည်းမျဉ်းများကို လိုက်နာပါ။',
       'ဘာသာပြန် text နှင့် openingHook တွင် မြန်မာစာသားနှင့် မြန်မာဂဏန်းများကိုသာ သုံးပါ။ အင်္ဂလိပ်အက္ခရာနှင့် ASCII ဂဏန်း မသုံးပါနှင့်။',
-      'အဖြေကို တရားဝင် JSON တစ်ခုတည်းသာ ပြန်ပေးပါ။ Markdown code fence၊ အဖွင့်အပိတ်ရှင်းလင်းချက်၊ comment နှင့် trailing comma မထည့်ပါနှင့်။ JSON string အတွင်း quote နှင့် newline များကို မှန်ကန်စွာ escape လုပ်ပါ။'
+      'အဖြေကို တရားဝင် JSON တစ်ခုတည်းသာ ပြန်ပေးပါ။ Markdown code fence၊ အဖွင့်အပိတ်ရှင်းလင်းချက်၊ comment နှင့် trailing comma မထည့်ပါနှင့်။ JSON string အတွင်း quote နှင့် newline များကို မှန်ကန်စွာ escape လုပ်ပါ။',
       ...styleInstructions,
       ...voiceToneInstructions,
       'SOURCE FIDELITY: မူရင်း originalText ပါ အချက်အလက်၊ ဖြစ်ရပ်၊ အကြောင်းရင်းနှင့် ရလဒ်ကို မပြောင်းပါနှင့်။ မူရင်းတွင် မပါသော အဖြစ်အပျက်၊ သေဆုံးမှု၊ ဆက်ဆံရေး၊ အမည်နှင့် အချက်အလက်အသစ်များ မတီထွင်ပါနှင့်။',
