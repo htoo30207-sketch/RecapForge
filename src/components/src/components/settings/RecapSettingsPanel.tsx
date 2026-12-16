@@ -1,5 +1,6 @@
 
 import { useState } from 'react';
+import { MYANMAR_VOICES } from '../../../voice/TTSVoicePanel';
 
 export type RecapSettings = {
   scriptStyle: string;
@@ -115,15 +116,11 @@ export default function RecapSettingsPanel({
           onChange={e => update('voice', e.target.value)}
           className="w-full rounded-xl border border-white/10 bg-[#20202d] p-3 text-white"
         >
-          <option value="my-MM-ThihaNeural">
-            Thiha - Male
-          </option>
-          <option value="my-MM-NilarNeural">
-            Nilar - Female
-          </option>
-          <option value="it-IT-GiuseppeMultilingualNeural">
-            Giuseppe - Male · Multilingual
-          </option>
+          {MYANMAR_VOICES.map((voice) => (
+            <option key={voice.id} value={voice.id}>
+              {voice.name} — {voice.character} · {voice.provider}
+            </option>
+          ))}
         </select>
       </div>
 
