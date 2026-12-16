@@ -310,18 +310,43 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
         const data = await response.json().catch(() => ({}));
         throw new Error(data.error || `Video Export မအောင်မြင်ပါ။ HTTP ${response.status}`);
       }
+      const exportData = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(exportData.error || `Video Export မအောင်မြင်ပါ။ HTTP ${response.status}`);
+      }
+      const downloadToken = String(exportData.downloadToken || '');
+      if (!/^[0-9a-f-]{36}$/i.test(downloadToken)) {
+        throw new Error('Export ပြီးပါပြီ၊ ဒါပေမဲ့ Download Token မမှန်ပါ။ ပြန် Export လုပ်ပါ။');
+      }
+
+      const downloadResponse = await fetch(
+        `${apiUrl}/api/projects/${encodeURIComponent(activeVideoProject.id)}/export-download/${downloadToken}`,
+        {
+          method: 'GET',
+          credentials: 'include',
+          signal: AbortSignal.timeout(45 * 60 * 1000)
+        }
+      );
+      if (!downloadResponse.ok) {
+        const downloadError = await downloadResponse.json().catch(() => ({}));
+        throw new Error(downloadError.error || `Rendered Video Download မအောင်မြင်ပါ။ HTTP ${downloadResponse.status}`);
+      }
+
       const expectedType = settings.format === 'mp4' ? 'video/mp4' : 'video/webm';
-      if (!(response.headers.get('content-type') || '').includes(expectedType)) {
+      if (!(downloadResponse.headers.get('content-type') || '').includes(expectedType)) {
         throw new Error('Backend မှ မှန်ကန်သော Video ဖိုင် မရရှိပါ။');
       }
-      const blob = await response.blob();
+      const blob = await downloadResponse.blob();
       if (!blob.size) throw new Error('ထုတ်ပေးလာသော Video ဖိုင်မှာ ဗလာဖြစ်နေပါတယ်။');
+      if (Number.isFinite(Number(exportData.bytes)) && Number(exportData.bytes) > 0 && blob.size !== Number(exportData.bytes)) {
+        throw new Error('Download လုပ်လာသော Video ဖိုင် အပြည့်အစုံ မရရှိပါ။ ပြန် Download လုပ်ပါ။');
+      }
       const nextUrl = URL.createObjectURL(blob);
       setExportDownloadUrl((previous) => {
         if (previous) URL.revokeObjectURL(previous);
         return nextUrl;
       });
-      setExportDownloadName(`recapforge-${settings.duration}min.${settings.format}`);
+      setExportDownloadName(String(exportData.fileName || `recapforge-${settings.duration}min.${settings.format}`));
       setExportNotice(`Video ${settings.duration} မိနစ် Export ပြီးပါပြီ။ ${settings.includeSubtitles ? 'Subtitle များကို Burn-in လုပ်ထားပါတယ်။ ' : ''}${settings.includeVoice ? 'TTS အသံကို မူရင်းအသံနဲ့ ပေါင်းစပ်ထားပါတယ်။ ' : 'မူရင်း Video အသံကို ထိန်းထားပါတယ်။ '}${settings.includeMusic ? 'ရွေးထားသော Background Music ကိုလည်း ထည့်ထားပါတယ်။' : ''}`);
     } catch (error) {
       setExportNotice(error instanceof Error ? error.message : 'Video Export မအောင်မြင်ပါ။');
