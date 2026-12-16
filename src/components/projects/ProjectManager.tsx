@@ -24,6 +24,7 @@ import type {
 
 import { projectService } from '../../services/projectService';
 import { deleteProjectVideo, loadProjectVideo, saveProjectVideo } from '../../services/projectAssetStore';
+import { MYANMAR_VOICES } from '../voice/TTSVoicePanel';
 
 import {
   importVideo,
@@ -489,8 +490,16 @@ export default function ProjectManager({
           <label style={{ display: 'grid', gap: 8, fontWeight: 600 }}>
             Voice Over Speaker
             <select value={voiceSpeaker} onChange={(event) => onVoiceSpeakerChange?.(event.target.value)} style={{ width: '100%', minHeight: 44, borderRadius: 10, padding: '8px 12px', background: 'var(--panel, #151923)', color: 'inherit', border: '1px solid var(--border, #394150)' }}>
-              <option value="my-MM-ThihaNeural">Thiha — မြန်မာအမျိုးသား</option>
-              <option value="my-MM-NilarNeural">Nilar — မြန်မာအမျိုးသမီး</option>
+              <optgroup label="Microsoft Edge TTS — မြန်မာအသံ">
+                {MYANMAR_VOICES.filter((voice) => voice.providerKey === 'edge').map((voice) => (
+                  <option key={voice.id} value={voice.id}>{voice.name} — {voice.character}</option>
+                ))}
+              </optgroup>
+              <optgroup label="Gemini Flash TTS — အသံ ၃၀ မျိုး">
+                {MYANMAR_VOICES.filter((voice) => voice.providerKey === 'gemini').map((voice) => (
+                  <option key={voice.id} value={voice.id}>{voice.name} — {voice.character} · {voice.gender}</option>
+                ))}
+              </optgroup>
             </select>
           </label>
           <label style={{ display: 'grid', gap: 8, fontWeight: 600 }}>
