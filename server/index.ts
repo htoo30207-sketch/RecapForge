@@ -1914,7 +1914,7 @@ const EDGE_MYANMAR_VOICES = new Set([
   'my-MM-ThihaNeural',
   'my-MM-NilarNeural'
 ]);
-const GEMINI_TTS_VOICES = new Set(['Charon', 'Kore', 'Fenrir', 'Puck']);
+const GEMINI_TTS_VOICES = new Set(["Achernar","Achird","Algenib","Algieba","Alnilam","Aoede","Autonoe","Callirrhoe","Charon","Despina","Enceladus","Erinome","Fenrir","Gacrux","Iapetus","Kore","Laomedeia","Leda","Orus","Puck","Pulcherrima","Rasalgethi","Sadachbia","Sadaltager","Schedar","Sulafat","Umbriel","Vindemiatrix","Zephyr","Zubenelgenubi"]);
 const GEMINI_TTS_MODEL = 'gemini-3.8-flash-tts';
 let googleTtsAccessToken = '';
 let googleTtsAccessTokenExpiresAt = 0;
