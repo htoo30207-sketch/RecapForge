@@ -692,7 +692,7 @@ export default function ScriptStudio({
         style: 'storytelling',
         source_language: 'English/Chinese (မူရင်းအလိုက်)',
         target_language: 'Burmese',
-        source_text: originalItems.map((item) => item.text).join('\\n'),
+        source_text: originalItems.map((item) => item.text).join('\n'),
         translated_story_text: 'ID အလိုက် ဘာသာပြန်ထားသော ဇာတ်ကြောင်းအပြည့်အစုံ',
         narrative_notes: {
           tone: 'စိတ်ဝင်စားဖွယ်၊ သည်းထိတ်ရင်ဖိုပြီး သဘာဝကျသော မြန်မာဇာတ်ကြောင်းဟန်',
@@ -766,7 +766,7 @@ export default function ScriptStudio({
       'JSON ပုံစံ: {"style":"storytelling","source_language":"English/Chinese (မူရင်းအလိုက်)","target_language":"Burmese","source_text":"မူရင်းစာသားအားလုံး","translated_story_text":"စီးဆင်းသော မြန်မာဇာတ်ကြောင်း","narrative_notes":{"tone":"...","pacing":"...","key_imagery":["..."]},"translations":[{"id":"မူရင်း ID","text":"ထို ID အတွက် မြန်မာဘာသာပြန်"}],"openingHook":{"text":"သီးခြား မြန်မာ Opening Hook"}}',
       'SOURCE DATA:',
       JSON.stringify(payload, null, 2),
-    ].join('\\n');
+    ].join('\n');
   }
 
   async function copyChatGPTTranslationPrompt() {
@@ -784,7 +784,7 @@ export default function ScriptStudio({
     const content = originalItems.map((item) => {
       const time = typeof item.start === 'number' ? '[' + formatTime(item.start) + (typeof item.end === 'number' ? ' - ' + formatTime(item.end) : '') + '] ' : '';
       return item.id + ' ' + time + item.text;
-    }).join('\\n');
+    }).join('\n');
     try {
       await navigator.clipboard.writeText(content);
       setMessage('Original Script ' + originalItems.length + ' ခုကို Copy လုပ်ပြီးပါပြီ။');
