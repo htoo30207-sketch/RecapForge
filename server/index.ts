@@ -1482,7 +1482,13 @@ async function startCloudflareOriginalExtraction(
       '-frames:v', String(frameCount), '-q:v', '5', framePrefix + '-%03d.jpg'
     ]);
 
-    for (let i = 0; i < frameCount; i++) {
+    // Fast Extraction: run a small bounded batch of OCR requests concurrently.
+    // This preserves the 4-second frame sampling and strict confidence checks while
+    // avoiding one full network round-trip per frame in serial order.
+    for (let batchStart = 0; batchStart < frameCount; batchStart += 4) {
+      const batchEnd = Math.min(frameCount, batchStart + 4);
+      await Promise.all(Array.from({ length: batchEnd - batchStart }, async (_, batchOffset) => {
+      const i = batchStart + batchOffset;
       const framePath = framePrefix + '-' + String(i + 1).padStart(3, '0') + '.jpg';
       if (!existsSync(framePath)) continue;
       const frameBytes = readFileSync(framePath);
@@ -1547,11 +1553,12 @@ async function startCloudflareOriginalExtraction(
           verified: true
         });
       }
+      }));
     }
 
     return {
       items: localItems,
-      model: '@cf/openai/whisper-large-v3-turbo + @cf/moondream/moondream3.1-9B-A2B'
+      model: '@cf/openai/whisper-large-v3-turbo + @cf/moondream/moondream3.1-9B-A2B (fast-parallel-ocr)'
     };
   } finally {
     await unlink(audioPath).catch(() => undefined);
