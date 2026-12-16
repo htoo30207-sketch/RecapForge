@@ -973,6 +973,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
           {activePage === 'Voice Studio' && (
             <div className="space-y-3">
               <TTSVoicePanel
+                apiUrl={apiUrl}
                 initialText={importedVoiceText}
                 isGenerating={voiceGenerating}
                 progress={voiceProgress}
