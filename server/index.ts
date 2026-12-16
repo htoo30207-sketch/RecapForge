@@ -1325,7 +1325,7 @@ async function startFreeOriginalExtraction(
       }];
       for (let i = batchStart; i < Math.min(frameCount, batchStart + 5); i++) {
         const framePath = framePrefix + '-' + String(i + 1).padStart(3, '0') + '.jpg';
-        if (!existsSync(framePath)) continue;
+        if (!existsSync(framePath)) return;
         const frameBytes = readFileSync(framePath);
         const timestamp = Math.min(clipDuration, i * frameInterval);
         content.push({ type: 'text', text: 'FRAME_TIMESTAMP_SECONDS=' + timestamp.toFixed(2) });
@@ -1530,13 +1530,13 @@ async function startCloudflareOriginalExtraction(
       }
       const output = payload.result?.response || payload.result?.text ||
         payload.result?.caption || payload.response || payload.text || '';
-      if (!output.trim()) continue;
+      if (!output.trim()) return;
       let parsed: { items?: Array<Record<string, unknown>> };
       try {
         parsed = extractJson(output) as { items?: Array<Record<string, unknown>> };
       } catch {
         // Non-JSON model output is not trusted as verified source text.
-        continue;
+        return;
       }
       for (const item of Array.isArray(parsed.items) ? parsed.items : []) {
         const text = typeof item.text === 'string' ? item.text.trim() : '';
