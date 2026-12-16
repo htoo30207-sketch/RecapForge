@@ -689,8 +689,18 @@ export default function ScriptStudio({
         originalText: item.text,
       })),
       requiredOutput: {
+        style: 'storytelling',
+        source_language: 'English/Chinese (မူရင်းအလိုက်)',
+        target_language: 'Burmese',
+        source_text: originalItems.map((item) => item.text).join('\\n'),
+        translated_story_text: 'ID အလိုက် ဘာသာပြန်ထားသော ဇာတ်ကြောင်းအပြည့်အစုံ',
+        narrative_notes: {
+          tone: 'စိတ်ဝင်စားဖွယ်၊ သည်းထိတ်ရင်ဖိုပြီး သဘာဝကျသော မြန်မာဇာတ်ကြောင်းဟန်',
+          pacing: 'မူရင်းဖြစ်ရပ်အစဉ်နှင့် အချိန်အစဉ်ကို ထိန်းသိမ်းရန်',
+          key_imagery: [],
+        },
         translations: originalItems.map((item) => ({ id: item.id, text: 'မြန်မာဘာသာပြန်' })),
-        openingHook: { text: 'မြန်မာဘာသာဖြင့် သီးခြား Opening Hook' },
+        openingHook: { text: 'Main Story နှင့် သီးခြားဖြစ်သော မြန်မာ Opening Hook' },
       },
     };
     const normalizedStyle = String(scriptStyle || '').trim().toLowerCase();
@@ -747,10 +757,13 @@ export default function ScriptStudio({
       'ID၊ အစဉ်၊ Timestamp များကို မပြောင်းပါနှင့်။ Original Script စာသားကို မပြင်ပါနှင့်။',
       'မြန်မာစကားပြောဟန် SOV ဖြင့် ရေးပါ။ စာပေဆန်သော သည်၊ ၏၊ ၍ အသုံးများကို ရှောင်ပါ။',
       'ဘာသာပြန်ထားသော text နှင့် Opening Hook တွင် မြန်မာစာသားနှင့် မြန်မာဂဏန်းများကိုသာ အသုံးပြုပါ။ ASCII အင်္ဂလိပ်အက္ခရာနှင့် ASCII ဂဏန်း မသုံးပါနှင့်။',
-      'Opening Hook ကို Main Story ဘာသာပြန်များနှင့် သီးခြားထုတ်ပါ။ ရွေးချယ်ထားသော Script Style အတိုင်း မူရင်းအချက်အလက်ကိုသာ အသုံးပြုပြီး စိတ်ဝင်စားဖွယ် အဖွင့် ၁-၂ ကြောင်းရေးပါ။',
-      'မူရင်း Original Script item တစ်ခုချင်းစီအတွက် translations ထဲတွင် ID တူညီစွာ တစ်ခုစီ ထည့်ပါ။ တစ်ခုမျှ မချန်ပါနှင့်။',
+      'အဓိကဇာတ်ကြောင်းကို STORYTELLING STYLE ဖြင့် ရေးပါ။ သဘာဝကျသော မြန်မာစကားပြောဟန်၊ သည်းထိတ်ရင်ဖိုမှု၊ လေထုခံစားချက်နှင့် မူရင်းတွင် အမှန်တကယ်ပါရှိသော စိတ်ခံစားမှုအရိပ်အယောင်ကို ထိန်းသိမ်းပါ။ စာလုံးချင်း တိုက်ရိုက်ဘာသာပြန်ခြင်း မလုပ်ပါနှင့်။ သို့သော် မူရင်းတွင်မပါသော အချက်အလက်၊ မြင်ကွင်း၊ အတွေးနှင့် ခံစားချက်ကို မတီထွင်ပါနှင့်။',
+      'source_text တွင် မူရင်း originalItems စာသားအားလုံးကို ID အစဉ်အတိုင်း အပြည့်အစုံ ထည့်ပါ။ translated_story_text တွင် translations အားလုံးကို ID အစဉ်အတိုင်း စီးဆင်းသော ဇာတ်ကြောင်းတစ်ပုဒ်အဖြစ် ပေါင်းစပ်ရေးပါ။',
+      'narrative_notes ထဲတွင် tone၊ pacing နှင့် key_imagery ကို မူရင်းစာသားမှ အထောက်အထားရှိသည့်အတိုင်းသာ အကျဉ်းချုပ်ရေးပါ။ မူရင်းတွင် မပါသော imagery ကို မထည့်ပါနှင့်။',
+      'Opening Hook ကို Main Story နှင့် သီးခြားထုတ်ပါ။ Hook သည် ပရိသတ်စိတ်ဝင်စားစေမည့် အဖွင့် ၁-၂ ကြောင်းဖြစ်ရမည်။ Main Story ထဲမှ အတည်ပြုနိုင်သော အချက်အလက်ကိုသာ အသုံးပြုပြီး ဇာတ်လမ်း၏ အဖြစ်အပျက်ကို မလွဲမှားစေပါနှင့်။',
+      'မူရင်း Original Script item တစ်ခုချင်းစီအတွက် translations ထဲတွင် ID တူညီစွာ တစ်ခုစီ ထည့်ပါ။ တစ်ခုမျှ မချန်ပါနှင့်။ translated_story_text သည် translations များ၏ အစဉ်လိုက်ပေါင်းစပ်ထားသော စာသားဖြစ်ရမည်။',
       'အဖြေကို JSON သာ ပြန်ပေးပါ။ Markdown code fence သို့မဟုတ် အခြားရှင်းလင်းချက် မထည့်ပါနှင့်။',
-      'JSON ပုံစံ: {"translations":[{"id":"မူရင်း ID","text":"မြန်မာဘာသာပြန်"}],"openingHook":{"text":"မြန်မာ Opening Hook"}}',
+      'JSON ပုံစံ: {"style":"storytelling","source_language":"English/Chinese (မူရင်းအလိုက်)","target_language":"Burmese","source_text":"မူရင်းစာသားအားလုံး","translated_story_text":"စီးဆင်းသော မြန်မာဇာတ်ကြောင်း","narrative_notes":{"tone":"...","pacing":"...","key_imagery":["..."]},"translations":[{"id":"မူရင်း ID","text":"ထို ID အတွက် မြန်မာဘာသာပြန်"}],"openingHook":{"text":"သီးခြား မြန်မာ Opening Hook"}}',
       'SOURCE DATA:',
       JSON.stringify(payload, null, 2),
     ].join('\\n');
