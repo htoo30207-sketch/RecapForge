@@ -643,7 +643,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
       const scenesText = normalizedText(orderedScenes.map((scene) => scene.text).join('\n'));
       const hookText = scriptWorkflowStatus.hookText.trim();
       const completeScriptText = normalizedText([hookText, ...orderedScenes.map((scene) => scene.text)].filter(Boolean).join('\n'));
-      const canAlignScenes = orderedScenes.length > 1 &&
+      const canAlignScenes = orderedScenes.length > 0 &&
         (scenesText === normalizedText(settings.text) || completeScriptText === normalizedText(settings.text));
       let audioBlob: Blob;
       let fileName: string;
