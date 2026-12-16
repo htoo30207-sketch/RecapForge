@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 
 export interface VideoEffectsSettings {
-  aspectRatio: '9:16' | '16:9' | '1:1' | '4:3' | 'custom';
+  aspectRatio: 'platform' | '9:16' | '16:9' | '1:1' | '4:3' | 'custom';
   zoom: number;
   positionX: number;
   positionY: number;
@@ -33,7 +33,7 @@ interface VideoEffectsPanelProps {
 }
 
 const defaultSettings: VideoEffectsSettings = {
-  aspectRatio: '9:16',
+  aspectRatio: 'platform',
   zoom: 100,
   positionX: 0,
   positionY: 0,
@@ -141,7 +141,7 @@ export default function VideoEffectsPanel({
                   settings.aspectRatio === '9:16' ? '9 / 16' :
                   settings.aspectRatio === '1:1' ? '1 / 1' :
                   settings.aspectRatio === '4:3' ? '4 / 3' :
-                  settings.aspectRatio === 'custom' ? naturalAspectRatio : '16 / 9',
+                  settings.aspectRatio === 'custom' || settings.aspectRatio === 'platform' ? naturalAspectRatio : '16 / 9',
                 maxHeight: 'min(65vh, 560px)'
               }}
             >
@@ -238,7 +238,7 @@ export default function VideoEffectsPanel({
         <h3 className="font-semibold">Crop & Aspect Ratio</h3>
 
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-          {(['9:16', '16:9', '1:1', '4:3', 'custom'] as const).map(
+          {(['platform', '9:16', '16:9', '1:1', '4:3', 'custom'] as const).map(
             (ratio) => (
               <button
                 key={ratio}
@@ -250,7 +250,7 @@ export default function VideoEffectsPanel({
                     : 'border-white/10 bg-black/20'
                 }`}
               >
-                {ratio === 'custom' ? 'Custom' : ratio}
+                {ratio === 'platform' ? 'Use Export Platform' : ratio === 'custom' ? 'Original Ratio' : ratio}
               </button>
             )
           )}
