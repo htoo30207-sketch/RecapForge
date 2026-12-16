@@ -1,0 +1,74 @@
+/* RecapForge screenshot-matched dark / orange production-studio theme */
+:root {
+  color-scheme: dark;
+  --bg: #090a0d;
+  --panel: #121419;
+  --panel-hover: #1a1d23;
+  --border: #292d35;
+  --muted: #969ba6;
+  --purple: #f97316;
+  --purple-light: #fb923c;
+  --rf-accent: #f97316;
+  --rf-accent-strong: #ea580c;
+  --rf-accent-soft: rgba(249, 115, 22, .13);
+}
+body, .app-shell { background: var(--bg); color: #f5f5f5; }
+.sidebar { background: #0d0f13; border-color: var(--border); }
+.brand-icon, .workspace-avatar, .user-avatar, .top-avatar {
+  background: linear-gradient(135deg, #fb923c, #ea580c);
+  box-shadow: 0 5px 22px rgba(249,115,22,.16);
+}
+.brand-icon { border-radius: 12px; }
+.workspace-switcher, .global-search, .select-field, .tone-options button {
+  background: #15181e; border-color: #2d323b;
+}
+.nav-active { color: #fff; background: rgba(249,115,22,.13); box-shadow: inset 3px 0 var(--rf-accent); }
+.nav-active svg, .eyebrow, .tool-category, .text-button, .platform-card svg,
+.style-options button:hover, .style-options button.selected { color: #fb923c; }
+.nav-item:hover { background: #1c2027; }
+.plan-card { border-color: rgba(249,115,22,.38); background: linear-gradient(145deg,#24170f,#17130f); }
+.plan-icon { color: #fed7aa; background: #9a4318; }
+.plan-progress span { background: #f97316; }
+.welcome-section h1 span { color: #fb923c; }
+.primary-button { background: linear-gradient(110deg,#fb923c,#ea580c); box-shadow: 0 5px 18px rgba(249,115,22,.2); }
+.primary-button:hover { box-shadow: 0 8px 25px rgba(249,115,22,.3); }
+.stat-card, .tool-card, .panel, .platform-card {
+  background: #121419; border-color: #292d35; border-radius: 12px;
+}
+.stat-card:hover, .tool-card:hover { border-color: rgba(249,115,22,.55); background: #171a20; }
+.section-tag { color: #fdba74; border-color: rgba(249,115,22,.4); background: rgba(249,115,22,.1); }
+.tool-card { min-height: 150px; }
+.tool-icon.purple, .stat-icon.purple { color: #fdba74; background: rgba(249,115,22,.16); }
+.tool-icon.pink { color:#f9a8d4; background:#3c2034; }
+.tool-icon.orange, .stat-icon.orange { color:#fdba74; background:rgba(249,115,22,.16); }
+.tool-icon.cyan { color:#67e8f9; background:#15343a; }
+.tool-icon.yellow { color:#fde68a; background:#3b321b; }
+.tool-icon.blue, .stat-icon.blue { color:#93c5fd; background:#1b2d43; }
+.tool-icon.green, .stat-icon.green { color:#86efac; background:#183426; }
+.stat-icon { border-radius: 11px; }
+.style-options { background:#171a20; border-color:#3b3030; }
+.style-options button:hover, .style-options button.selected,
+.tone-options button:hover, .tone-options button.tone-active {
+  color:#fed7aa; border-color:#c65b1b; background:rgba(249,115,22,.13);
+}
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
+  outline-color:#fb923c;
+}
+input, textarea, select { accent-color:#f97316; }
+.status-purple { color:#fdba74; background:rgba(249,115,22,.15); }
+.project-progress span { background:#f97316; }
+.placeholder-icon { color:#fed7aa; background:rgba(249,115,22,.16); }
+.setting-note { color:#fdba74; }
+.page-content { max-width: 1680px; }
+.app-footer { border-color:var(--border); }
+@media (max-width:700px) {
+  .topbar { background:rgba(13,15,19,.96); }
+  .page-content { padding:20px 13px 18px; }
+  .welcome-section h1 { font-size:24px; line-height:1.25; }
+  .stats-grid { gap:9px; }
+  .stat-card { min-height:82px; }
+  .tool-card { min-height:148px; }
+  .panel { padding:15px 12px; }
+}
+/* Keep editor, voice, script and export controls visually consistent. */
+[class*="panel"], [class*="card"], [class*="section"] { scroll-margin-top:76px; }
