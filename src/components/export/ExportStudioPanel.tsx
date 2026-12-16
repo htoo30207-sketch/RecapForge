@@ -41,11 +41,9 @@ export default function ExportStudioPanel({
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
 
   const update = (changes: Partial<ExportSettings>) => {
-    setSettings((previous) => {
-      const next = { ...previous, ...changes };
-      onSettingsChange?.(next);
-      return next;
-    });
+    const next = { ...settings, ...changes };
+    setSettings(next);
+    onSettingsChange?.(next);
   };
 
   const presets = [
