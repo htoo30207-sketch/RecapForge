@@ -11,7 +11,7 @@ export interface ImportedVideo {
 }
 
 const MAX_VIDEO_SIZE = 2 * 1024 * 1024 * 1024;
-const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\\/+$/, '');
+const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
 
 const MIME_BY_EXTENSION: Record<string, string> = {
   mp4: 'video/mp4',
