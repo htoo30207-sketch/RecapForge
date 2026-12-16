@@ -1,5 +1,5 @@
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 export interface VideoEffectsSettings {
   aspectRatio: '9:16' | '16:9' | '1:1' | '4:3' | 'custom';
@@ -25,6 +25,7 @@ export interface VideoEffectsSettings {
 interface VideoEffectsPanelProps {
   onSettingsChange?: (settings: VideoEffectsSettings) => void;
   onLogoFileChange?: (file: File | null) => void;
+  videoSrc?: string;
 }
 
 const defaultSettings: VideoEffectsSettings = {
@@ -51,7 +52,15 @@ const defaultSettings: VideoEffectsSettings = {
 export default function VideoEffectsPanel({
   onSettingsChange,
   onLogoFileChange,
+  videoSrc,
 }: VideoEffectsPanelProps) {
+  const [logoPreviewUrl, setLogoPreviewUrl] = useState('');
+
+  useEffect(() => {
+    return () => {
+      if (logoPreviewUrl) URL.revokeObjectURL(logoPreviewUrl);
+    };
+  }, [logoPreviewUrl]);
   const [settings, setSettings] =
     useState<VideoEffectsSettings>(defaultSettings);
 
@@ -106,51 +115,72 @@ export default function VideoEffectsPanel({
       </div>
 
       <div className="space-y-3 rounded-xl border border-white/10 bg-white/5 p-4">
-        <h3 className="font-semibold">Preview Simulation</h3>
-
-        <div className="flex min-h-56 items-center justify-center overflow-hidden rounded-lg bg-black p-4">
-          <div
-            className="relative flex items-center justify-center overflow-hidden bg-gradient-to-br from-purple-900 to-gray-800"
-            style={{
-              width: settings.aspectRatio === '16:9' ? 280 : 170,
-              aspectRatio:
-                settings.aspectRatio === '9:16'
-                  ? '9 / 16'
-                  : settings.aspectRatio === '1:1'
-                    ? '1 / 1'
-                    : settings.aspectRatio === '4:3'
-                      ? '4 / 3'
-                      : '16 / 9',
-              filter,
-              transform,
-            }}
-          >
-            <span className="text-center text-sm font-bold">
-              Video Preview
-            </span>
-
-            {settings.watermarkEnabled && (
-              <span
-                className={`absolute max-w-[80%] truncate text-xs font-bold ${
-                  settings.watermarkPosition === 'top-left'
-                    ? 'left-2 top-2'
-                    : settings.watermarkPosition === 'top-right'
-                      ? 'right-2 top-2'
-                      : settings.watermarkPosition === 'bottom-left'
-                        ? 'bottom-2 left-2'
-                        : 'bottom-2 right-2'
-                }`}
-                style={{ opacity: settings.watermarkOpacity / 100 }}
-              >
-                {settings.watermarkText}
-              </span>
-            )}
-          </div>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="font-semibold">Live Video Preview</h3>
+          <span className="text-xs text-gray-400">ပြင်ဆင်မှုများကို တိုက်ရိုက်ကြည့်ပါ</span>
         </div>
-
+        <div className="flex min-h-56 items-center justify-center overflow-hidden rounded-lg bg-black p-3">
+          {videoSrc ? (
+            <div
+              className="relative mx-auto overflow-hidden bg-black"
+              style={{
+                width: settings.aspectRatio === '16:9' ? '100%' : 'min(100%, 280px)',
+                aspectRatio:
+                  settings.aspectRatio === '9:16' ? '9 / 16' :
+                  settings.aspectRatio === '1:1' ? '1 / 1' :
+                  settings.aspectRatio === '4:3' ? '4 / 3' : '16 / 9',
+                maxHeight: 'min(65vh, 560px)'
+              }}
+            >
+              <video
+                src={videoSrc}
+                controls
+                playsInline
+                preload="metadata"
+                className="absolute inset-0 h-full w-full object-contain"
+                style={{
+                  filter,
+                  transform,
+                  transformOrigin: 'center center'
+                }}
+              />
+              {settings.watermarkEnabled && settings.watermarkText.trim() && (
+                <span
+                  className={`pointer-events-none absolute z-10 max-w-[80%] truncate text-xs font-bold text-white ${
+                    settings.watermarkPosition === 'top-left' ? 'left-2 top-2' :
+                    settings.watermarkPosition === 'top-right' ? 'right-2 top-2' :
+                    settings.watermarkPosition === 'bottom-left' ? 'bottom-2 left-2' :
+                    'bottom-2 right-2'
+                  }`}
+                  style={{ opacity: settings.watermarkOpacity / 100, textShadow: '0 1px 3px #000' }}
+                >
+                  {settings.watermarkText}
+                </span>
+              )}
+              {settings.logoEnabled && logoPreviewUrl && (
+                <img
+                  src={logoPreviewUrl}
+                  alt="Logo preview"
+                  className={`pointer-events-none absolute z-20 max-h-[18%] max-w-[28%] object-contain ${
+                    settings.logoPosition === 'top-left' ? 'left-2 top-2' :
+                    settings.logoPosition === 'top-right' ? 'right-2 top-2' :
+                    settings.logoPosition === 'bottom-left' ? 'bottom-2 left-2' :
+                    'bottom-2 right-2'
+                  }`}
+                  style={{ opacity: settings.logoOpacity / 100 }}
+                />
+              )}
+            </div>
+          ) : (
+            <div className="flex min-h-48 w-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-white/20 px-4 text-center text-sm text-gray-400">
+              <span className="text-2xl">▶</span>
+              <strong className="text-white">Video Preview မရသေးပါ</strong>
+              <span>My Projects ထဲက Project ကိုဖွင့်ပြီး Video ကို Import လုပ်ပါ။ ပြီးရင် ဒီနေရာမှာ Video ပေါ်လာပါမယ်။</span>
+            </div>
+          )}
+        </div>
         <p className="text-xs text-gray-500">
-          ဤနေရာသည် Effect Preview Simulation ဖြစ်ပြီး မူရင်းဗီဒီယိုကို
-          တကယ်ပြင်ဆင်ထားခြင်း မဟုတ်သေးပါ။
+          Zoom၊ Position၊ Rotation၊ Flip၊ Brightness၊ Contrast၊ Saturation၊ Blur၊ Watermark နဲ့ Logo တို့ကို ဒီ Video ပေါ်မှာ တိုက်ရိုက်မြင်နိုင်ပါတယ်။
         </p>
       </div>
 
@@ -388,7 +418,14 @@ export default function VideoEffectsPanel({
         <div className="space-y-3">
           <label className="block text-sm text-gray-300">Logo Image (PNG / JPG / WebP)</label>
           <input type="file" accept="image/png,image/jpeg,image/webp"
-            onChange={(event) => onLogoFileChange?.(event.target.files?.[0] || null)}
+            onChange={(event) => {
+              const file = event.target.files?.[0] || null;
+              onLogoFileChange?.(file);
+              setLogoPreviewUrl((previous) => {
+                if (previous) URL.revokeObjectURL(previous);
+                return file ? URL.createObjectURL(file) : '';
+              });
+            }}
             className="w-full rounded-lg border border-white/10 bg-black/30 p-3 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-purple-600 file:px-3 file:py-2 file:text-white" />
           <p className="text-xs text-gray-500">အများဆုံး 20MB။ Transparent PNG Logo ကို အသုံးပြုရန် အကြံပြုပါတယ်။</p>
         </div>
