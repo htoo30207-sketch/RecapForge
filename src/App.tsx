@@ -66,7 +66,7 @@ const tools: ToolItem[] = [
   },
   {
     title: '2. Original Script & Hook',
-    description: 'Extract the original script, then paste your ChatGPT-translated Hook.',
+    description: 'Extract the original script; Burmese translation and Opening Hook are generated and saved automatically.',
     icon: FileText,
     color: 'pink',
     category: 'STEP 2',
@@ -74,7 +74,7 @@ const tools: ToolItem[] = [
   },
   {
     title: '3. Voice Over',
-    description: 'Import Burmese translation and generate narration audio.',
+    description: 'Generate narration from the automatically saved Burmese Scene Scripts.',
     icon: Mic2,
     color: 'orange',
     category: 'STEP 3',
