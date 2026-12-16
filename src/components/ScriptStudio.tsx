@@ -644,11 +644,11 @@ export default function ScriptStudio({
     setScripts(nextScripts);
   }
 
-  function applyTranslationsToSceneScripts(translations: Record<string, string>, sourceScenes: SceneItem[] = validScenes) {
-    if (!project || !sourceScenes.length) return { applied: 0, skipped: originalItems.length };
+  function applyTranslationsToSceneScripts(translations: Record<string, string>, sourceScenes: SceneItem[] = validScenes, sourceItems: OriginalScriptItem[] = originalItems) {
+    if (!project || !sourceScenes.length) return { applied: 0, skipped: sourceItems.length };
     const grouped = new Map<string, Array<{ start: number; text: string }>>();
     let skipped = 0;
-    for (const original of originalItems) {
+    for (const original of sourceItems) {
       const translated = translations[original.id];
       if (!translated || typeof original.start !== 'number' || typeof original.end !== 'number' || original.end <= original.start) { if (translated) skipped += 1; continue; }
       const matches = sourceScenes.filter(scene => original.start! >= scene.start - 0.03 && original.end! <= scene.end + 0.03);
@@ -666,6 +666,7 @@ export default function ScriptStudio({
 
   async function generateOpeningHookAutomatically(items: OriginalScriptItem[], translations: Record<string, string>) {
     if (!project || !recapStorageKey || hookGenerating || generatedHookScript.trim() || hookGenerationStartedProjectRef.current === project.id) return;
+    try { const cached = getProjectStorageItem(recapStorageKey); const parsed = cached ? JSON.parse(cached) : null; if (typeof parsed?.hookScript === 'string' && parsed.hookScript.trim()) { setGeneratedHookScript(parsed.hookScript); return; } } catch { /* regenerate if cached hook is unreadable */ }
     const translatedItems = items.filter(item => translations[item.id]?.trim()).map(item => ({ id: item.id, text: translations[item.id] }));
     if (!translatedItems.length) return;
     hookGenerationStartedProjectRef.current = project.id; setHookGenerating(true);
@@ -790,7 +791,7 @@ export default function ScriptStudio({
     const pendingItems = items.filter((item) => !next[item.id]);
     if (!pendingItems.length) {
       setImportedTranslations(next); setTranslationProgress(100);
-      const mapped = applyTranslationsToSceneScripts(next, detectedScenes);
+      const mapped = applyTranslationsToSceneScripts(next, detectedScenes, items);
       setMessage(`ဘာသာပြန်ပြီးပါပြီ။ Scene ထဲ ${mapped.applied} ခု အလိုအလျောက် သိမ်းပြီးပါပြီ။`);
       await generateOpeningHookAutomatically(items, next); return;
     }
