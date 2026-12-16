@@ -889,18 +889,37 @@ export default function ScriptStudio({
     setMessage('Video ကို အလိုအလျောက် Scene ခွဲခြားနေပါတယ်။ ခဏစောင့်ပါ။');
 
     try {
-      const detectedScenes = await detectScenesAutomatically(
-        video.previewUrl || video.file,
-        video.duration,
-        0.22,
-        (progress) => {
-          const overallProgress = Math.min(20, Math.round(progress * 0.2));
-          setExtractionProgress(overallProgress);
-          setExtractionStatus(`scene-detection-${progress}%`);
-          setExtractionStage(`Scene များကို အလိုအလျောက် ခွဲခြားနေပါတယ်။ ${progress}%`);
-          setMessage(`Scene များကို အလိုအလျောက် ခွဲခြားနေပါတယ်။ ${progress}%`);
-        }
-      );
+      let detectedScenes: SceneItem[];
+      try {
+        detectedScenes = await detectScenesAutomatically(
+          video.previewUrl || video.file,
+          video.duration,
+          0.22,
+          (progress) => {
+            const overallProgress = Math.min(20, Math.round(progress * 0.2));
+            setExtractionProgress(overallProgress);
+            setExtractionStatus(`scene-detection-${progress}%`);
+            setExtractionStage(`Scene များကို အလိုအလျောက် ခွဲခြားနေပါတယ်။ ${progress}%`);
+            setMessage(`Scene များကို အလိုအလျောက် ခွဲခြားနေပါတယ်။ ${progress}%`);
+          }
+        );
+      } catch (sceneError) {
+        // Preview decoding must never block server-side Original Script extraction.
+        const fallbackDuration = Number.isFinite(video.duration) && video.duration > 0
+          ? video.duration
+          : 0;
+        if (!fallbackDuration) throw sceneError;
+        detectedScenes = [{
+          id: `auto-full-${project.id}`,
+          start: 0,
+          end: fallbackDuration,
+        }];
+        setExtractionProgress(20);
+        setExtractionStatus('scene-detection-fallback');
+        setExtractionStage('Video Preview မဖွင့်နိုင်သဖြင့် Full Video Scene တစ်ခုအဖြစ် အလိုအလျောက် သိမ်းပြီး Extraction ဆက်လုပ်နေပါတယ်။');
+        setMessage('Video Preview မဖွင့်နိုင်သော်လည်း Original Script Extraction ကို ဆက်လုပ်နေပါတယ်။');
+        console.warn('Automatic scene detection used full-video fallback:', sceneError);
+      }
       setScenes(detectedScenes);
       setVideoName(video.name);
       setProjectStorageItem(
