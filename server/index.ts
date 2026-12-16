@@ -1464,7 +1464,7 @@ async function processExtractionJob(
         coreEnd + (chunkIndex < totalChunks - 1 ? EXTRACTION_CHUNK_OVERLAP_SECONDS : 0)
       );
       const clipDuration = clipEnd - clipStart;
-      const copyGroqStreams = provider !== 'gemini';
+      const copyCloudflareStreams = true;
       const chunkPath = join(
         tmpdir(),
         `recapforge-${job.id}-part-${String(chunkIndex + 1).padStart(4, '0')}.${copyGroqStreams ? 'mkv' : 'mp4'}`
@@ -1476,13 +1476,13 @@ async function processExtractionJob(
       job.progressStage = `Video အပိုင်း ${chunkIndex + 1}/${totalChunks} ကို အမြန်ပြင်ဆင်နေပါတယ်။`;
       job.updatedAt = new Date().toISOString();
 
-      console.log(`Preparing extraction chunk ${chunkIndex + 1}/${totalChunks}: mode=${copyGroqStreams ? 'stream-copy' : 'Gemini-compatible-transcode'}.`);
+      console.log(`Preparing extraction chunk ${chunkIndex + 1}/${totalChunks}: mode=${copyCloudflareStreams ? 'stream-copy' : 'transcode'}.`);
       const chunkSize = await createExtractionChunk(
         filePath,
         chunkPath,
         clipStart,
         clipDuration,
-        copyGroqStreams
+        copyCloudflareStreams
       );
 
       const chunkName = `${job.fileName}-part-${chunkIndex + 1}.${copyGroqStreams ? 'mkv' : 'mp4'}`;
