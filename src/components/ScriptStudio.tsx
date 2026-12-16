@@ -677,7 +677,7 @@ export default function ScriptStudio({
     URL.revokeObjectURL(url);
   }
 
-  function buildChatGPTTranslationPrompt(): string {
+  function buildGeminiTranslationPrompt(): string {
     const payload = {
       project: project?.name || 'RecapForge',
       scriptStyle,
@@ -762,17 +762,18 @@ export default function ScriptStudio({
       'narrative_notes ထဲတွင် tone၊ pacing နှင့် key_imagery ကို မူရင်းစာသားမှ အထောက်အထားရှိသည့်အတိုင်းသာ အကျဉ်းချုပ်ရေးပါ။ မူရင်းတွင် မပါသော imagery ကို မထည့်ပါနှင့်။',
       'Opening Hook ကို Main Story နှင့် သီးခြားထုတ်ပါ။ Hook သည် ပရိသတ်စိတ်ဝင်စားစေမည့် အဖွင့် ၁-၂ ကြောင်းဖြစ်ရမည်။ Main Story ထဲမှ အတည်ပြုနိုင်သော အချက်အလက်ကိုသာ အသုံးပြုပြီး ဇာတ်လမ်း၏ အဖြစ်အပျက်ကို မလွဲမှားစေပါနှင့်။',
       'မူရင်း Original Script item တစ်ခုချင်းစီအတွက် translations ထဲတွင် ID တူညီစွာ တစ်ခုစီ ထည့်ပါ။ တစ်ခုမျှ မချန်ပါနှင့်။ translated_story_text သည် translations များ၏ အစဉ်လိုက်ပေါင်းစပ်ထားသော စာသားဖြစ်ရမည်။',
-      'အဖြေကို JSON သာ ပြန်ပေးပါ။ Markdown code fence သို့မဟုတ် အခြားရှင်းလင်းချက် မထည့်ပါနှင့်။',
+      'ဤ JSON ကို RecapForge Gemini Import မှ တိုက်ရိုက်လက်ခံမည်ဖြစ်သည်။ translations အားလုံးကို originalItems နှင့် အရေအတွက်တူ၊ ID တူညီပြီး အစဉ်မပြောင်းဘဲ တစ်ခုချင်းစီ ထုတ်ပါ။ ID တစ်ခုမျှ မပျောက်၊ မထပ်၊ မပြောင်းရ။',
+      'အဖြေကို တရားဝင် JSON သာ ပြန်ပေးပါ။ Markdown code fence၊ JSON မတိုင်မီ/နောက်တွင် ရှင်းလင်းချက်၊ comment သို့မဟုတ် trailing comma မထည့်ပါနှင့်။ JSON string များအတွင်း လိုအပ်သော quote နှင့် newline များကို မှန်ကန်စွာ escape လုပ်ပါ။',
       'JSON ပုံစံ: {"style":"storytelling","source_language":"English/Chinese (မူရင်းအလိုက်)","target_language":"Burmese","source_text":"မူရင်းစာသားအားလုံး","translated_story_text":"စီးဆင်းသော မြန်မာဇာတ်ကြောင်း","narrative_notes":{"tone":"...","pacing":"...","key_imagery":["..."]},"translations":[{"id":"မူရင်း ID","text":"ထို ID အတွက် မြန်မာဘာသာပြန်"}],"openingHook":{"text":"သီးခြား မြန်မာ Opening Hook"}}',
       'SOURCE DATA:',
       JSON.stringify(payload, null, 2),
     ].join('\n');
   }
 
-  async function copyChatGPTTranslationPrompt() {
+  async function copyGeminiTranslationPrompt() {
     if (!originalItems.length) { setMessage('Copy လုပ်ရန် Original Script မရှိသေးပါ။'); return; }
     try {
-      await navigator.clipboard.writeText(buildChatGPTTranslationPrompt());
+      await navigator.clipboard.writeText(buildGeminiTranslationPrompt());
       setMessage('Original Script၊ Timestamp၊ ID နဲ့ Hook Prompt ကို Copy လုပ်ပြီးပါပြီ။ ChatGPT ထဲ Paste လုပ်ပါ။');
     } catch {
       setMessage('Clipboard Copy မအောင်မြင်ပါ။ Download ခလုတ်ကို အသုံးပြုပါ။');
@@ -799,15 +800,15 @@ export default function ScriptStudio({
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
-    anchor.download = (project?.name || 'recapforge') + '-chatgpt-translation-prompt.txt';
+    anchor.download = (project?.name || 'recapforge') + '-gemini-translation-prompt.txt';
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
     URL.revokeObjectURL(url);
-    setMessage('ChatGPT Translation Prompt ကို Download လုပ်ပြီးပါပြီ။');
+    setMessage('Gemini Translation Prompt ကို Download လုပ်ပြီးပါပြီ။');
   }
 
-  function importChatGPTTranslations() {
+  function importGeminiTranslations() {
     if (!project || !originalItems.length) {
       setMessage('အရင်ဆုံး Original Script ထုတ်ယူပါ။');
       return;
@@ -817,20 +818,27 @@ export default function ScriptStudio({
       const raw = translationJson.trim().replace(/^\uFEFF/u, '').replace(/^\s*```(?:json)?\s*/iu, '').replace(/\s*```\s*$/u, '');
       parsed = JSON.parse(raw);
     } catch {
-      setMessage('JSON ဖတ်မရပါ။ ChatGPT မှ JSON အပြည့်အစုံကို ပြန်ကူးထည့်ပါ။');
+      setMessage('JSON ဖတ်မရပါ။ Gemini မှ JSON အပြည့်အစုံကို ပြန်ကူးထည့်ပါ။');
       return;
     }
     if (!parsed || !Array.isArray(parsed.translations) || parsed.translations.length === 0) {
-      setMessage('translations စာရင်း မတွေ့ပါ။ ChatGPT JSON ပုံစံကို စစ်ဆေးပါ။');
+      setMessage('translations စာရင်း မတွေ့ပါ။ Gemini JSON ပုံစံကို စစ်ဆေးပါ။');
+      return;
+    }
+    if (parsed.translations.length !== originalItems.length) {
+      setMessage(`ဘာသာပြန် ID အရေအတွက် မကိုက်ညီပါ။ မူရင်း ${originalItems.length} ခုလုံးအတွက် Gemini JSON ထဲမှာ ID တစ်ခုစီ အပြည့်အစုံ ပါရပါမယ်။ မသိမ်းထားပါ။`);
       return;
     }
     const validIds = new Set(originalItems.map((item) => item.id));
     const next = { ...importedTranslations };
     const seen = new Set<string>();
-    for (const entry of parsed.translations) {
+    for (let index = 0; index < parsed.translations.length; index += 1) {
+      const entry = parsed.translations[index];
+      const expectedId = originalItems[index].id;
       if (!entry || typeof entry.id !== 'string' || !validIds.has(entry.id) ||
-          seen.has(entry.id) || typeof entry.text !== 'string' || !entry.text.trim()) {
-        setMessage('JSON ထဲမှာ မသိသော ID၊ ID ထပ်နေခြင်း သို့မဟုတ် ဘာသာပြန်စာသားဗလာ ပါနေပါတယ်။ မသိမ်းထားပါ။');
+          entry.id !== expectedId || seen.has(entry.id) ||
+          typeof entry.text !== 'string' || !entry.text.trim()) {
+        setMessage(`ID အစဉ် သို့မဟုတ် ဘာသာပြန်စာသား မမှန်ပါ။ ${index + 1} ခုမြောက် ID ကို မူရင်းအစဉ်အတိုင်း ပြန်စစ်ပြီး Gemini JSON အပြည့်အစုံကို ထည့်ပါ။ မသိမ်းထားပါ။`);
         return;
       }
       seen.add(entry.id);
@@ -850,7 +858,7 @@ export default function ScriptStudio({
       setGeneratedHookScript(hookText.trim());
     }
     setTranslationJson('');
-    setMessage(`ChatGPT ဘာသာပြန် ${seen.size} ခု Import လုပ်ပြီးပါပြီ။ Scene ထဲ ${mapped.applied} ခု ထည့်သိမ်းပြီးပါပြီ.${typeof hookText === 'string' && hookText.trim() ? ' Opening Hook ကိုလည်း သီးခြားသိမ်းပြီးပါပြီ။' : ''}`);
+    setMessage(`Gemini ဘာသာပြန် ${seen.size} ခု Import လုပ်ပြီးပါပြီ။ Scene ထဲ ${mapped.applied} ခု ထည့်သိမ်းပြီးပါပြီ.${typeof hookText === 'string' && hookText.trim() ? ' Opening Hook ကိုလည်း သီးခြားသိမ်းပြီးပါပြီ။' : ''}`);
   }
 
   function reloadScenes() {
@@ -1202,9 +1210,9 @@ export default function ScriptStudio({
         )}
 
         <div className="panel" style={{ marginTop: '22px' }}>
-          <h3><Sparkles size={17} /> Opening Hook — ChatGPT Import</h3>
+          <h3><Sparkles size={17} /> Opening Hook — Gemini Import</h3>
           {generatedHookScript.trim() ? <p style={{ whiteSpace: 'pre-wrap', lineHeight: 1.8 }}>{generatedHookScript}</p> :
-            <p className="setting-note">ChatGPT မှ Opening Hook ကို ပြန်ထည့်ပြီး Import လုပ်ပါ။</p>}
+            <p className="setting-note">Gemini မှ Opening Hook ကို ပြန်ထည့်ပြီး Import လုပ်ပါ။</p>}
         </div>
 
         <div className="panel" style={{ marginTop: '22px' }}>
@@ -1216,14 +1224,14 @@ export default function ScriptStudio({
           <p>Script Style: <strong>{scriptStyle}</strong></p>
           <p>Voice Tone: <strong>{voiceTone}</strong></p>
 
-          <p className="setting-note">Cloudflare AI ကို Original Script ထုတ်ယူရန်သာ အသုံးပြုပါတယ်။ မြန်မာဘာသာပြန်ခြင်းနဲ့ Opening Hook ကို ChatGPT မှာ ကိုယ်တိုင်ပြုလုပ်ပြီး အောက်ကနေ Import လုပ်ပါ။</p>
+          <p className="setting-note">Cloudflare AI ကို Original Script ထုတ်ယူရန်သာ အသုံးပြုပါတယ်။ မြန်မာဘာသာပြန်ခြင်းနဲ့ Opening Hook ကို Gemini မှာ ကိုယ်တိုင်ပြုလုပ်ပြီး အောက်ကနေ Import လုပ်ပါ။</p>
         </div>
 
         <div className="panel" style={{ marginTop: '20px' }}>
-          <h3><Sparkles size={17} /> ChatGPT မှ ဘာသာပြန်ပြီး ပြန်ထည့်ရန်</h3>
-          <p className="setting-note">Original Script နဲ့ Timestamp တွေပါဝင်တဲ့ Prompt ကို Download လုပ်ပြီး ChatGPT မှာ ဘာသာပြန်ပါ။ ChatGPT ရဲ့ JSON အဖြေကို အောက်မှာ Paste လုပ်ပြီး Import နှိပ်ပါ။ Hook ကိုလည်း သီးခြားသိမ်းပေးပါမယ်။</p>
-          <button className="primary-button" onClick={copyChatGPTTranslationPrompt} disabled={!originalItems.length || extracting} style={{ width: '100%' }}>
-            <Copy size={17} /> ChatGPT အတွက် Original Script + Hook ကို Copy လုပ်ရန်
+          <h3><Sparkles size={17} /> Gemini မှ ဘာသာပြန်ပြီး ပြန်ထည့်ရန်</h3>
+          <p className="setting-note">Original Script၊ ID နဲ့ Timestamp တွေပါဝင်တဲ့ Prompt ကို Copy သို့မဟုတ် Download လုပ်ပြီး Gemini မှာ ဘာသာပြန်ပါ။ Gemini ရဲ့ JSON အဖြေကို အောက်မှာ Paste လုပ်ပြီး Import နှိပ်ပါ။ Hook ကိုလည်း သီးခြားသိမ်းပေးပါမယ်။</p>
+          <button className="primary-button" onClick={copyGeminiTranslationPrompt} disabled={!originalItems.length || extracting} style={{ width: '100%' }}>
+            <Copy size={17} /> Gemini အတွက် Original Script + Hook ကို Copy လုပ်ရန်
           </button>
           <button className="primary-button" onClick={downloadChatGPTTranslationPack} disabled={!originalItems.length || extracting} style={{ width: '100%', marginTop: '8px' }}>
             <Download size={17} /> Prompt TXT Download
@@ -1231,12 +1239,12 @@ export default function ScriptStudio({
           <textarea
             value={translationJson}
             onChange={(event) => setTranslationJson(event.target.value)}
-            placeholder={'ChatGPT ကပေးတဲ့ JSON ကို ဒီမှာ Paste လုပ်ပါ...'}
+            placeholder={'Gemini ကပေးတဲ့ JSON ကို ဒီမှာ Paste လုပ်ပါ...'}
             rows={8}
             style={{ width: '100%', boxSizing: 'border-box', marginTop: '12px', padding: '12px', borderRadius: '10px', border: '1px solid var(--border-color, #444)', background: 'var(--input-bg, transparent)', color: 'inherit', font: 'inherit' }}
           />
-          <button className="primary-button" onClick={importChatGPTTranslations} disabled={!translationJson.trim() || !originalItems.length || extracting} style={{ width: '100%', marginTop: '8px' }}>
-            <FileText size={17} /> Import ChatGPT Burmese JSON + Hook
+          <button className="primary-button" onClick={importGeminiTranslations} disabled={!translationJson.trim() || !originalItems.length || extracting} style={{ width: '100%', marginTop: '8px' }}>
+            <FileText size={17} /> Import Gemini Burmese JSON + Hook
           </button>
         </div>
 
