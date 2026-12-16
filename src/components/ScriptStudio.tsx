@@ -1213,6 +1213,7 @@ export default function ScriptStudio({
             <option value="free-auto">Free Auto (Groq → OpenRouter)</option>
             <option value="groq">Groq Free</option>
             <option value="openrouter">OpenRouter Free</option>
+            <option value="cloudflare">Cloudflare Workers AI</option>
             <option value="gemini">Gemini (Existing)</option>
           </select>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', marginTop: '12px' }}>
