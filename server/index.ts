@@ -2,7 +2,7 @@
 import express, { Request, Response } from 'express';
 import { EdgeTTS } from 'node-edge-tts';
 import cors from 'cors';
-import { createHmac, createSign, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   createWriteStream,
   createReadStream,
@@ -1941,67 +1941,42 @@ function splitTtsText(text: string, maxChunkLength = 2000): string[] {
   return chunks;
 }
 
-function getGoogleServiceAccount(): { client_email: string; private_key: string; project_id?: string; token_uri?: string } {
-  const raw = process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim();
-  if (!raw) throw new Error('Gemini TTS မဖွင့်ရသေးပါ။ Render မှာ GOOGLE_SERVICE_ACCOUNT_JSON ကို သတ်မှတ်ပါ။');
-  let parsed: any;
-  try { parsed = JSON.parse(raw.startsWith('{') ? raw : Buffer.from(raw, 'base64').toString('utf8')); }
-  catch { throw new Error('GOOGLE_SERVICE_ACCOUNT_JSON ပုံစံမမှန်ပါ။ Service Account JSON ကို စစ်ပါ။'); }
-  if (typeof parsed.client_email !== 'string' || typeof parsed.private_key !== 'string') throw new Error('Google Service Account JSON မှ client_email သို့မဟုတ် private_key မတွေ့ပါ။');
-  return parsed;
-}
-
-function base64UrlJson(value: unknown): string {
-  return Buffer.from(JSON.stringify(value)).toString('base64url');
-}
-
-async function getGoogleTtsAccessToken(account: ReturnType<typeof getGoogleServiceAccount>): Promise<string> {
-  if (googleTtsAccessToken && Date.now() < googleTtsAccessTokenExpiresAt - 60_000) return googleTtsAccessToken;
-  const now = Math.floor(Date.now() / 1000);
-  const tokenUri = account.token_uri || 'https://oauth2.googleapis.com/token';
-  const unsigned = base64UrlJson({ alg: 'RS256', typ: 'JWT' }) + '.' + base64UrlJson({
-    iss: account.client_email, scope: 'https://www.googleapis.com/auth/cloud-platform',
-    aud: tokenUri, iat: now, exp: now + 3600
-  });
-  const signer = createSign('RSA-SHA256');
-  signer.update(unsigned);
-  signer.end();
-  const assertion = unsigned + '.' + signer.sign(account.private_key).toString('base64url');
-  const tokenResponse = await fetch(tokenUri, {
-    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion })
-  });
-  const tokenData: any = await tokenResponse.json().catch(() => ({}));
-  if (!tokenResponse.ok || typeof tokenData.access_token !== 'string') throw new Error('Google OAuth token မရပါ။ ' + String(tokenData.error_description || tokenData.error || tokenResponse.status).slice(0, 240));
-  googleTtsAccessToken = tokenData.access_token;
-  googleTtsAccessTokenExpiresAt = Date.now() + Number(tokenData.expires_in || 3600) * 1000;
-  return googleTtsAccessToken;
-}
-
 async function generateGeminiTtsWav(text: string, voice: string, rate: number, pitch: number, volume: number): Promise<Buffer> {
-  const account = getGoogleServiceAccount();
-  const project = process.env.GOOGLE_CLOUD_PROJECT?.trim() || account.project_id;
-  if (!project) throw new Error('Render မှာ GOOGLE_CLOUD_PROJECT ကို သတ်မှတ်ပါ။');
-  const location = (process.env.GOOGLE_TTS_LOCATION || 'us').trim();
-  if (!['global', 'us', 'eu'].includes(location)) throw new Error('GOOGLE_TTS_LOCATION ကို global, us သို့မဟုတ် eu ထဲမှ ရွေးပါ။');
-  const host = location === 'global' ? 'aiplatform.googleapis.com' : 'aiplatform.' + location + '.rep.googleapis.com';
-  const token = await getGoogleTtsAccessToken(account);
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) throw new Error('Gemini TTS မဖွင့်ရသေးပါ။ Render မှာ GEMINI_API_KEY ကို သတ်မှတ်ပါ။');
+
   const pace = rate === 1 ? 'natural speaking pace' : 'speaking pace approximately ' + rate.toFixed(2) + ' times normal';
   const pitchText = pitch === 0 ? 'natural pitch' : pitch < 0 ? 'slightly lower pitch (' + pitch + ' semitones)' : 'slightly higher pitch (' + pitch + ' semitones)';
   const style = 'Speak clearly in natural spoken Burmese (Myanmar language), with ' + pace + ', ' + pitchText + ', and ' + volume + '% vocal intensity. Read the Burmese text exactly; do not translate, summarize, or add words.';
-  const response = await fetch('https://' + host + '/v1/projects/' + encodeURIComponent(project) + '/locations/' + location + '/publishers/google/models/' + GEMINI_TTS_MODEL + ':generateContent', {
+
+  const response = await fetch(GEMINI_BASE + '/interactions', {
     method: 'POST',
-    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    headers: { 'x-goog-api-key': apiKey, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ text, speechMetadata: { style } }] }],
-      generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { voice } } }
+      model: GEMINI_TTS_MODEL,
+      input: [{
+        type: 'user_input',
+        content: [{
+          type: 'text',
+          text,
+          annotations: [{ type: 'speech_metadata', style }]
+        }]
+      }],
+      response_format: { type: 'audio' },
+      generation_config: { speech_config: [{ voice }] }
     })
   });
+
   const data: any = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error('Gemini TTS API အမှား: ' + String(data?.error?.message || ('Vertex AI returned HTTP ' + response.status)).slice(0, 400));
-  const audioPart = data?.candidates?.[0]?.content?.parts?.find((part: any) => typeof part?.inlineData?.data === 'string');
-  if (!audioPart?.inlineData?.data) throw new Error('Gemini TTS မှ WAV အသံဒေတာ မရရှိပါ။');
-  return Buffer.from(audioPart.inlineData.data, 'base64');
+  if (!response.ok) {
+    throw new Error('Gemini TTS API အမှား: ' + String(data?.error?.message || ('Gemini API returned HTTP ' + response.status)).slice(0, 400));
+  }
+  const audioPart = (data?.steps || [])
+    .filter((step: any) => step?.type === 'model_output')
+    .flatMap((step: any) => Array.isArray(step?.content) ? step.content : [])
+    .find((part: any) => part?.type === 'audio' && typeof part?.data === 'string');
+  if (!audioPart?.data) throw new Error('Gemini TTS မှ WAV အသံဒေတာ မရရှိပါ။');
+  return Buffer.from(audioPart.data, 'base64');
 }
 
 function extractPcmFromWav(wav: Buffer): Buffer {
@@ -2051,15 +2026,13 @@ async function convertWavToMp3(wav: Buffer): Promise<Buffer> {
 }
 
 app.get('/api/voice/status', (_req: Request, res: Response) => {
-  let accountProject = '';
-  try { accountProject = getGoogleServiceAccount().project_id || ''; } catch { /* configuration is not ready */ }
   res.json({
     success: true,
     providers: {
       edge: { configured: true, voices: [...EDGE_MYANMAR_VOICES] },
       gemini: {
-        configured: Boolean(process.env.GOOGLE_SERVICE_ACCOUNT_JSON && (process.env.GOOGLE_CLOUD_PROJECT || accountProject)),
-        model: GEMINI_TTS_MODEL, location: process.env.GOOGLE_TTS_LOCATION || 'us',
+        configured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+        model: GEMINI_TTS_MODEL,
         voices: [...GEMINI_TTS_VOICES]
       }
     }
