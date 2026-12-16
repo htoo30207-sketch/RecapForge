@@ -4133,6 +4133,7 @@ async function provisionRecapForgeD1Once(): Promise<void> {
 }
 
 async function startServer(): Promise<void> {
+  await provisionRecapForgeD1Once();
   try {
     await ensureMyanmarFont();
   } catch (error) {
