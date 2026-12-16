@@ -406,6 +406,9 @@ export default function ScriptStudio({
     setGeneratedHookScript('');
     setGeneratedMainStory('');
     setRecapModel('');
+    if (project?.id) {
+      setGeneratedHookScript(getProjectStorageItem(`recapforge-opening-hook-${project.id}`) || '');
+    }
   }, [project?.id]);
 
   const validScenes = useMemo(
@@ -588,8 +591,12 @@ export default function ScriptStudio({
       'Script Style သည် ရေးသားဟန်ကိုသာ သတ်မှတ်ပြီး မူရင်းအချက်အလက်ကို မပြောင်းလဲရပါ။',
       'Movie Recap Style ဆိုလျှင် ရုပ်ရှင်၏ အဓိကဖြစ်ရပ်များကို အစဉ်လိုက် ချိတ်ဆက်၍ တိုတောင်းရှင်းလင်းစွာ ပြောပြပါ။',
       'Story Recap Style ဆိုလျှင် ပုံပြင်တစ်ပုဒ်လို သဘာဝကျကျ ဆက်စပ်ပြောပြပါ၊ သို့သော် မူရင်းတွင် မပါသော အသေးစိတ်ကို မတီထွင်ပါနှင့်။',
-      'အဖြေကို {"translations":[{"id":"မူရင်း ID","text":"မြန်မာဘာသာပြန်"}]} ပုံစံရှိ JSON သာ ပြန်ပေးပါ။',
-      'ID အစဉ်နှင့် ID တန်ဖိုးများကို မပြောင်းပါနှင့်။ မူရင်းစာသားကို output ထဲတွင် ပြန်မထည့်ပါနှင့်။',
+      'အဓိကတာဝန်မှာ Original Script တစ်ကြောင်းချင်းစီကို သဘာဝကျသော မြန်မာစကားပြောဟန်ဖြင့် ဘာသာပြန်ရန်ဖြစ်သည်။ ID၊ မူရင်းအစဉ်၊ Timestamp နှင့် အဓိပ္ပာယ်ကို မပြောင်းပါနှင့်။',
+      'Opening Hook ကို Main Story ဘာသာပြန်များနှင့် သီးခြားရေးပါ။ Hook သည် Original Script ထဲက အတည်ပြုထားသော အချက်အလက်များကိုသာ အသုံးပြုပြီး စိတ်ဝင်စားဖွယ် အဖွင့်စာကြောင်း ၁-၂ ကြောင်းဖြစ်ရမည်။ ဇာတ်လမ်းထဲမပါသော အချက်အလက် မတီထွင်ပါနှင့်။',
+      'မြန်မာဘာသာပြန်ကို သဘာဝကျသော SOV စကားပြောဟန်ဖြင့် ရေးပါ။ သည်၊ ၏၊ ၍ ကဲ့သို့ စာပေဆန်သောပုံစံများနှင့် ထပ်ခါထပ်ခါ ဖြည့်စွက်စကားများကို ရှောင်ပါ။',
+      'မြန်မာစာသားသာ သုံးပါ။ ASCII အင်္ဂလိပ်အက္ခရာနှင့် ASCII ဂဏန်း မသုံးပါနှင့်။',
+      'အဖြေကို JSON သာ ပြန်ပေးပါ။ ပုံစံမှာ {"translations":[{"id":"မူရင်း ID","text":"မြန်မာဘာသာပြန်"}],"openingHook":{"text":"မြန်မာဘာသာဖြင့် Opening Hook"}} ဖြစ်ရမည်။',
+      'translations ထဲတွင် Original Script ID တစ်ခုစီအတွက် တစ်ခုစီပါရမည်။ ID တန်ဖိုး၊ အစဉ်၊ Timestamp ကို မပြောင်းပါနှင့်။ မူရင်းစာသားကို output ထဲ ပြန်မထည့်ပါနှင့်။ openingHook.text ကို translations ထဲ မထည့်ပါနှင့်။',
       '',
       'ORIGINAL SCRIPT:',
       JSON.stringify(sourceScenes, null, 2),
@@ -621,9 +628,16 @@ export default function ScriptStudio({
       return;
     }
 
-    const entries = (parsed as { translations?: unknown })?.translations;
+    const responseData = parsed as { translations?: unknown; openingHook?: { text?: unknown } };
+    const entries = responseData?.translations;
     if (!Array.isArray(entries) || entries.length === 0) {
       setMessage('JSON ထဲမှာ translations စာရင်း မတွေ့ပါ။');
+      return;
+    }
+    const importedHook = responseData.openingHook?.text;
+    if (responseData.openingHook !== undefined &&
+        (typeof importedHook !== 'string' || !importedHook.trim())) {
+      setMessage('openingHook.text မမှန်ပါ။ Hook စာသားကို စစ်ဆေးပါ။');
       return;
     }
 
@@ -669,8 +683,14 @@ export default function ScriptStudio({
         JSON.stringify(next)
       );
       setImportedTranslations(next);
+      if (typeof importedHook === 'string' && importedHook.trim()) {
+        setGeneratedHookScript(importedHook.trim());
+        if (project) {
+          setProjectStorageItem(`recapforge-opening-hook-${project.id}`, importedHook.trim());
+        }
+      }
       setTranslationJson('');
-      setMessage(`ဘာသာပြန် ${Object.keys(next).length} / ${originalItems.length} ခု သိမ်းပြီးပါပြီ။ ကျန်တဲ့ ID များကို နောက်ထပ် JSON Chunk နဲ့ ဆက်ထည့်နိုင်ပါတယ်။`);
+      setMessage(`ဘာသာပြန် ${Object.keys(next).length} / ${originalItems.length} ခု သိမ်းပြီးပါပြီ.${typeof importedHook === 'string' && importedHook.trim() ? ' Opening Hook ကိုလည်း သီးခြားသိမ်းပြီးပါပြီ။' : ' Hook မပါလျှင် Hook JSON ကို ထပ် Import လုပ်နိုင်ပါတယ်။'}`);
     } catch {
       setMessage('ဘာသာပြန်သိမ်းဆည်းရာမှာ အမှားဖြစ်နေပါတယ်။ Browser Storage ကို စစ်ပါ။');
     }
@@ -1224,15 +1244,15 @@ export default function ScriptStudio({
             style={{ width: '100%', marginTop: '12px' }}
           >
             <Sparkles size={17} />
-            Copy ChatGPT Translation Prompt
+            Copy ChatGPT Translation + Hook Prompt
           </button>
         </div>
 
         <div className="panel" style={{ marginTop: '16px' }}>
           <h3>Import ChatGPT Burmese JSON</h3>
           <p className="setting-note">
-            ChatGPT က ပြန်ပေးတဲ့ {"{"}translations: [...]{"}"} JSON ကို ဒီမှာ Paste လုပ်ပြီး Import နှိပ်ပါ။
-            Chunk တစ်ခုချင်း Import လုပ်နိုင်ပါတယ်။ မူရင်း ID မဟုတ်တာ၊ ID ထပ်တာနဲ့ စာသားဗလာဖြစ်တာကိုသာ ပယ်ချပါမယ်။
+            ChatGPT က ပြန်ပေးတဲ့ translations JSON ကို Paste လုပ်ပါ။ openingHook.text ပါလာလျှင် Hook ကိုလည်း သီးခြား Import လုပ်ပြီး သိမ်းပါမယ်။
+            Chunk တစ်ခုချင်း Import လုပ်နိုင်ပါတယ်။ မူရင်း ID မဟုတ်တာ၊ ID ထပ်တာနဲ့ စာသားဗလာဖြစ်တာကို ပယ်ချပါမယ်။
           </p>
           <textarea
             value={translationJson}
