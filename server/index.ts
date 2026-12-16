@@ -2,7 +2,7 @@
 import express, { Request, Response } from 'express';
 import { EdgeTTS } from 'node-edge-tts';
 import cors from 'cors';
-import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHmac, createSign, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   createWriteStream,
   createReadStream,
@@ -1189,116 +1189,205 @@ app.use('/api', (req: Request, res: Response, next) => {
 // It is not the paid Azure Speech API and has no guaranteed free-tier SLA.
 // ======================================================
 
-const ALLOWED_MYANMAR_VOICES = new Set([
+const EDGE_MYANMAR_VOICES = new Set([
   'my-MM-ThihaNeural',
   'my-MM-NilarNeural'
 ]);
+const GEMINI_TTS_VOICES = new Set(['Charon', 'Kore', 'Fenrir', 'Puck']);
+const GEMINI_TTS_MODEL = 'gemini-3.8-flash-tts';
+let googleTtsAccessToken = '';
+let googleTtsAccessTokenExpiresAt = 0;
 
 function splitTtsText(text: string, maxChunkLength = 2000): string[] {
   const sentences = text.match(/[^။!?]+[။!?]?/gu) || [text];
   const chunks: string[] = [];
   let current = '';
-
   for (const sentence of sentences) {
     const trimmed = sentence.trim();
     if (!trimmed) continue;
-
     if (Array.from(trimmed).length > maxChunkLength) {
-      if (current) {
-        chunks.push(current);
-        current = '';
-      }
+      if (current) { chunks.push(current); current = ''; }
       const chars = Array.from(trimmed);
-      for (let offset = 0; offset < chars.length; offset += maxChunkLength) {
-        chunks.push(chars.slice(offset, offset + maxChunkLength).join(''));
-      }
+      for (let offset = 0; offset < chars.length; offset += maxChunkLength) chunks.push(chars.slice(offset, offset + maxChunkLength).join(''));
       continue;
     }
-
     if (Array.from(current + (current ? ' ' : '') + trimmed).length > maxChunkLength) {
       if (current) chunks.push(current);
       current = trimmed;
-    } else {
-      current += (current ? ' ' : '') + trimmed;
-    }
+    } else current += (current ? ' ' : '') + trimmed;
   }
-
   if (current) chunks.push(current);
   return chunks;
 }
 
+function getGoogleServiceAccount(): { client_email: string; private_key: string; project_id?: string; token_uri?: string } {
+  const raw = process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim();
+  if (!raw) throw new Error('Gemini TTS မဖွင့်ရသေးပါ။ Render မှာ GOOGLE_SERVICE_ACCOUNT_JSON ကို သတ်မှတ်ပါ။');
+  let parsed: any;
+  try { parsed = JSON.parse(raw.startsWith('{') ? raw : Buffer.from(raw, 'base64').toString('utf8')); }
+  catch { throw new Error('GOOGLE_SERVICE_ACCOUNT_JSON ပုံစံမမှန်ပါ။ Service Account JSON ကို စစ်ပါ။'); }
+  if (typeof parsed.client_email !== 'string' || typeof parsed.private_key !== 'string') throw new Error('Google Service Account JSON မှ client_email သို့မဟုတ် private_key မတွေ့ပါ။');
+  return parsed;
+}
+
+function base64UrlJson(value: unknown): string {
+  return Buffer.from(JSON.stringify(value)).toString('base64url');
+}
+
+async function getGoogleTtsAccessToken(account: ReturnType<typeof getGoogleServiceAccount>): Promise<string> {
+  if (googleTtsAccessToken && Date.now() < googleTtsAccessTokenExpiresAt - 60_000) return googleTtsAccessToken;
+  const now = Math.floor(Date.now() / 1000);
+  const tokenUri = account.token_uri || 'https://oauth2.googleapis.com/token';
+  const unsigned = base64UrlJson({ alg: 'RS256', typ: 'JWT' }) + '.' + base64UrlJson({
+    iss: account.client_email, scope: 'https://www.googleapis.com/auth/cloud-platform',
+    aud: tokenUri, iat: now, exp: now + 3600
+  });
+  const signer = createSign('RSA-SHA256');
+  signer.update(unsigned);
+  signer.end();
+  const assertion = unsigned + '.' + signer.sign(account.private_key).toString('base64url');
+  const tokenResponse = await fetch(tokenUri, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion })
+  });
+  const tokenData: any = await tokenResponse.json().catch(() => ({}));
+  if (!tokenResponse.ok || typeof tokenData.access_token !== 'string') throw new Error('Google OAuth token မရပါ။ ' + String(tokenData.error_description || tokenData.error || tokenResponse.status).slice(0, 240));
+  googleTtsAccessToken = tokenData.access_token;
+  googleTtsAccessTokenExpiresAt = Date.now() + Number(tokenData.expires_in || 3600) * 1000;
+  return googleTtsAccessToken;
+}
+
+async function generateGeminiTtsWav(text: string, voice: string, rate: number, pitch: number, volume: number): Promise<Buffer> {
+  const account = getGoogleServiceAccount();
+  const project = process.env.GOOGLE_CLOUD_PROJECT?.trim() || account.project_id;
+  if (!project) throw new Error('Render မှာ GOOGLE_CLOUD_PROJECT ကို သတ်မှတ်ပါ။');
+  const location = (process.env.GOOGLE_TTS_LOCATION || 'us').trim();
+  if (!['global', 'us', 'eu'].includes(location)) throw new Error('GOOGLE_TTS_LOCATION ကို global, us သို့မဟုတ် eu ထဲမှ ရွေးပါ။');
+  const host = location === 'global' ? 'aiplatform.googleapis.com' : 'aiplatform.' + location + '.rep.googleapis.com';
+  const token = await getGoogleTtsAccessToken(account);
+  const pace = rate === 1 ? 'natural speaking pace' : 'speaking pace approximately ' + rate.toFixed(2) + ' times normal';
+  const pitchText = pitch === 0 ? 'natural pitch' : pitch < 0 ? 'slightly lower pitch (' + pitch + ' semitones)' : 'slightly higher pitch (' + pitch + ' semitones)';
+  const style = 'Speak clearly in natural spoken Burmese (Myanmar language), with ' + pace + ', ' + pitchText + ', and ' + volume + '% vocal intensity. Read the Burmese text exactly; do not translate, summarize, or add words.';
+  const response = await fetch('https://' + host + '/v1/projects/' + encodeURIComponent(project) + '/locations/' + location + '/publishers/google/models/' + GEMINI_TTS_MODEL + ':generateContent', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text, speechMetadata: { style } }] }],
+      generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { voice } } }
+    })
+  });
+  const data: any = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error('Gemini TTS API အမှား: ' + String(data?.error?.message || ('Vertex AI returned HTTP ' + response.status)).slice(0, 400));
+  const audioPart = data?.candidates?.[0]?.content?.parts?.find((part: any) => typeof part?.inlineData?.data === 'string');
+  if (!audioPart?.inlineData?.data) throw new Error('Gemini TTS မှ WAV အသံဒေတာ မရရှိပါ။');
+  return Buffer.from(audioPart.inlineData.data, 'base64');
+}
+
+function extractPcmFromWav(wav: Buffer): Buffer {
+  if (wav.toString('ascii', 0, 4) !== 'RIFF' || wav.toString('ascii', 8, 12) !== 'WAVE') throw new Error('Gemini TTS မှ WAV ဖိုင်ပုံစံ မမှန်ပါ။');
+  let offset = 12, format = 0, channels = 0, sampleRate = 0, bitsPerSample = 0;
+  while (offset + 8 <= wav.length) {
+    const id = wav.toString('ascii', offset, offset + 4);
+    const size = wav.readUInt32LE(offset + 4);
+    const body = offset + 8;
+    if (body + size > wav.length) throw new Error('Gemini TTS WAV chunk အရွယ်အစား မမှန်ပါ။');
+    if (id === 'fmt ' && size >= 16) {
+      format = wav.readUInt16LE(body); channels = wav.readUInt16LE(body + 2);
+      sampleRate = wav.readUInt32LE(body + 4); bitsPerSample = wav.readUInt16LE(body + 14);
+    } else if (id === 'data') {
+      if (format !== 1 || channels !== 1 || sampleRate !== 24000 || bitsPerSample !== 16) throw new Error('Gemini TTS WAV format မျှော်မှန်းထားသည့် 24kHz mono PCM မဟုတ်ပါ။');
+      return wav.subarray(body, body + size);
+    }
+    offset = body + size + (size % 2);
+  }
+  throw new Error('Gemini TTS WAV ထဲမှာ PCM data မတွေ့ပါ။');
+}
+
+function buildPcmWav(pcm: Buffer): Buffer {
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0); header.writeUInt32LE(36 + pcm.length, 4); header.write('WAVE', 8);
+  header.write('fmt ', 12); header.writeUInt32LE(16, 16); header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22); header.writeUInt32LE(24000, 24); header.writeUInt32LE(48000, 28);
+  header.writeUInt16LE(2, 32); header.writeUInt16LE(16, 34); header.write('data', 36);
+  header.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([header, pcm]);
+}
+
+async function convertWavToMp3(wav: Buffer): Promise<Buffer> {
+  const ffmpeg = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'wav', '-i', 'pipe:0', '-vn', '-codec:a', 'libmp3lame', '-b:a', '192k', '-f', 'mp3', 'pipe:1'], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const output: Buffer[] = [], errors: Buffer[] = [];
+  ffmpeg.stdout.on('data', (chunk: Buffer) => output.push(Buffer.from(chunk)));
+  ffmpeg.stderr.on('data', (chunk: Buffer) => errors.push(Buffer.from(chunk)));
+  const finished = new Promise<void>((resolve, reject) => {
+    ffmpeg.once('error', reject);
+    ffmpeg.once('close', (code) => code === 0 ? resolve() : reject(new Error(Buffer.concat(errors).toString('utf8').slice(0, 300) || ('FFmpeg exited with ' + code))));
+  });
+  ffmpeg.stdin.end(wav);
+  await finished;
+  const mp3 = Buffer.concat(output);
+  if (!mp3.length) throw new Error('FFmpeg မှ MP3 ဖိုင် မထုတ်ပေးနိုင်ပါ။');
+  return mp3;
+}
+
+app.get('/api/voice/status', (_req: Request, res: Response) => {
+  let accountProject = '';
+  try { accountProject = getGoogleServiceAccount().project_id || ''; } catch { /* configuration is not ready */ }
+  res.json({
+    success: true,
+    providers: {
+      edge: { configured: true, voices: [...EDGE_MYANMAR_VOICES] },
+      gemini: {
+        configured: Boolean(process.env.GOOGLE_SERVICE_ACCOUNT_JSON && (process.env.GOOGLE_CLOUD_PROJECT || accountProject)),
+        model: GEMINI_TTS_MODEL, location: process.env.GOOGLE_TTS_LOCATION || 'us',
+        voices: [...GEMINI_TTS_VOICES]
+      }
+    }
+  });
+});
+
 app.post('/api/voice/generate', async (req: Request, res: Response) => {
   const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
   const voice = typeof req.body?.voice === 'string' ? req.body.voice : '';
-  const rate = Number(req.body?.rate ?? 1);
-  const pitch = Number(req.body?.pitch ?? 0);
-  const volume = Number(req.body?.volume ?? 100);
-
-  if (!text) {
-    res.status(400).json({ success: false, error: 'အသံထုတ်ရန် မြန်မာစာသား ထည့်ပါ။' });
-    return;
+  const rate = Number(req.body?.rate ?? 1), pitch = Number(req.body?.pitch ?? 0), volume = Number(req.body?.volume ?? 100);
+  if (!text) { res.status(400).json({ success: false, error: 'အသံထုတ်ရန် မြန်မာစာသား ထည့်ပါ။' }); return; }
+  if (Array.from(text).length > 12000) { res.status(413).json({ success: false, error: 'စာသားအရှည် ၁၂,၀၀၀ လုံးထက် မကျော်ရပါ။ အပိုင်းခွဲပြီး ထုတ်ပါ။' }); return; }
+  if (!EDGE_MYANMAR_VOICES.has(voice) && !GEMINI_TTS_VOICES.has(voice)) { res.status(400).json({ success: false, error: 'ရွေးချယ်ထားသော Voice ကို မထောက်ပံ့ပါ။' }); return; }
+  if (!Number.isFinite(rate) || rate < 0.75 || rate > 1.5 || !Number.isFinite(pitch) || pitch < -20 || pitch > 20 || !Number.isFinite(volume) || volume < 0 || volume > 100) {
+    res.status(400).json({ success: false, error: 'Voice Rate, Pitch သို့မဟုတ် Volume တန်ဖိုး မမှန်ပါ။' }); return;
   }
-  if (Array.from(text).length > 12000) {
-    res.status(413).json({ success: false, error: 'စာသားအရှည် ၁၂,၀၀၀ လုံးထက် မကျော်ရပါ။ အပိုင်းခွဲပြီး ထုတ်ပါ။' });
-    return;
-  }
-  if (!ALLOWED_MYANMAR_VOICES.has(voice)) {
-    res.status(400).json({ success: false, error: 'ရွေးချယ်ထားသော မြန်မာအသံကို မထောက်ပံ့ပါ။' });
-    return;
-  }
-  if (!Number.isFinite(rate) || rate < 0.75 || rate > 1.5 ||
-      !Number.isFinite(pitch) || pitch < -20 || pitch > 20 ||
-      !Number.isFinite(volume) || volume < 0 || volume > 100) {
-    res.status(400).json({ success: false, error: 'Voice Rate, Pitch သို့မဟုတ် Volume တန်ဖိုး မမှန်ပါ။' });
-    return;
-  }
-
   try {
+    if (GEMINI_TTS_VOICES.has(voice)) {
+      const pcmParts: Buffer[] = [];
+      for (const chunk of splitTtsText(text, 1600)) pcmParts.push(extractPcmFromWav(await generateGeminiTtsWav(chunk, voice, rate, pitch, volume)));
+      const mp3 = await convertWavToMp3(buildPcmWav(Buffer.concat(pcmParts)));
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Content-Disposition', 'attachment; filename="recapforge-' + voice.toLowerCase() + '-gemini.mp3"');
+      res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-TTS-Provider', 'gemini-vertex-ai');
+      res.send(mp3); return;
+    }
+    // Original Microsoft Edge TTS path retained for Thiha and Nilar.
     const chunks = splitTtsText(text);
     const prosody = {
-      rate: `${Math.round((rate - 1) * 100) >= 0 ? '+' : ''}${Math.round((rate - 1) * 100)}%`,
-      pitch: `${pitch >= 0 ? '+' : ''}${pitch}Hz`,
-      volume: String(volume)
+      rate: (Math.round((rate - 1) * 100) >= 0 ? '+' : '') + Math.round((rate - 1) * 100) + '%',
+      pitch: (pitch >= 0 ? '+' : '') + pitch + 'Hz', volume: String(volume)
     };
-
     res.setHeader('Content-Type', 'audio/mpeg');
-    res.setHeader('Content-Disposition', `inline; filename="recapforge-${voice === 'my-MM-ThihaNeural' ? 'thiha' : 'nilar'}.mp3"`);
-    res.setHeader('Cache-Control', 'no-store');
-
+    res.setHeader('Content-Disposition', 'inline; filename="recapforge-' + (voice === 'my-MM-ThihaNeural' ? 'thiha' : 'nilar') + '.mp3"');
+    res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-TTS-Provider', 'microsoft-edge');
     for (const chunk of chunks) {
-      const tts = new EdgeTTS({
-        voice,
-        lang: 'my-MM',
-        outputFormat: 'audio-24khz-48kbitrate-mono-mp3',
-        rate: prosody.rate,
-        pitch: prosody.pitch,
-        volume: prosody.volume,
-        timeout: 120000
-      });
-
+      const tts = new EdgeTTS({ voice, lang: 'my-MM', outputFormat: 'audio-24khz-48kbitrate-mono-mp3', rate: prosody.rate, pitch: prosody.pitch, volume: prosody.volume, timeout: 120000 });
       for await (const part of tts.streamAudio(chunk)) {
-        if (Buffer.isBuffer(part)) {
-          if (!res.write(part)) {
-            await new Promise<void>((resolve) => res.once('drain', resolve));
-          }
-        }
+        if (Buffer.isBuffer(part) && !res.write(part)) await new Promise<void>((resolve) => res.once('drain', resolve));
+        else if (Buffer.isBuffer(part)) { /* already written */ }
       }
     }
-
     res.end();
   } catch (error) {
     console.error('Myanmar TTS generation failed:', error);
-    if (!res.headersSent) {
-      res.status(502).json({
-        success: false,
-        error: 'Microsoft Edge Read Aloud မှ အသံမရရှိပါ။ ခဏစောင့်ပြီး ပြန်စမ်းပါ။ Service က အချိန်ပိုင်း ပိတ်ထားခြင်း သို့မဟုတ် ကန့်သတ်ထားခြင်း ဖြစ်နိုင်ပါတယ်။'
-      });
-    } else {
-      res.destroy(error instanceof Error ? error : undefined);
-    }
+    if (!res.headersSent) res.status(502).json({ success: false, error: error instanceof Error ? error.message : 'TTS generation failed.' });
+    else res.destroy(error instanceof Error ? error : undefined);
   }
 });
-
 
 // ORIGINAL VIDEO TEXT EXTRACTION
 // ======================================================
