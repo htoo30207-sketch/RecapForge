@@ -579,8 +579,6 @@ export default function ScriptStudio({
     void extractOriginalScript();
   }, [autoStartExtraction, project?.id, video?.file, projectDataReady, loading, extracting, originalItems.length]);
 
-  }, [project?.id, projectDataReady, loading, translating, originalItems, generatedHookScript, validScenes.length]);
-
   function updateScript(sceneId: string, text: string) {
     try { persistScripts({ ...scripts, [sceneId]: text }); } catch (error) { console.error('Scene autosave failed:', error); }
   }
