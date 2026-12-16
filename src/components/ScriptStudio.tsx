@@ -774,7 +774,7 @@ export default function ScriptStudio({
     if (!originalItems.length) { setMessage('Copy လုပ်ရန် Original Script မရှိသေးပါ။'); return; }
     try {
       await navigator.clipboard.writeText(buildGeminiTranslationPrompt());
-      setMessage('Original Script၊ Timestamp၊ ID နဲ့ Hook Prompt ကို Copy လုပ်ပြီးပါပြီ။ ChatGPT ထဲ Paste လုပ်ပါ။');
+      setMessage('Original Script၊ Timestamp၊ ID နဲ့ Hook Prompt ကို Copy လုပ်ပြီးပါပြီ။ Gemini ထဲ Paste လုပ်ပါ။');
     } catch {
       setMessage('Clipboard Copy မအောင်မြင်ပါ။ Download ခလုတ်ကို အသုံးပြုပါ။');
     }
@@ -794,9 +794,9 @@ export default function ScriptStudio({
     }
   }
 
-  function downloadChatGPTTranslationPack() {
-    if (!originalItems.length) { setMessage('ChatGPT အတွက် ထုတ်ယူရန် Original Script မရှိသေးပါ။'); return; }
-    const blob = new Blob([buildChatGPTTranslationPrompt()], { type: 'text/plain;charset=utf-8' });
+  function downloadGeminiTranslationPack() {
+    if (!originalItems.length) { setMessage('Gemini အတွက် ထုတ်ယူရန် Original Script မရှိသေးပါ။'); return; }
+    const blob = new Blob([buildGeminiTranslationPrompt()], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
@@ -854,7 +854,7 @@ export default function ScriptStudio({
     setImportedTranslations(next);
     const mapped = applyTranslationsToSceneScripts(next, validScenes, originalItems);
     if (typeof hookText === 'string' && hookText.trim()) {
-      setProjectStorageItem(recapStorageKey, JSON.stringify({ hookScript: hookText.trim(), provider: 'chatgpt-import' }));
+      setProjectStorageItem(recapStorageKey, JSON.stringify({ hookScript: hookText.trim(), provider: 'gemini-import' }));
       setGeneratedHookScript(hookText.trim());
     }
     setTranslationJson('');
@@ -1007,7 +1007,7 @@ export default function ScriptStudio({
       setExtractionProgress(100);
       setExtractionStage('Original Script ထုတ်ယူမှု ပြီးဆုံးပါပြီ။');
 
-      setMessage(`Original Script ${items.length} ခု ထုတ်ယူပြီးပါပြီ။ ChatGPT အတွက် Copy လုပ်ပြီး မြန်မာဘာသာပြန်နိုင်ပါပြီ။`);
+      setMessage(`Original Script ${items.length} ခု ထုတ်ယူပြီးပါပြီ။ Gemini အတွက် Copy လုပ်ပြီး မြန်မာဘာသာပြန်နိုင်ပါပြီ။`);
     } catch (error) {
       console.error('Original Script Extraction failed:', error);
 
@@ -1233,7 +1233,7 @@ export default function ScriptStudio({
           <button className="primary-button" onClick={copyGeminiTranslationPrompt} disabled={!originalItems.length || extracting} style={{ width: '100%' }}>
             <Copy size={17} /> Gemini အတွက် Original Script + Hook ကို Copy လုပ်ရန်
           </button>
-          <button className="primary-button" onClick={downloadChatGPTTranslationPack} disabled={!originalItems.length || extracting} style={{ width: '100%', marginTop: '8px' }}>
+          <button className="primary-button" onClick={downloadGeminiTranslationPack} disabled={!originalItems.length || extracting} style={{ width: '100%', marginTop: '8px' }}>
             <Download size={17} /> Prompt TXT Download
           </button>
           <textarea
