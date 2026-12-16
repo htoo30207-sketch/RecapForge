@@ -641,7 +641,10 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
         .filter((scene) => scene.text.trim() && Number.isFinite(scene.start) && scene.start >= 0)
         .sort((left, right) => left.start - right.start);
       const scenesText = normalizedText(orderedScenes.map((scene) => scene.text).join('\n'));
-      const canAlignScenes = orderedScenes.length > 1 && scenesText === normalizedText(settings.text);
+      const hookText = scriptWorkflowStatus.hookText.trim();
+      const completeScriptText = normalizedText([hookText, ...orderedScenes.map((scene) => scene.text)].filter(Boolean).join('\n'));
+      const canAlignScenes = orderedScenes.length > 1 &&
+        (scenesText === normalizedText(settings.text) || completeScriptText === normalizedText(settings.text));
       let audioBlob: Blob;
       let fileName: string;
       let alignedCueCount = 0;
@@ -650,6 +653,21 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
         const audioContext = new AudioContext();
         try {
           const clips: SceneVoiceClip[] = [];
+          if (hookText && completeScriptText === normalizedText(settings.text)) {
+            const hookResponse = await fetch(`${apiUrl}/api/voice/generate`, {
+              method: 'POST',
+              credentials: 'include',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ ...settings, text: hookText })
+            });
+            if (!hookResponse.ok) {
+              const data = await hookResponse.json().catch(() => ({}));
+              throw new Error(`Opening Hook အသံထုတ်မရပါ: ${data.error || hookResponse.statusText}`);
+            }
+            const hookAudio = await hookResponse.arrayBuffer();
+            const hookBuffer = await audioContext.decodeAudioData(hookAudio.slice(0));
+            clips.push({ id: 'opening-hook', start: 0, text: hookText, buffer: hookBuffer });
+          }
           for (let index = 0; index < orderedScenes.length; index += 1) {
             const scene = orderedScenes[index];
             const response = await fetch(`${apiUrl}/api/voice/generate`, {
