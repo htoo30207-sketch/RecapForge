@@ -236,8 +236,12 @@ async function detectScenesAutomatically(
       throw new Error('Canvas အသုံးပြုမရပါ။');
     }
 
-    const interval = 0.5;
-    const minimumSceneDuration = 2.5;
+    // Sample more frequently so short transitions are less likely to be missed.
+    const interval = 0.25;
+    const minimumSceneDuration = 1.0;
+    // Guardrail: avoid leaving a very long scene when visual changes are subtle.
+    // This is a fallback split, not a claim that a true cut occurred.
+    const maximumSceneDuration = 10.0;
 
     const boundaries: number[] = [0];
 
@@ -285,12 +289,15 @@ async function detectScenesAutomatically(
 
         const notNearVideoEnd =
           time < actualDuration - minimumSceneDuration;
+        const maximumDurationReached =
+          time - lastBoundary >= maximumSceneDuration;
 
-        if (
-          difference >= threshold &&
-          enoughTimePassed &&
-          notNearVideoEnd
-        ) {
+        if (notNearVideoEnd && enoughTimePassed && difference >= threshold) {
+          boundaries.push(time);
+          lastBoundary = time;
+        } else if (maximumDurationReached && notNearVideoEnd) {
+          // Prevent long unbroken segments when the visual-difference score
+          // stays below the selected threshold for an extended period.
           boundaries.push(time);
           lastBoundary = time;
         }
@@ -687,8 +694,9 @@ export default function SceneDetector({
             />
 
             <span className="setting-note">
-              Sensitivity နိမ့်လေ အသေးစားပြောင်းလဲမှုတွေကိုပါ
-              ပိုမိုဖမ်းယူနိုင်လေ ဖြစ်ပါတယ်။
+              Sensitivity နိမ့်လေ အသေးစားပြောင်းလဲမှုတွေကို ပိုမိုဖမ်းယူနိုင်ပါတယ်။
+              မျက်နှာပြင်ပြောင်းလဲမှု မတွေ့ရင်လည်း Scene တစ်ခုကို ၁၀ စက္ကန့်ထက်
+              မရှည်စေဖို့ အပိုင်းခွဲပေးပါမယ်။
             </span>
           </label>
 
