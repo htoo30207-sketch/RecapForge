@@ -519,7 +519,6 @@ export default function ScriptStudio({
         console.error('Saved Burmese translations could not be parsed.');
       }
       setImportedTranslations(restoredTranslations);
-      setTranslationJson('');
 
       if (savedScenes) {
         const payload = JSON.parse(savedScenes) as SavedScenePayload;
