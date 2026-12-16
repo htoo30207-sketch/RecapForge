@@ -63,7 +63,7 @@ app.use(cors({
   allowedHeaders: ['Content-Type', 'Authorization', 'X-File-Name', 'X-Export-Duration',
     'X-Export-Resolution', 'X-Export-Format', 'X-Export-Quality', 'X-Export-Platform',
     'X-Subtitle-Token', 'X-Voice-Token', 'X-Music-Token', 'X-Logo-Token',
-    'X-Music-Volume', 'X-Logo-Opacity', 'X-Logo-Position',
+    'X-Music-Volume', 'X-Logo-Opacity', 'X-Logo-Position', 'X-Effect-Ratio',
     'X-Effect-Brightness', 'X-Effect-Contrast', 'X-Effect-Saturation',
     'X-Effect-Blur', 'X-Effect-Rotation', 'X-Effect-Flip-Horizontal',
     'X-Effect-Flip-Vertical', 'X-Effect-Zoom', 'X-Effect-Position-X',
