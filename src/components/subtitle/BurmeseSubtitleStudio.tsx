@@ -159,9 +159,10 @@ export default function BurmeseSubtitleStudio({
   const srtContent = useMemo(
     () =>
       subtitles
+        .filter((item) => item.text.trim() && Number.isFinite(item.start) && Number.isFinite(item.end) && item.start >= 0 && item.end > item.start)
         .map(
           (item, index) =>
-            `${index + 1}\n${formatSrtTime(item.start)} --> ${formatSrtTime(item.end)}\n${item.text}`
+            `${index + 1}\n${formatSrtTime(item.start)} --> ${formatSrtTime(item.end)}\n${item.text.trim()}`
         )
         .join('\n\n'),
     [subtitles]
@@ -447,7 +448,7 @@ export default function BurmeseSubtitleStudio({
           type="button"
           onClick={() =>
             downloadFile(
-              subtitles.map((item) => item.text).join('\n'),
+              subtitles.filter((item) => item.text.trim()).map((item) => item.text.trim()).join('\n'),
               'subtitles.txt'
             )
           }
