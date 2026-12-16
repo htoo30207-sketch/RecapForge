@@ -392,7 +392,7 @@ export default function ScriptStudio({
   const [recapStage, setRecapStage] = useState('');
   const [recapModel, setRecapModel] = useState('');
   const recapProvider = 'cloudflare';
-  const [extractionProvider, setExtractionProvider] = useState('free-auto');
+  const extractionProvider = 'cloudflare';
 
   const sceneStorageKey = project
     ? `recapforge-scenes-${project.id}`
@@ -1079,18 +1079,11 @@ export default function ScriptStudio({
             မလုပ်ရပါ။
           </p>
 
-          <label className="field-label" style={{ display: 'block', marginTop: '12px' }}>ORIGINAL SCRIPT AI PROVIDER</label>
-          <select
-            value={extractionProvider}
-            onChange={(event) => setExtractionProvider(event.target.value)}
-            disabled={extracting}
-            style={{ width: '100%', padding: '12px', borderRadius: '10px', background: 'var(--input-bg, transparent)', color: 'inherit', border: '1px solid var(--border-color, #444)', marginBottom: '12px' }}
-          >
-            <option value="free-auto">Free Auto (Groq Whisper + Groq Vision)</option>
-            <option value="groq">Groq Free</option>
-            <option value="cloudflare">Cloudflare Workers AI (Groq Whisper + Cloudflare OCR)</option>
-            <option value="gemini">Gemini (Existing)</option>
-          </select>
+          <div className="setting-note" style={{ marginTop: '12px', marginBottom: '12px', padding: '12px', border: '1px solid var(--border-color, #444)', borderRadius: '10px' }}>
+            <strong>ORIGINAL SCRIPT AI PROVIDER</strong>
+            <div style={{ marginTop: '6px' }}>Cloudflare Workers AI — Locked</div>
+            <small>Cloudflare Whisper က အသံကို စာသားပြောင်းပြီး Cloudflare Moondream က ဖတ်ရှုနိုင်တဲ့ Video စာသားကို ထုတ်ယူပါမယ်။ Groq နဲ့ Gemini ကို မခေါ်ပါ။</small>
+          </div>
 
           <button
             className="primary-button"
