@@ -392,6 +392,8 @@ export default function ScriptStudio({
   const [loading, setLoading] = useState(false);
   const [projectDataReady, setProjectDataReady] = useState(false);
   const [extracting, setExtracting] = useState(false);
+  const [translating, setTranslating] = useState(false);
+  const [translationProgress, setTranslationProgress] = useState(0);
   const autoStartedProjectRef = useRef<string | null>(null);
   const [extractionStatus, setExtractionStatus] = useState('');
   const [extractionProgress, setExtractionProgress] = useState(0);
@@ -899,6 +901,71 @@ export default function ScriptStudio({
     }
   }
 
+  async function translateOriginalScriptAutomatically(items: OriginalScriptItem[]) {
+    if (!project || !items.length) return;
+    setTranslating(true);
+    setTranslationProgress(0);
+    setMessage('Original Script ပြီးပါပြီ။ မြန်မာဘာသာသို့ အလိုအလျောက် ပြန်ဆိုနေပါတယ်။');
+
+    const next: Record<string, string> = {};
+    const batchSize = 12;
+    const totalBatches = Math.ceil(items.length / batchSize);
+
+    try {
+      for (let offset = 0; offset < items.length; offset += batchSize) {
+        const batch = items.slice(offset, offset + batchSize);
+        const response = await fetch(`${API_URL}/api/ai/translate-original-script`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            items: batch.map((item) => ({ id: item.id, text: item.text })),
+            scriptStyle,
+            voiceTone,
+          }),
+          signal: AbortSignal.timeout(210000),
+        });
+        const payload = await readResponse(response);
+        if (!response.ok || payload.success !== true || !Array.isArray(payload.translations)) {
+          throw new Error(payload.error || `ဘာသာပြန် API မအောင်မြင်ပါ။ HTTP ${response.status}`);
+        }
+
+        const expectedIds = batch.map((item) => item.id);
+        const translated = payload.translations as Array<{ id?: unknown; text?: unknown }>;
+        if (
+          translated.length !== expectedIds.length ||
+          translated.some((entry, index) =>
+            entry?.id !== expectedIds[index] ||
+            typeof entry?.text !== 'string' ||
+            !entry.text.trim()
+          )
+        ) {
+          throw new Error('AI ဘာသာပြန်အဖြေမှာ ID မကိုက်ညီပါ။ ဒီအပိုင်းကို မသိမ်းထားပါ။');
+        }
+
+        translated.forEach((entry) => {
+          next[entry.id as string] = (entry.text as string).trim();
+        });
+        setProjectStorageItem(`recapforge-translations-${project.id}`, JSON.stringify(next));
+        const completed = Math.min(totalBatches, Math.floor(offset / batchSize) + 1);
+        setTranslationProgress(Math.round((completed / totalBatches) * 100));
+        setMessage(`မြန်မာဘာသာပြန်နေပါတယ်။ ${Math.min(offset + batch.length, items.length)} / ${items.length} ခု ပြီးပါပြီ။`);
+      }
+
+      setImportedTranslations(next);
+      setMessage(`အလိုအလျောက်ဘာသာပြန်ပြီးပါပြီ။ ${Object.keys(next).length} / ${items.length} ခု သိမ်းပြီးပါပြီ။`);
+    } catch (error) {
+      setImportedTranslations(next);
+      setMessage(
+        (error instanceof Error ? error.message : 'အလိုအလျောက်ဘာသာပြန်မှု မအောင်မြင်ပါ။') +
+        ` ပြီးစီးထားသော ${Object.keys(next).length} ခုကို သိမ်းထားပြီး ကျန်တာကို ပြန်စနိုင်ပါတယ်။`
+      );
+      throw error;
+    } finally {
+      setTranslating(false);
+    }
+  }
+
   async function extractOriginalScript() {
     if (!project || !video || extracting) {
       setMessage('Project နဲ့ Video ကို အရင်ရွေးချယ်ပါ။');
@@ -982,14 +1049,11 @@ export default function ScriptStudio({
       );
 
       saveOriginalItems(items);
-
-      setMessage(
-        `Original Script Extraction ပြီးပါပြီ။ ${items.length} ခု ရရှိပါတယ်။`
-      );
-
       setExtractionStatus('completed');
       setExtractionProgress(100);
       setExtractionStage('Original Script ထုတ်ယူမှု ပြီးဆုံးပါပြီ။');
+
+      await translateOriginalScriptAutomatically(items);
     } catch (error) {
       console.error('Original Script Extraction failed:', error);
 
@@ -1211,6 +1275,18 @@ export default function ScriptStudio({
             Original Script အတွက် Burmese Translation ကို ဒီနေရာမှာ သီးခြား Import လုပ်ပါ။
           </p>
 
+          {translating && (
+            <div className="setting-note" role="status" aria-live="polite" style={{ marginTop: '12px', padding: '12px', border: '1px solid var(--border-color, #444)', borderRadius: '10px' }}>
+              <strong>Automatic Burmese Translation</strong>
+              <p style={{ margin: '6px 0' }}>AI API ဖြင့် ဘာသာပြန်နေပါတယ်။ {translationProgress}%</p>
+              <div style={{ height: '8px', borderRadius: '8px', background: 'var(--border-color, #444)', overflow: 'hidden' }}>
+                <div style={{ width: `${translationProgress}%`, height: '100%', background: 'var(--accent-color, #7c6cff)', transition: 'width 180ms ease' }} />
+              </div>
+            </div>
+          )}
+          <p className="setting-note">
+            Original Script ရရှိပြီးတာနဲ့ Render Backend ရှိ Groq ကို အရင်သုံးပြီး မရလျှင် OpenRouter ကို အလိုအလျောက် fallback လုပ်ကာ မြန်မာဘာသာပြန်ပါမယ်။ API Key မရှိပါက error ပြပါမယ်။ မူရင်း Original Script ကို မပြောင်းလဲပါ။
+          </p>
           <button
             className="primary-button"
             type="button"
@@ -1219,12 +1295,12 @@ export default function ScriptStudio({
             style={{ width: '100%', marginTop: '12px' }}
           >
             <Sparkles size={17} />
-            Copy ChatGPT Translation Prompt
+            Manual ChatGPT Translation Prompt (Fallback)
           </button>
         </div>
 
         <div className="panel" style={{ marginTop: '16px' }}>
-          <h3>Import ChatGPT Burmese JSON</h3>
+          <h3>Manual Import Burmese JSON (Fallback)</h3>
           <p className="setting-note">
             ChatGPT က ပြန်ပေးတဲ့ {"{"}translations: [...]{"}"} JSON ကို ဒီမှာ Paste လုပ်ပြီး Import နှိပ်ပါ။
             Chunk တစ်ခုချင်း Import လုပ်နိုင်ပါတယ်။ မူရင်း ID မဟုတ်တာ၊ ID ထပ်တာနဲ့ စာသားဗလာဖြစ်တာကိုသာ ပယ်ချပါမယ်။
@@ -1251,7 +1327,7 @@ export default function ScriptStudio({
             className="primary-button"
             type="button"
             onClick={importChatGPTTranslations}
-            disabled={!originalItems.length || !translationJson.trim() || extracting}
+            disabled={!originalItems.length || !translationJson.trim() || extracting || translating}
             style={{ width: '100%', marginTop: '10px' }}
           >
             Import Burmese Translations
@@ -1260,7 +1336,7 @@ export default function ScriptStudio({
             className="primary-button"
             type="button"
             onClick={applyTimestampMatchedTranslationsToScenes}
-            disabled={!Object.keys(importedTranslations).length || !validScenes.length || extracting}
+            disabled={!Object.keys(importedTranslations).length || !validScenes.length || extracting || translating}
             style={{ width: '100%', marginTop: '10px' }}
           >
             Apply timestamp-matched translations to Scene Scripts
