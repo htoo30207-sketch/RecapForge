@@ -1189,6 +1189,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                     originalScriptReady: false,
                     hookReady: false,
                     mainStoryReady: true,
+                    hookText: '',
                     extracting: false,
                     generatingRecap: false,
                   });
@@ -1211,7 +1212,8 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                   setScriptWorkflowStatus({
                     originalScriptReady: false,
                     hookReady: false,
-                    mainStoryReady: false,
+                    mainStoryReady: true,
+                    hookText: '',
                     extracting: false,
                     generatingRecap: false,
                   });
