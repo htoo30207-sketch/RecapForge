@@ -200,7 +200,7 @@ export default function TTSVoicePanel({
           </button>
           {previewUrl && <audio controls preload="none" src={previewUrl} className="mt-2 w-full" />}
           {previewError && <p role="alert" className="mt-2 text-xs text-red-300">{previewError}</p>}
-          <p className="mt-2 text-xs text-gray-500">{!statusLoaded ? 'Voice Provider အခြေအနေ စစ်ဆေးနေပါတယ်။' : !providerStatus.edge?.configured ? 'Voice Provider အခြေအနေကို မရရှိပါ။ ပြန်လည်ဝင်ရောက်ပြီး စမ်းကြည့်ပါ။' : geminiAvailable ? 'Edge မြန်မာအသံ ၂ မျိုးနှင့် Gemini Prebuilt အသံ ၃၀ မျိုး အသုံးပြုနိုင်ပါတယ်။' : 'လက်ရှိ အသုံးပြုနိုင်သော Edge မြန်မာအသံ ၂ မျိုးသာ ဖွင့်ထားပါတယ်။ Gemini အသံ ၃၀ မျိုးဖွင့်ရန် Render တွင် Google Cloud Service Account JSON နှင့် Project ID၊ Vertex AI API permission လိုအပ်ပါတယ်။'}</p>
+          <p className="mt-2 text-xs text-gray-500">{!statusLoaded ? 'Voice Provider အခြေအနေ စစ်ဆေးနေပါတယ်။' : !providerStatus.edge?.configured ? 'Voice Provider အခြေအနေကို မရရှိပါ။ ပြန်လည်ဝင်ရောက်ပြီး စမ်းကြည့်ပါ။' : geminiAvailable ? 'Edge မြန်မာအသံ ၂ မျိုးနှင့် Gemini Prebuilt အသံ ၃၀ မျိုးအတွက် API Key ချိတ်ဆက်ထားပါတယ်။ အသုံးပြုနိုင်မှုသည် Google API quota နှင့် account permission ပေါ်မူတည်ပါတယ်။' : 'လက်ရှိ Edge မြန်မာအသံ ၂ မျိုးသာ ချိတ်ဆက်ထားပါတယ်။ Gemini အသံ ၃၀ မျိုးဖွင့်ရန် Render တွင် GEMINI_API_KEY လိုအပ်ပါတယ်။'}</p>
         </div>
 
         <div>
@@ -277,7 +277,7 @@ export default function TTSVoicePanel({
       </div>
 
       <p className="mt-4 text-xs leading-5 text-gray-500">
-        Thiha နှင့် Nilar ကို Microsoft Edge TTS မှ MP3 ထုတ်ပေးပါမယ်။ Gemini Prebuilt Voice ၃၀ မျိုးကို Google Cloud Vertex AI TTS မှ ထုတ်ပေးနိုင်ပါတယ်။ Gemini အသံများအတွက် Google Cloud Service Account နှင့် Vertex AI API ခွင့်ပြုချက် လိုအပ်ပြီး အသုံးပြုခမှာ Google Cloud စျေးနှုန်းအတိုင်း ကျသင့်နိုင်ပါတယ်။
+        Thiha နှင့် Nilar ကို Microsoft Edge TTS မှ MP3 ထုတ်ပေးပါမယ်။ Gemini Prebuilt Voice ၃၀ မျိုးကို Google Cloud Vertex AI TTS မှ ထုတ်ပေးနိုင်ပါတယ်။ Gemini အသံများအတွက် Google Cloud Service Account နှင့် Vertex AI API ခွင့်ပြုချက် လိုအပ်ပြီး အသုံးပြုနိုင်သည့် Free/Paid quota နှင့် ကုန်ကျစရိတ်သည် ချိတ်ထားသော Gemini API Key ၏ account plan အပေါ် မူတည်ပါတယ်။
       </p>
     </section>
   );
