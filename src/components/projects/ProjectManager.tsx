@@ -346,6 +346,7 @@ export default function ProjectManager({
 
   async function openProject(project: RecapProject) {
     setActiveProject(project);
+    setVideo(null);
     setError('');
     onOpenProject?.(project);
     setLoading(true);
