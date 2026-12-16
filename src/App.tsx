@@ -122,26 +122,6 @@ const tools: ToolItem[] = [
   },
 ];
 
-async function getApiError(response: Response, fallback: string): Promise<string> {
-  const raw = await response.text().catch(() => '');
-  if (raw) {
-    try {
-      const data = JSON.parse(raw) as { error?: unknown; message?: unknown };
-      if (typeof data.error === 'string' && data.error.trim()) return data.error;
-      if (typeof data.message === 'string' && data.message.trim()) return data.message;
-    } catch {
-      // Ignore non-JSON proxy/server error pages and show a concise status instead.
-    }
-  }
-
-  if (response.status === 401) return 'Login သက်တမ်းကုန်သွားပါပြီ။ ပြန်ဝင်ပြီး Export လုပ်ပါ။';
-  if (response.status === 413) return 'Video Upload အရွယ်အစားသည် Hosting Server သို့မဟုတ် Proxy ကန့်သတ်ချက်ထက် ကျော်နေပါတယ်။';
-  if (response.status === 502 || response.status === 503 || response.status === 504) {
-    return `Backend ဆက်သွယ်မှု မအောင်မြင်ပါ။ ${fallback} (HTTP ${response.status})`;
-  }
-  return `${fallback} (HTTP ${response.status})`;
-}
-
 const styles = [
   'Storytelling Style',
   'Direct Narration Style',
@@ -224,8 +204,6 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
       return;
     }
     setExporting(true);
-    setExportDownloadUrl('');
-    setExportDownloadName('recapforge-export.mp4');
     setExportNotice('FFmpeg က Video ကို Render လုပ်နေပါတယ်။ Video အရှည်နှင့် Server စွမ်းဆောင်ရည်ပေါ်မူတည်ပြီး အချိန်ယူနိုင်ပါတယ်။');
     try {
       let logoToken = '';
@@ -238,7 +216,8 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
           body: exportLogoFile
         });
         if (!logoResponse.ok) {
-          throw new Error(await getApiError(logoResponse, 'Image Logo ပြင်ဆင်မရပါ။'));
+          const data = await logoResponse.json().catch(() => ({}));
+          throw new Error(data.error || `Image Logo ပြင်ဆင်မရပါ။ HTTP ${logoResponse.status}`);
         }
         const logoData = await logoResponse.json();
         logoToken = String(logoData.logoToken || '');
@@ -257,7 +236,8 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
           body: exportMusicFile
         });
         if (!musicResponse.ok) {
-          throw new Error(await getApiError(musicResponse, 'Background Music ပြင်ဆင်မရပါ။'));
+          const data = await musicResponse.json().catch(() => ({}));
+          throw new Error(data.error || `Background Music ပြင်ဆင်မရပါ။ HTTP ${musicResponse.status}`);
         }
         const musicData = await musicResponse.json();
         musicToken = String(musicData.musicToken || '');
@@ -267,7 +247,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
       let voiceToken = '';
       if (settings.includeVoice) {
         if (!voiceAudioBlob?.size) {
-          throw new Error('Include Voice ဖွင့်ထားပါတယ်။ Voice Studio မှာ Thiha၊ Nilar သို့မဟုတ် Giuseppe အသံကို အရင် Generate လုပ်ပါ။');
+          throw new Error('Include Voice ဖွင့်ထားပါတယ်။ Voice Studio မှာ Thiha သို့မဟုတ် Nilar အသံကို အရင် Generate လုပ်ပါ။');
         }
         const voiceResponse = await fetch(`${apiUrl}/api/projects/${encodeURIComponent(activeVideoProject.id)}/export-voice`, {
           method: 'POST',
@@ -276,7 +256,8 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
           body: voiceAudioBlob
         });
         if (!voiceResponse.ok) {
-          throw new Error(await getApiError(voiceResponse, 'TTS အသံကို Export အတွက် ပြင်ဆင်မရပါ။'));
+          const data = await voiceResponse.json().catch(() => ({}));
+          throw new Error(data.error || `TTS အသံကို Export အတွက် ပြင်ဆင်မရပါ။ HTTP ${voiceResponse.status}`);
         }
         const voiceData = await voiceResponse.json();
         voiceToken = String(voiceData.voiceToken || '');
@@ -295,114 +276,19 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
           body: JSON.stringify({ cues: subtitleCues, appearance: subtitleAppearance })
         });
         if (!subtitleResponse.ok) {
-          throw new Error(await getApiError(subtitleResponse, 'Subtitle ပြင်ဆင်မရပါ။'));
+          const data = await subtitleResponse.json().catch(() => ({}));
+          throw new Error(data.error || `Subtitle ပြင်ဆင်မရပါ။ HTTP ${subtitleResponse.status}`);
         }
         const subtitleData = await subtitleResponse.json();
         subtitleToken = String(subtitleData.subtitleToken || '');
         if (!subtitleToken) throw new Error('Subtitle Export Token မရရှိပါ။');
       }
 
-      const uploadInitResponse = await fetch(`${apiUrl}/api/projects/${encodeURIComponent(activeVideoProject.id)}/export-upload`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fileName: importedVideo.file.name,
-          contentType: importedVideo.file.type || 'video/mp4',
-          size: importedVideo.file.size
-        })
-      });
-      if (!uploadInitResponse.ok) {
-        throw new Error(await getApiError(uploadInitResponse, 'Video Upload ပြင်ဆင်မရပါ။'));
-      }
-      const uploadInit = await uploadInitResponse.json() as {
-        success?: boolean;
-        uploadId?: string;
-        chunkSizeBytes?: number;
-        totalBytes?: number;
-      };
-      const uploadId = String(uploadInit.uploadId || '');
-      const chunkSizeBytes = Number(uploadInit.chunkSizeBytes);
-      if (!uploadInit.success || !uploadId || !Number.isSafeInteger(chunkSizeBytes) ||
-          chunkSizeBytes <= 0 || chunkSizeBytes > 32 * 1024 * 1024 ||
-          Number(uploadInit.totalBytes) !== importedVideo.file.size) {
-        throw new Error('Backend မှ Video Upload Session မှန်ကန်စွာ မရရှိပါ။');
-      }
-
-      for (let offset = 0; offset < importedVideo.file.size; offset += chunkSizeBytes) {
-        const chunkEnd = Math.min(importedVideo.file.size, offset + chunkSizeBytes);
-        const chunkBody = importedVideo.file.slice(offset, chunkEnd);
-        let chunkResponse: Response | undefined;
-        let lastChunkError: unknown;
-
-        // Retry transient mobile-network failures. The backend acknowledges an
-        // exact duplicate chunk if the first response was lost after storage.
-        for (let attempt = 0; attempt < 3; attempt++) {
-          try {
-            const response = await fetch(`${apiUrl}/api/projects/${encodeURIComponent(activeVideoProject.id)}/export-upload/${uploadId}`, {
-              method: 'PUT',
-              credentials: 'include',
-              headers: {
-                'Content-Type': 'application/octet-stream',
-                'Content-Range': `bytes ${offset}-${chunkEnd - 1}/${importedVideo.file.size}`
-              },
-              body: chunkBody,
-              signal: AbortSignal.timeout(120000)
-            });
-
-            if (response.ok) {
-              chunkResponse = response;
-              break;
-            }
-
-            const responseError = await getApiError(response, 'Video Upload မအောင်မြင်ပါ။');
-            if (![408, 429, 500, 502, 503, 504].includes(response.status)) {
-              throw new Error(responseError);
-            }
-            lastChunkError = new Error(responseError);
-          } catch (error) {
-            if (error instanceof Error &&
-                !['TimeoutError', 'AbortError'].includes(error.name) &&
-                !/failed to fetch|networkerror|load failed|network request failed/i.test(error.message)) {
-              throw error;
-            }
-            lastChunkError = error;
-          }
-
-          if (attempt < 2) {
-            const waitMs = 1000 * (2 ** attempt);
-            setExportNotice(`Internet ချိတ်ဆက်မှု ခဏပြတ်တောက်နေပါတယ်။ Video Upload ကို ပြန်ကြိုးစားနေပါတယ်။ (${attempt + 2}/3)`);
-            await new Promise((resolve) => window.setTimeout(resolve, waitMs));
-          }
-        }
-
-        if (!chunkResponse) {
-          const detail = lastChunkError instanceof Error ? lastChunkError.message : '';
-          throw new Error(detail
-            ? `Video Upload မပြီးသေးပါ။ Internet ချိတ်ဆက်မှုကို စစ်ပြီး Export ကို ပြန်စပါ။ (${detail})`
-            : 'Video Upload မအောင်မြင်ပါ။ Internet ချိတ်ဆက်မှုကို စစ်ပြီး ပြန်ကြိုးစားပါ။');
-        }
-
-        const chunkResult = await chunkResponse.json() as {
-          success?: boolean;
-          receivedBytes?: number;
-          totalBytes?: number;
-          complete?: boolean;
-        };
-        if (!chunkResult.success || Number(chunkResult.receivedBytes) !== chunkEnd ||
-            Number(chunkResult.totalBytes) !== importedVideo.file.size) {
-          throw new Error('Video Upload အပိုင်းတစ်ခု မပြည့်စုံပါ။ Export ကို ပြန်စပါ။');
-        }
-        const uploadPercent = Math.round((chunkEnd / importedVideo.file.size) * 100);
-        setExportNotice(`မူရင်း Video ကို Backend ဆီ Upload လုပ်နေပါတယ်။ ${uploadPercent}% ပြီးပါပြီ။`);
-      }
-      setExportNotice('မူရင်း Video Upload ပြီးပါပြီ။ FFmpeg က Video ကို Render လုပ်နေပါတယ်။ အချိန်အနည်းငယ် စောင့်ပါ။');
-
       const response = await fetch(`${apiUrl}/api/projects/${encodeURIComponent(activeVideoProject.id)}/export`, {
         method: 'POST',
         credentials: 'include',
         headers: {
-          'Content-Type': 'application/json',
+          'Content-Type': importedVideo.file.type || 'video/mp4',
           'X-File-Name': encodeURIComponent(importedVideo.file.name),
           'X-Export-Duration': String(settings.duration),
           'X-Export-Resolution': settings.resolution,
@@ -427,59 +313,42 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
           'X-Effect-Watermark-Position': String(videoEffects?.watermarkPosition ?? 'bottom-right'),
           'X-Effect-Watermark-Opacity': String(videoEffects?.watermarkOpacity ?? 70),
           ...(subtitleToken ? { 'X-Subtitle-Token': subtitleToken } : {}),
-          ...(voiceToken ? { 'X-Voice-Token': voiceToken } : {}),          ...(musicToken ? { 'X-Music-Token': musicToken } : {}),
+          ...(voiceToken ? { 'X-Voice-Token': voiceToken } : {}),
+          ...(musicToken ? { 'X-Music-Token': musicToken } : {}),
           ...(logoToken ? { 'X-Logo-Token': logoToken } : {})
         },
-        body: JSON.stringify({ uploadId }),
+        body: importedVideo.file,
         signal: AbortSignal.timeout(45 * 60 * 1000)
       });
       if (!response.ok) {
-        throw new Error(await getApiError(response, 'Video Export မအောင်မြင်ပါ။'));
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || `Video Export မအောင်မြင်ပါ။ HTTP ${response.status}`);
       }
-      const responseType = response.headers.get('content-type') || '';
-      if (!responseType.includes('application/json')) {
-        throw new Error('Backend မှ Download အချက်အလက် မရရှိပါ။ ပြန် Export လုပ်ပါ။');
+      const expectedType = settings.format === 'mp4' ? 'video/mp4' : 'video/webm';
+      if (!(response.headers.get('content-type') || '').includes(expectedType)) {
+        throw new Error('Backend မှ မှန်ကန်သော Video ဖိုင် မရရှိပါ။');
       }
-      const exportResult = await response.json() as {
-        success?: boolean;
-        downloadUrl?: string;
-        fileName?: string;
-        bytes?: number;
-      };
-      const expectedDownloadPrefix = `/api/projects/${encodeURIComponent(activeVideoProject.id)}/export-download/`;
-      const expectedContentType = settings.format === 'mp4' ? 'video/mp4' : 'video/webm';
-      if (!exportResult.success ||
-          typeof exportResult.downloadUrl !== 'string' ||
-          !exportResult.downloadUrl.startsWith(expectedDownloadPrefix) ||
-          !Number.isFinite(Number(exportResult.bytes)) ||
-          Number(exportResult.bytes) <= 0) {
-        throw new Error('Backend က Download ဖိုင်လင့်ခ် မှန်ကန်စွာ မပေးနိုင်ပါ။ ပြန် Export လုပ်ပါ။');
-      }
-
-      // downloadUrl is relative to the API, not the Cloudflare Pages frontend.
-      // Resolve it against the backend origin so the browser streams from Render.
-      const apiOrigin = new URL(apiUrl).origin;
-      const resolvedDownloadUrl = new URL(exportResult.downloadUrl, `${apiOrigin}/`);
-      if (resolvedDownloadUrl.origin !== apiOrigin ||
-          !resolvedDownloadUrl.pathname.startsWith(expectedDownloadPrefix)) {
-        throw new Error('Backend မှ မမှန်ကန်သော Download လင့်ခ် ရရှိပါတယ်။');
-      }
-      setExportDownloadUrl(resolvedDownloadUrl.toString());
-      setExportDownloadName(
-        typeof exportResult.fileName === 'string' && exportResult.fileName.trim()
-          ? exportResult.fileName
-          : `recapforge-${settings.duration}min.${settings.format}`
-      );
-      const fileSizeMb = (Number(exportResult.bytes) / (1024 * 1024)).toFixed(1);
-      setExportNotice(`Video ${settings.duration} မိနစ် Render ပြီးပါပြီ။ ဖိုင်အရွယ်အစား ${fileSizeMb} MB ဖြစ်ပါတယ်။ အောက်က Download ခလုတ်ကိုနှိပ်ပြီး ဖိုင်ကို တိုက်ရိုက်သိမ်းနိုင်ပါပြီ။ ${settings.includeSubtitles ? 'Subtitle Burn-in ပါဝင်ပါတယ်။ ' : ''}${settings.includeVoice ? 'TTS အသံပါဝင်ပါတယ်။ ' : 'မူရင်း Video အသံကို ထိန်းထားပါတယ်။ '}${settings.includeMusic ? 'Background Music ပါဝင်ပါတယ်။' : ''}`);
+      const blob = await response.blob();
+      if (!blob.size) throw new Error('ထုတ်ပေးလာသော Video ဖိုင်မှာ ဗလာဖြစ်နေပါတယ်။');
+      const nextUrl = URL.createObjectURL(blob);
+      setExportDownloadUrl((previous) => {
+        if (previous) URL.revokeObjectURL(previous);
+        return nextUrl;
+      });
+      setExportDownloadName(`recapforge-${settings.duration}min.${settings.format}`);
+      setExportNotice(`Video ${settings.duration} မိနစ် Export ပြီးပါပြီ။ ${settings.includeSubtitles ? 'Subtitle များကို Burn-in လုပ်ထားပါတယ်။ ' : ''}${settings.includeVoice ? 'TTS အသံကို မူရင်းအသံနဲ့ ပေါင်းစပ်ထားပါတယ်။ ' : 'မူရင်း Video အသံကို ထိန်းထားပါတယ်။ '}${settings.includeMusic ? 'ရွေးထားသော Background Music ကိုလည်း ထည့်ထားပါတယ်။' : ''}`);
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Video Export မအောင်မြင်ပါ။';
-      console.error('RecapForge video export failed:', error);
-      setExportNotice(message);
+      setExportNotice(error instanceof Error ? error.message : 'Video Export မအောင်မြင်ပါ။');
     } finally {
       setExporting(false);
     }
   }
+
+  useEffect(() => {
+    return () => {
+      if (exportDownloadUrl) URL.revokeObjectURL(exportDownloadUrl);
+    };
+  }, [exportDownloadUrl]);
 
   async function generateVoice(settings: {
     voice: string;
@@ -604,22 +473,6 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
     setActivePage(page);
     setSidebarOpen(false);
     setSearch('');
-    const sectionIds: Record<string, string> = {
-      Dashboard: 'dashboard',
-      'My Projects': 'my-projects',
-      'Scene Detector': 'scene-detector',
-      'Script Studio': 'script-studio',
-      'Voice Studio': 'voice-studio',
-      'Subtitle Editor': 'subtitle-editor',
-      'Video Editor': 'video-editor',
-      'Export Studio': 'export-studio'
-    };
-    const targetId = sectionIds[page];
-    if (targetId) {
-      window.setTimeout(() => {
-        document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 80);
-    }
   }
 
   function openNewProject() {
@@ -796,8 +649,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
         </header>
 
         <div className="page-content">
-          {true && (
-            <section id="dashboard" className="single-page-section dashboard-section">
+          {activePage === 'Dashboard' && (
             <>
               <section className="welcome-section">
                 <div>
@@ -873,7 +725,8 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                 <div className="tools-grid">
                   {filteredTools.map((tool) => {
                     const Icon = tool.icon;
-                    return (                      <button
+                    return (
+                      <button
                         className="tool-card"
                         key={tool.title}
                         onClick={() => changePage(tool.page)}
@@ -1068,11 +921,9 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                 </div>
               </section>
             </>
-            </section>
           )}
 
-          {true && (
-            <section id="my-projects" className="single-page-section">
+          {activePage === 'My Projects' && (
             <ProjectManager
               onBack={() => changePage('Dashboard')}
               onOpenProject={(project) => {
@@ -1089,20 +940,16 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                 setActiveVideoProject(project);
               }}
             />
-            </section>
           )}
 
-          {true && (
-            <section id="scene-detector" className="single-page-section">
+          {activePage === 'Scene Detector' && (
             <SceneDetector
               video={importedVideo}
               project={activeVideoProject}
             />
-            </section>
           )}
 
-          {true && (
-            <section id="script-studio" className="single-page-section">
+          {activePage === 'Script Studio' && (
             <ScriptStudio
               project={activeVideoProject}
               video={importedVideo}
@@ -1110,11 +957,9 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
               voiceTone={selectedTone}
               onImportedTranslationsChange={setImportedBurmeseScenes}
             />
-            </section>
           )}
 
-          {true && (
-            <section id="voice-studio" className="single-page-section">
+          {activePage === 'Voice Studio' && (
             <div className="space-y-3">
               <TTSVoicePanel
                 initialText={importedVoiceText}
@@ -1139,13 +984,12 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                 အသံထုတ်လုပ်မှုမှာ Microsoft Edge Read Aloud ကို အသုံးပြုပါတယ်။ ဝန်ဆောင်မှုရရှိနိုင်မှုနှင့် အခမဲ့အသုံးပြုခွင့်ကို အာမမခံနိုင်ပါ။
               </p>
             </div>
-            </section>
           )}
 
-          {true && (
-            <section id="subtitle-editor" className="single-page-section">
+          {activePage === 'Subtitle Editor' && (
             <div className="space-y-3">
               <BurmeseSubtitleStudio
+                videoSrc={importedVideo?.previewUrl}
                 onSubtitlesChange={setSubtitleCues}
                 onAppearanceChange={setSubtitleAppearance}
                 initialSubtitles={importedSubtitleCues}
@@ -1154,24 +998,20 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                 လက်ရှိ Session တွင် Subtitle {subtitleCues.length} ခု ပြင်ဆင်ထားပါတယ်။ Export Studio မှ Include Subtitles ဖွင့်ပြီး MP4/WebM ထဲ Burn-in လုပ်နိုင်ပါတယ်။
               </p>
             </div>
-            </section>
           )}
 
-          {true && (
-            <section id="video-editor" className="single-page-section">
+          {activePage === 'Video Editor' && (
             <div className="space-y-3">
-              <VideoEffectsPanel onSettingsChange={setVideoEffects} onLogoFileChange={setExportLogoFile} />
+              <VideoEffectsPanel videoSrc={importedVideo?.previewUrl} onSettingsChange={setVideoEffects} onLogoFileChange={setExportLogoFile} />
               <p className="setting-note">
                 {videoEffects
                   ? 'Brightness၊ Contrast၊ Saturation၊ Blur၊ Rotation၊ Flip၊ Zoom၊ Position X/Y၊ Text Watermark နှင့် Image Logo Overlay ကို Export တွင် အသုံးပြုပါမယ်။ Final aspect ratio ကို Export Studio ရှိ Platform Preset က သတ်မှတ်ပါတယ်။'
                   : 'Video Effect များကို ရွေးချယ်ပြီး Export လုပ်နိုင်ပါတယ်။ Final aspect ratio ကို Export Studio ရှိ Platform Preset က သတ်မှတ်ပါတယ်။'}
               </p>
             </div>
-            </section>
           )}
 
-          {true && (
-            <section id="export-studio" className="single-page-section">
+          {activePage === 'Export Studio' && (
             <div className="space-y-3">
               <ExportStudioPanel
                 isExporting={exporting}
@@ -1195,7 +1035,6 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                 </p>
               )}
             </div>
-            </section>
           )}
 
           {activePage !== 'Dashboard' &&
@@ -1241,8 +1080,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
 
 
 function App() {
-  // Always use the same-origin Cloudflare Pages /api proxy.
-  const API_URL = '';
+  const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
   const [checking, setChecking] = useState(true);
   const [authenticated, setAuthenticated] = useState(false);
   const [configured, setConfigured] = useState(false);
@@ -1263,7 +1101,7 @@ function App() {
         setAuthenticated(Boolean(data.authenticated));
       })
       .catch(() => {
-        if (active) setError('Backend API ကို ဆက်သွယ်မရပါ။ ခဏစောင့်ပြီး ပြန်စမ်းပါ။');
+        if (active) setError('Backend API ကို ဆက်သွယ်မရပါ။ VITE_API_URL ကို စစ်ပါ။');
       })
       .finally(() => {
         if (active) setChecking(false);

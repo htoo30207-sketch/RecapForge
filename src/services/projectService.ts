@@ -6,8 +6,7 @@ import type {
   UpdateProjectInput
 } from '../types/project';
 
-// Always use the same-origin Cloudflare Pages /api proxy.
-const API_URL = '';
+const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
 
 interface ApiResponse<T> {
   success?: boolean;
@@ -23,7 +22,7 @@ async function apiRequest<T>(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<T> {
-  // Empty VITE_API_URL intentionally uses the same-origin Cloudflare Pages /api proxy.
+  // An empty VITE_API_URL intentionally uses the same-origin /api Pages proxy.
   const response = await fetch(`${API_URL}${endpoint}`, {
     ...options,
     credentials: 'include',
