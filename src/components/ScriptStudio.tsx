@@ -1175,7 +1175,7 @@ export default function ScriptStudio({
             rows={8}
             style={{ width: '100%', boxSizing: 'border-box', marginTop: '12px', padding: '12px', borderRadius: '10px', border: '1px solid var(--border-color, #444)', background: 'var(--input-bg, transparent)', color: 'inherit', font: 'inherit' }}
           />
-          <button className="primary-button" onClick={importChatGPTTranslations} disabled={!translationJson.trim() || !originalItems.length || translating || extracting} style={{ width: '100%', marginTop: '8px' }}>
+          <button className="primary-button" onClick={importChatGPTTranslations} disabled={!translationJson.trim() || !originalItems.length || extracting} style={{ width: '100%', marginTop: '8px' }}>
             <FileText size={17} /> Import ChatGPT Burmese JSON + Hook
           </button>
         </div>
