@@ -391,7 +391,7 @@ export default function ScriptStudio({
   const [recapProgress, setRecapProgress] = useState(0);
   const [recapStage, setRecapStage] = useState('');
   const [recapModel, setRecapModel] = useState('');
-  const [recapProvider] = useState('cloudflare');
+  const recapProvider = 'cloudflare';
   const [extractionProvider, setExtractionProvider] = useState('free-auto');
 
   const sceneStorageKey = project
