@@ -1377,9 +1377,9 @@ export default function ScriptStudio({
           <p>Voice Tone: <strong>{voiceTone}</strong></p>
 
           <p className="setting-note">
-            ဒီနေရာမှာ ChatGPT က ဘာသာပြန်ထားတဲ့ Burmese Script
-            ကို သီးခြားထည့်သွင်းနိုင်ပါတယ်။ Gemini က
-            Burmese Script ကို အလိုအလျောက် မရေးပေးပါ။
+            Hook နဲ့ Main Story ပြီးသွားရင် Burmese Translation ကို
+            ဒီနေရာမှာ သီးခြား Import လုပ်ပါ။ Cloudflare Script Generation
+            က Burmese Translation ကို အလိုအလျောက် မထုတ်ပေးပါ။
           </p>
 
           <button
