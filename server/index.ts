@@ -1174,7 +1174,9 @@ app.use('/api', (req: Request, res: Response, next) => {
 
 const ALLOWED_MYANMAR_VOICES = new Set([
   'my-MM-ThihaNeural',
-  'my-MM-NilarNeural'
+  'my-MM-NilarNeural',
+  // Giuseppe is a multilingual voice previously verified for Burmese narration.
+  'it-IT-GiuseppeMultilingualNeural'
 ]);
 
 function splitTtsText(text: string, maxChunkLength = 2000): string[] {
