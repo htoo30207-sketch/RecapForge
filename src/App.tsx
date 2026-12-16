@@ -1217,6 +1217,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                 />
               </section>
               <VideoEffectsPanel
+                initialSettings={videoEffects || undefined}
                 platformAspectRatio={exportPlatform === 'tiktok' || exportPlatform === 'shorts' ? '9:16' : '16:9'}
                 videoSrc={importedVideo?.previewUrl}
                 subtitleCues={subtitleCues}
