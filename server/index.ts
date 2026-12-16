@@ -249,6 +249,111 @@ function validStatus(value: unknown): value is ProjectStatus {
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
+ 
+const EXTRACTION_CHUNK_SECONDS = 45;
+const EXTRACTION_CHUNK_OVERLAP_SECONDS = 1.5;
+
+async function runMediaCommand(command: string, args: string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => { stdout += chunk; });
+    child.stderr.on('data', (chunk: string) => { stderr += chunk; });
+    child.once('error', reject);
+    child.once('close', (code) => {
+      if (code === 0) resolve(stdout.trim());
+      else reject(new Error(
+        `${command} failed (${code}): ${stderr.slice(-1200) || 'No diagnostic output'}`
+      ));
+    });
+  });
+}
+
+async function getVideoDurationSeconds(filePath: string): Promise<number> {
+  const output = await runMediaCommand('ffprobe', [
+    '-v', 'error',
+    '-show_entries', 'format=duration',
+    '-of', 'default=noprint_wrappers=1:nokey=1',
+    filePath
+  ]);
+  const duration = Number(output);
+  if (!Number.isFinite(duration) || duration <= 0) {
+    throw new Error('Video ကြာချိန်ကို ffprobe ဖြင့် မဖတ်နိုင်ပါ။');
+  }
+  return duration;
+}
+
+async function createExtractionChunk(
+  sourcePath: string,
+  outputPath: string,
+  startSeconds: number,
+  durationSeconds: number
+): Promise<number> {
+  await runMediaCommand('ffmpeg', [
+    '-hide_banner', '-loglevel', 'error', '-y',
+    '-ss', startSeconds.toFixed(3),
+    '-i', sourcePath,
+    '-t', durationSeconds.toFixed(3),
+    '-map', '0:v:0',
+    '-map', '0:a?',
+    '-sn', '-dn',
+    '-c:v', 'libx264',
+    '-preset', 'ultrafast',
+    '-crf', '27',
+    '-pix_fmt', 'yuv420p',
+    '-c:a', 'aac',
+    '-b:a', '96k',
+    '-movflags', '+faststart',
+    outputPath
+  ]);
+  const info = await stat(outputPath);
+  if (!info.size) throw new Error('Video အပိုင်းဖိုင် အလွတ်ဖြစ်နေပါတယ်။');
+  return info.size;
+}
+
+function mergeVerifiedOriginalItems(
+  items: OriginalScriptItem[]
+): OriginalScriptItem[] {
+  const sorted = [...items].sort(
+    (a, b) => a.startSeconds - b.startSeconds || a.endSeconds - b.endSeconds
+  );
+  const merged: OriginalScriptItem[] = [];
+  for (const item of sorted) {
+    const normalized = item.originalText
+      .normalize('NFKC')
+      .replace(/\\s+/gu, '')
+      .replace(/[，。！？、,.!?：:；;]/gu, '');
+    const duplicateIndex = merged.findIndex((existing) => {
+      if (existing.sourceType !== item.sourceType) return false;
+      const existingText = existing.originalText
+        .normalize('NFKC')
+        .replace(/\\s+/gu, '')
+        .replace(/[，。！？、,.!?：:；;]/gu, '');
+      const timeDistance = Math.abs(existing.startSeconds - item.startSeconds);
+      const overlaps = item.startSeconds <= existing.endSeconds + 0.75 &&
+        existing.startSeconds <= item.endSeconds + 0.75;
+      return normalized === existingText && (overlaps || timeDistance <= 1.5);
+    });
+    if (duplicateIndex < 0) {
+      merged.push(item);
+      continue;
+    }
+    const existing = merged[duplicateIndex];
+    // Prefer the line with the stronger timing span while keeping the earliest timestamp.
+    if (item.endSeconds - item.startSeconds > existing.endSeconds - existing.startSeconds) {
+      merged[duplicateIndex] = {
+        ...item,
+        startSeconds: Math.min(existing.startSeconds, item.startSeconds),
+        endSeconds: Math.max(existing.endSeconds, item.endSeconds)
+      };
+    }
+  }
+  return merged.sort((a, b) => a.startSeconds - b.startSeconds);
+}
+
 
 function safeFileName(value: string): string {
   return value
@@ -359,7 +464,8 @@ function getGeminiResponseText(
 // ======================================================
 
 function validateOriginalScript(
-  generatedText: string
+  generatedText: string,
+  timeOffsetSeconds = 0
 ): OriginalScriptItem[] {
   const parsed = extractJson(generatedText) as
     | Record<string, unknown>
@@ -436,8 +542,8 @@ function validateOriginalScript(
 
     accepted.push({
       id: randomUUID(),
-      startSeconds: start,
-      endSeconds: end,
+      startSeconds: start + timeOffsetSeconds,
+      endSeconds: end + timeOffsetSeconds,
       sourceType,
       originalText: text,
       verified: true
@@ -918,83 +1024,155 @@ async function processExtractionJob(
   mimeType: string,
   apiKey: string
 ): Promise<void> {
-  let uploadedFile: GeminiFile | null = null;
+  const temporaryChunks: string[] = [];
+  const allVerifiedItems: OriginalScriptItem[] = [];
+  const modelCounts = new Map<string, number>();
 
   try {
     job.status = 'processing';
-    job.progress = 10;
-    job.progressStage = 'Gemini ဆီ Video တင်နေပါတယ်။';
+    job.progress = 5;
+    job.progressStage = 'Video ကြာချိန်နဲ့ အပိုင်းခွဲမှုကို စစ်ဆေးနေပါတယ်။';
     job.updatedAt = new Date().toISOString();
 
-    console.log(
-      `Uploading original video for extraction: ${job.fileName}`
-    );
-
-    // Upload once only.
-    uploadedFile = await uploadVideoToGemini(
-      filePath,
-      fileSize,
-      job.fileName,
-      mimeType,
-      apiKey
-    );
-
-    if (!uploadedFile.name) {
-      throw new Error(
-        'Gemini uploaded file name မရရှိပါ။'
-      );
+    const durationSeconds = await getVideoDurationSeconds(filePath);
+    const totalChunks = Math.ceil(durationSeconds / EXTRACTION_CHUNK_SECONDS);
+    if (totalChunks > 500) {
+      throw new Error('Video အလွန်ရှည်နေပါတယ်။ အပိုင်း ၅၀၀ ထက်ကျော်လို့ လက်ရှိအခမဲ့ Server က မလုပ်ဆောင်နိုင်ပါ။');
     }
 
-    job.progress = 40;
-    job.progressStage = 'Gemini Video ကို ပြင်ဆင်နေပါတယ်။';
-    job.updatedAt = new Date().toISOString();
-
-    const activeFile = await waitForGeminiFile(
-      uploadedFile.name,
-      apiKey
+    console.log(
+      `Starting complete original-script extraction: ${job.fileName}, duration=${durationSeconds.toFixed(2)}s, chunks=${totalChunks}, uploadBytes=${fileSize}.`
     );
 
-    if (!activeFile.uri) {
-      throw new Error(
-        'Gemini ACTIVE file URI မရရှိပါ။'
+    for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+      const coreStart = chunkIndex * EXTRACTION_CHUNK_SECONDS;
+      const clipStart = Math.max(
+        0,
+        coreStart - (chunkIndex > 0 ? EXTRACTION_CHUNK_OVERLAP_SECONDS : 0)
       );
+      const coreEnd = Math.min(
+        durationSeconds,
+        (chunkIndex + 1) * EXTRACTION_CHUNK_SECONDS
+      );
+      const clipEnd = Math.min(
+        durationSeconds,
+        coreEnd + (chunkIndex < totalChunks - 1 ? EXTRACTION_CHUNK_OVERLAP_SECONDS : 0)
+      );
+      const clipDuration = clipEnd - clipStart;
+      const chunkPath = join(
+        tmpdir(),
+        `recapforge-${job.id}-part-${String(chunkIndex + 1).padStart(4, '0')}.mp4`
+      );
+      temporaryChunks.push(chunkPath);
+
+      const progressBefore = 8 + Math.floor((chunkIndex / totalChunks) * 78);
+      job.progress = progressBefore;
+      job.progressStage = `Video အပိုင်း ${chunkIndex + 1}/${totalChunks} ကို ပြင်ဆင်နေပါတယ်။`;
+      job.updatedAt = new Date().toISOString();
+
+      const chunkSize = await createExtractionChunk(
+        filePath,
+        chunkPath,
+        clipStart,
+        clipDuration
+      );
+
+      const chunkName = `${job.fileName}-part-${chunkIndex + 1}.mp4`;
+      console.log(
+        `Gemini chunk ${chunkIndex + 1}/${totalChunks}: start=${clipStart.toFixed(2)}s, duration=${clipDuration.toFixed(2)}s, bytes=${chunkSize}.`
+      );
+
+      let uploadedChunk: GeminiFile | null = null;
+      try {
+        uploadedChunk = await uploadVideoToGemini(
+          chunkPath,
+          chunkSize,
+          chunkName,
+          'video/mp4',
+          apiKey
+        );
+        if (!uploadedChunk.name) {
+          throw new Error(`Gemini အပိုင်း ${chunkIndex + 1} ဖိုင်အမည် မရရှိပါ။`);
+        }
+
+        const activeChunk = await waitForGeminiFile(
+          uploadedChunk.name,
+          apiKey
+        );
+        if (!activeChunk.uri) {
+          throw new Error(`Gemini အပိုင်း ${chunkIndex + 1} URI မရရှိပါ။`);
+        }
+
+        job.progress = Math.min(
+          88,
+          10 + Math.floor(((chunkIndex + 0.5) / totalChunks) * 78)
+        );
+        job.progressStage = `Gemini က Video အပိုင်း ${chunkIndex + 1}/${totalChunks} ထဲက စာသားနဲ့ စကားပြောသံတွေကို စစ်ထုတ်နေပါတယ်။`;
+        job.updatedAt = new Date().toISOString();
+
+        const extraction = await startGeminiExtraction(
+          activeChunk,
+          'video/mp4',
+          apiKey
+        );
+        const chunkItems = validateOriginalScript(
+          extraction.generatedText,
+          clipStart
+        );
+        allVerifiedItems.push(...chunkItems);
+        modelCounts.set(
+          extraction.model,
+          (modelCounts.get(extraction.model) || 0) + 1
+        );
+
+        console.log(
+          `Gemini chunk ${chunkIndex + 1}/${totalChunks} completed: ${chunkItems.length} verified lines using ${extraction.model}.`
+        );
+      } finally {
+        if (uploadedChunk?.name) {
+          await deleteGeminiFile(uploadedChunk.name, apiKey);
+        }
+        await unlink(chunkPath).catch(() => undefined);
+      }
+
+      job.progress = Math.min(
+        90,
+        10 + Math.floor(((chunkIndex + 1) / totalChunks) * 80)
+      );
+      job.progressStage = `Video အပိုင်း ${chunkIndex + 1}/${totalChunks} ပြီးပါပြီ။ နောက်အပိုင်းကို ဆက်စစ်နေပါတယ်။`;
+      job.updatedAt = new Date().toISOString();
     }
 
-    job.progress = 65;
-    job.progressStage = 'Video ထဲက မူရင်းစာသားတွေကို စစ်ထုတ်နေပါတယ်။';
+    job.progress = 94;
+    job.progressStage = 'အပိုင်းအားလုံးမှ ရလာတဲ့ Script တွေကို အချိန်အစဉ်လိုက် စုစည်းပြီး ထပ်နေမှုကို စစ်ဆေးနေပါတယ်။';
     job.updatedAt = new Date().toISOString();
 
-    console.log(
-      'Gemini video ready. Starting automatic model fallback.'
-    );
+    const items = mergeVerifiedOriginalItems(allVerifiedItems);
+    if (!items.length) {
+      throw new Error('Video အပိုင်းအားလုံးကို စစ်ပြီးပါပြီ။ ဒါပေမဲ့ အတည်ပြုနိုင်တဲ့ မူရင်းစာသား မတွေ့ပါ။');
+    }
 
-    const extraction = await startGeminiExtraction(
-      activeFile,
-      mimeType,
-      apiKey
-    );
-
-    job.progress = 90;
-    job.progressStage = 'ထုတ်ယူထားတဲ့ စာသားတွေကို အတည်ပြုစစ်ဆေးနေပါတယ်။';
-    job.updatedAt = new Date().toISOString();
-
-    const items = validateOriginalScript(
-      extraction.generatedText
-    );
+    const modelsUsed = [...modelCounts.entries()]
+      .map(([model, count]) => `${model} (${count} အပိုင်း)`)
+      .join(', ');
 
     job.result = {
       items,
-      model: extraction.model,
-      totalItems: items.length
+      model: modelsUsed || 'unknown',
+      totalItems: items.length,
+      totalChunks,
+      processedChunks: totalChunks,
+      videoDurationSeconds: Number(durationSeconds.toFixed(3)),
+      completenessCheck: 'all-video-chunks-processed'
     };
 
     job.status = 'completed';
     job.progress = 100;
-    job.progressStage = 'Script ထုတ်ယူမှု ပြီးဆုံးပါပြီ။';
+    job.progressStage = `Video အပိုင်း ${totalChunks} ခုလုံး စစ်ပြီးပါပြီ။ အတည်ပြုစာသား ${items.length} ကြောင်း ရရှိပါတယ်။`;
     job.updatedAt = new Date().toISOString();
 
     console.log(
-      `Original extraction completed: ${items.length} verified lines using ${extraction.model}.`
+      `Original extraction completed: ${items.length} verified lines across ${totalChunks} chunks using ${modelsUsed}.`
     );
   } catch (error) {
     const message =
@@ -1012,17 +1190,13 @@ async function processExtractionJob(
     job.error = message;
     job.updatedAt = new Date().toISOString();
   } finally {
-    if (uploadedFile?.name) {
-      await deleteGeminiFile(
-        uploadedFile.name,
-        apiKey
-      );
+    for (const chunkPath of temporaryChunks) {
+      await unlink(chunkPath).catch(() => undefined);
     }
-
     try {
       await unlink(filePath);
     } catch {
-      // Temporary file may already be removed.
+      // Temporary upload may already be removed.
     }
   }
 }
