@@ -1868,3 +1868,253 @@ a {
 }
 .auth-card button:disabled { opacity: .55; cursor: not-allowed; }
 .auth-error { color: #ff9ba5 !important; }
+
+
+/* ========================================
+   MYANMAR STORY RECAP AI - SIMPLE STUDIO THEME
+   Keeps all existing RecapForge workflows intact.
+======================================== */
+:root {
+  --bg: #0b0b0e;
+  --panel: #141418;
+  --panel-hover: #1b1b21;
+  --border: #2b2b32;
+  --muted: #a0a0aa;
+  --purple: #8063e9;
+  --purple-light: #a995ff;
+}
+
+body {
+  background: #0b0b0e;
+  color: #f5f5f7;
+}
+
+.sidebar {
+  background: #101014;
+  border-right-color: #292930;
+}
+
+.brand-icon {
+  border-radius: 9px;
+  background: #7656df;
+  box-shadow: none;
+}
+
+.nav-item {
+  border-radius: 7px;
+}
+
+.nav-active {
+  background: #24202f;
+  box-shadow: inset 3px 0 #9278f0;
+}
+
+.main-area {
+  background: #0b0b0e;
+}
+
+.topbar {
+  background: #101014ed;
+  border-bottom-color: #292930;
+}
+
+.page-content {
+  max-width: 1280px;
+}
+
+.welcome-section {
+  min-height: 190px;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 14px;
+  margin: 4px 0 26px;
+  padding: 26px 20px;
+  text-align: center;
+  border: 1px solid #302b3d;
+  border-radius: 10px;
+  background: #131218;
+}
+
+.welcome-section > div {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+}
+
+.eyebrow {
+  color: #b6a5ff;
+  letter-spacing: 1px;
+}
+
+.welcome-section h1 {
+  margin: 9px 0 7px;
+  font-size: clamp(25px, 3vw, 34px);
+  letter-spacing: .1px;
+}
+
+.welcome-section h1 span {
+  color: #b6a5ff;
+}
+
+.welcome-section p {
+  max-width: 560px;
+  font-size: 13px;
+}
+
+.primary-button {
+  min-height: 43px;
+  padding: 0 20px;
+  border-radius: 7px;
+  background: #7656df;
+  box-shadow: none;
+  font-size: 12px;
+}
+
+.primary-button:hover {
+  transform: translateY(-1px);
+  background: #8669ed;
+  box-shadow: none;
+}
+
+.stat-card,
+.tool-card,
+.panel,
+.platform-card {
+  border-color: #2b2b32;
+  border-radius: 9px;
+  background: #141418;
+  box-shadow: none;
+}
+
+.stat-card:hover,
+.tool-card:hover {
+  transform: translateY(-1px);
+  border-color: #6654a3;
+  background: #18171d;
+}
+
+.tools-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.tool-card {
+  min-height: 126px;
+  padding: 13px;
+}
+
+.tool-icon,
+.stat-icon {
+  border-radius: 8px;
+}
+
+.production-layout {
+  gap: 12px;
+}
+
+.panel {
+  padding: 18px;
+}
+
+.section-heading h2 {
+  font-size: 15px;
+}
+
+.select-field,
+.tone-options button {
+  border-radius: 7px;
+}
+
+.style-options {
+  border-radius: 8px;
+}
+
+.pm-upload-box {
+  min-height: 178px;
+  border: 1px solid #8063e9;
+  border-style: solid;
+  border-radius: 8px;
+  background: #17141f;
+  color: #c7baff;
+  padding: 24px;
+}
+
+.pm-upload-box:hover {
+  border-color: #a995ff;
+  background: #1d1929;
+}
+
+.pm-project-card,
+.pm-stat-card,
+.pm-editor-panel,
+.pm-history-item,
+.pm-modal {
+  border-radius: 9px;
+  box-shadow: none;
+}
+
+.pm-primary-button {
+  background: #7656df;
+  border-radius: 7px;
+}
+
+.pm-open-button {
+  border-radius: 7px;
+}
+
+.auth-screen {
+  background: #0b0b0e;
+}
+
+.auth-card {
+  border-color: #302b3d;
+  border-radius: 10px;
+  background: #141418;
+  box-shadow: none;
+}
+
+.auth-logo,
+.auth-card button {
+  background: #7656df;
+  border-radius: 8px;
+}
+
+@media (max-width: 1100px) {
+  .tools-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 700px) {
+  .welcome-section {
+    min-height: 170px;
+    padding: 22px 14px;
+    margin-top: 0;
+  }
+
+  .welcome-section h1 {
+    font-size: 24px;
+  }
+
+  .welcome-section p {
+    font-size: 11px;
+  }
+
+  .tools-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .tool-card {
+    min-height: 132px;
+  }
+
+  .panel {
+    padding: 15px 12px;
+  }
+
+  .pm-upload-box {
+    min-height: 155px;
+    border-radius: 8px;
+  }
+}
