@@ -205,7 +205,8 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
   const [scriptWorkflowStatus, setScriptWorkflowStatus] = useState({
     originalScriptReady: false,
     hookReady: false,
-    mainStoryReady: false,
+    hookText: '',
+    mainStoryReady: true,
     extracting: false,
     generatingRecap: false,
   });
@@ -222,13 +223,13 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
     () => importedBurmeseScenes.map((scene) => ({ ...scene })),
     [importedBurmeseScenes]
   );
-  const importedVoiceText = useMemo(
-    () => [...importedBurmeseScenes]
+  const importedVoiceText = useMemo(() => {
+    const storyText = [...importedBurmeseScenes]
       .sort((a, b) => a.start - b.start)
       .map((scene) => scene.text)
-      .join('\n'),
-    [importedBurmeseScenes]
-  );
+      .join('\n');
+    return [scriptWorkflowStatus.hookText.trim(), storyText].filter(Boolean).join('\n');
+  }, [importedBurmeseScenes, scriptWorkflowStatus.hookText]);
   const [videoEffects, setVideoEffects] =
     useState<VideoEffectsSettings | null>(null);
   const [exportSettings, setExportSettings] =
@@ -693,7 +694,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
   function changePage(page: string) {
     const hasVideo = Boolean(activeVideoProject?.id && importedVideo?.file);
     const hasBurmeseScript = importedBurmeseScenes.length > 0;
-    const hasRecapScript = scriptWorkflowStatus.originalScriptReady && scriptWorkflowStatus.hookReady && scriptWorkflowStatus.mainStoryReady;
+    const hasRecapScript = scriptWorkflowStatus.originalScriptReady && scriptWorkflowStatus.hookReady;
 
     let targetPage = page;
     let notice = '';
@@ -711,7 +712,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
       notice = 'Video Editor နဲ့ Export မလုပ်မီ Project ထဲမှာ Video ကို Upload လုပ်ပါ။';
     } else if ((page === 'Video Editor' || page === 'Export Studio') && (!hasRecapScript || !hasBurmeseScript)) {
       targetPage = 'Script Studio';
-      notice = 'Video Editor မဝင်မီ Script Studio မှ Main Story နဲ့ Burmese Translation ကို အရင်ပြီးအောင်လုပ်ပါ။';
+      notice = 'Video Editor မဝင်မီ Script Studio မှ Original Script နဲ့ Burmese Translation ကို အရင်ပြီးအောင်လုပ်ပါ။';
     } else if ((page === 'Video Editor' || page === 'Export Studio') && !voiceAudioBlob) {
       targetPage = 'Voice Studio';
       notice = 'Video Editor နဲ့ Final Export မလုပ်မီ Voice Over MP3 ကို အရင်ထုတ်ပါ။';
@@ -1187,7 +1188,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                   setScriptWorkflowStatus({
                     originalScriptReady: false,
                     hookReady: false,
-                    mainStoryReady: false,
+                    mainStoryReady: true,
                     extracting: false,
                     generatingRecap: false,
                   });
