@@ -562,13 +562,23 @@ async function generateFreeProviderRecapScript(
 
   const configured = providers.filter((provider) => Boolean(provider.key));
   const invalidCredential = configured.find((provider) => !isValidProviderApiKey(provider.key));
-  if (invalidCredential) {
+  if (invalidCredential && normalized !== 'free-auto') {
     throw new Error(
       invalidCredential.name.toUpperCase() +
       '_API_KEY ပုံစံမမှန်ပါ။ API Key သက်သက်ကိုသာ Render Environment မှာ ပြန်ထည့်ပါ။ Space၊ စာကြောင်းအသစ်၊ Bullet (•) သို့မဟုတ် အခြားစာသား မပါစေရပါ။'
     );
   }
   const available = configured.filter((provider) => isValidProviderApiKey(provider.key));
+  if (normalized === 'free-auto' && available.length === 0 &&
+      isValidProviderApiKey(process.env.GEMINI_API_KEY)) {
+    console.warn('Free Auto recap: Groq/OpenRouter credentials unavailable; falling back to Gemini.');
+    available.push({
+      name: 'gemini',
+      key: process.env.GEMINI_API_KEY,
+      url: '',
+      model: process.env.GEMINI_SCRIPT_MODEL || process.env.GEMINI_VIDEO_MODEL || 'gemini-3.8-flash'
+    });
+  }
   if (!available.length) {
     throw new Error(
       normalized === 'free-auto'
