@@ -1991,10 +1991,20 @@ app.post(
       res.status(400).json({ success: false, error: 'Original Script Provider ရွေးချယ်မှု မမှန်ပါ။' });
       return;
     }
-    const provider = requestedProvider as 'free-auto' | 'groq' | 'gemini';
-    const apiKey = provider === 'gemini'
+    let provider = requestedProvider as 'free-auto' | 'groq' | 'gemini';
+    let apiKey = provider === 'gemini'
       ? process.env.GEMINI_API_KEY
       : process.env.GROQ_API_KEY;
+
+    // Free Auto must remain usable when a stale/malformed Groq secret is present.
+    // Fall back to the already-configured Gemini credential without exposing it.
+    if (provider === 'free-auto' && !isValidProviderApiKey(apiKey) &&
+        isValidProviderApiKey(process.env.GEMINI_API_KEY)) {
+      console.warn('Free Auto extraction: Groq credential unavailable or malformed; falling back to Gemini.');
+      provider = 'gemini';
+      apiKey = process.env.GEMINI_API_KEY;
+    }
+
     if (!apiKey) {
       res.status(503).json({
         success: false,
@@ -2009,7 +2019,9 @@ app.post(
         ', length=' + apiKey.length + ', printableAscii=' + /^[\x21-\x7E]+$/.test(apiKey));
       res.status(503).json({
         success: false,
-        error: 'GROQ_API_KEY ပုံစံမမှန်ပါ။ Render Environment မှာ Groq API Key သက်သက်ကိုသာ ပြန်ထည့်ပါ။ Space၊ စာကြောင်းအသစ်၊ Bullet (•) သို့မဟုတ် အခြားစာသား မပါစေရပါ။'
+        error: provider === 'gemini'
+          ? 'GEMINI_API_KEY ပုံစံမမှန်ပါ။ Render Environment မှာ Gemini API Key သက်သက်ကိုသာ ထည့်ပါ။'
+          : 'GROQ_API_KEY ပုံစံမမှန်ပါ။ Render Environment မှာ Groq API Key သက်သက်ကိုသာ ပြန်ထည့်ပါ။'
       });
       return;
     }
