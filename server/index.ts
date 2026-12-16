@@ -664,12 +664,25 @@ async function generateFreeProviderRecapScript(
   if (!/^[a-f0-9]{32}$/i.test(cloudflareAccountId) || !isValidProviderApiKey(cloudflareToken)) {
     throw new Error('Cloudflare Workers AI အတွက် CLOUDFLARE_ACCOUNT_ID နှင့် CLOUDFLARE_API_TOKEN ကို Render Environment မှာ စစ်ဆေးပါ။');
   }
-  const available: Array<{ name: RecapProvider; key: string | undefined; url: string; model: string }> = [{
-    name: 'cloudflare',
-    key: cloudflareToken,
-    url: 'https://api.cloudflare.com/client/v4/accounts/' + encodeURIComponent(cloudflareAccountId) + '/ai/run/@cf/meta/llama-3.3-70b-instruct-fp8-fast',
-    model: process.env.CLOUDFLARE_SCRIPT_MODEL || '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
-  }];
+  const primaryCloudflareModel = process.env.CLOUDFLARE_SCRIPT_MODEL || '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+  const fallbackCloudflareModel = '@cf/meta/llama-3.1-8b-instruct-fp8-fast';
+  const cloudflareEndpoint = (model: string) =>
+    'https://api.cloudflare.com/client/v4/accounts/' + encodeURIComponent(cloudflareAccountId) +
+    '/ai/run/' + encodeURIComponent(model);
+  const available: Array<{ name: RecapProvider; key: string | undefined; url: string; model: string }> = [
+    {
+      name: 'cloudflare',
+      key: cloudflareToken,
+      url: cloudflareEndpoint(primaryCloudflareModel),
+      model: primaryCloudflareModel
+    },
+    ...(primaryCloudflareModel === fallbackCloudflareModel ? [] : [{
+      name: 'cloudflare' as const,
+      key: cloudflareToken,
+      url: cloudflareEndpoint(fallbackCloudflareModel),
+      model: fallbackCloudflareModel
+    }])
+  ];
 
   const failures: string[] = [];
   for (const provider of available) {
@@ -704,7 +717,10 @@ async function generateFreeProviderRecapScript(
               { role: 'system', content: 'You are a professional Burmese movie recap writer. Follow the supplied source-fidelity rules exactly.' },
               { role: 'user', content: prompt }
             ],
-            max_tokens: 8192,
+            // Bound the generation budget to the source size so short clips do not
+            // reserve an unnecessarily large output window and hit Cloudflare's
+            // synchronous inference timeout.
+            max_tokens: Math.min(8192, Math.max(1200, Math.ceil(sourceText.length * 3))),
             temperature: 0.25,
             response_format: { type: 'json_object' }
           }),
@@ -2204,7 +2220,7 @@ app.post(
         id: jobId,
         status: 'uploading',
         progress: 5,
-        progressStage: 'Gemini ဆီ Video ပို့ရန် ပြင်ဆင်နေပါတယ်။',
+        progressStage: 'Cloudflare Workers AI ဖြင့် Original Script ထုတ်ယူရန် ပြင်ဆင်နေပါတယ်။',
         fileName,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
