@@ -1845,7 +1845,7 @@ app.get('/api/ai/status', (_req: Request, res: Response) => {
     provider: 'Cloudflare Workers AI',
     configured: cloudflareConfigured,
     extractionProviders: { cloudflareWorkersAi: cloudflareConfigured },
-    translationProviders: { cloudflareWorkersAi: cloudflareConfigured, automatic: cloudflareConfigured },
+    translationProviders: { openaiChatGptApi: isValidProviderApiKey(process.env.OPENAI_API_KEY), cloudflareWorkersAi: cloudflareConfigured, automatic: isValidProviderApiKey(process.env.OPENAI_API_KEY) || cloudflareConfigured, preferred: isValidProviderApiKey(process.env.OPENAI_API_KEY) ? 'openai-chatgpt-api' : 'cloudflare-workers-ai-fallback' },
     models: [
       '@cf/openai/whisper-large-v3-turbo',
       '@cf/moondream/moondream3.1-9B-A2B'
@@ -2560,7 +2560,7 @@ app.post('/api/ai/generate-opening-hook', async (req: Request, res: Response) =>
 
 // ======================================================
 // AUTOMATIC ORIGINAL-SCRIPT TO BURMESE TRANSLATION
-// Uses the same Cloudflare Workers AI credentials as extraction/recap.
+// Prefers the official OpenAI ChatGPT API; Cloudflare remains the fallback.
 // ======================================================
 
 app.post('/api/ai/translate-original-script', async (req: Request, res: Response) => {
@@ -2600,6 +2600,104 @@ app.post('/api/ai/translate-original-script', async (req: Request, res: Response
     ? req.body.scriptStyle.slice(0, 100) : 'Direct Narration Style';
   const tone = typeof req.body?.voiceTone === 'string'
     ? req.body.voiceTone.slice(0, 80) : 'Deep';
+
+  // Official ChatGPT API is the preferred translation provider when configured.
+  // Existing Cloudflare translation remains as a compatibility fallback.
+  const openAiKey = process.env.OPENAI_API_KEY;
+  if (isValidProviderApiKey(openAiKey)) {
+    const model = process.env.OPENAI_TRANSLATION_MODEL || 'gpt-4o-mini';
+    try {
+      const response = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + openAiKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model,
+          messages: [
+            {
+              role: 'system',
+              content: [
+                'You are a professional Myanmar movie-recap translator for natural spoken dubbing.',
+                'Translate each source line separately into natural spoken Myanmar Burmese.',
+                'Preserve every source ID exactly and preserve input order. Return exactly one translation for each input item.',
+                'Never summarize, combine, split, omit, or add events. Never invent names, relationships, genders, motives, dialogue, locations, powers, or facts.',
+                'If a source line is unclear, translate only the clearly supported meaning. Never guess.',
+                'Use natural spoken Myanmar SOV wording suitable for Microsoft my-MM-ThihaNeural.',
+                'Script Style guides wording only. Voice Tone guides delivery mood only. Neither may change source facts.',
+                'Output Myanmar script only. No Latin, Chinese, Korean, speaker labels, markdown, notes, or commentary.'
+              ].join(' ')
+            },
+            {
+              role: 'user',
+              content: 'SCRIPT STYLE: ' + style + '\nVOICE TONE: ' + tone +
+                '\nTranslate these source items and preserve IDs:\n' + JSON.stringify({ items })
+            }
+          ],
+          response_format: {
+            type: 'json_schema',
+            json_schema: {
+              name: 'burmese_translations',
+              strict: true,
+              schema: {
+                type: 'object',
+                properties: {
+                  translations: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: { id: { type: 'string' }, text: { type: 'string' } },
+                      required: ['id', 'text'],
+                      additionalProperties: false
+                    }
+                  }
+                },
+                required: ['translations'],
+                additionalProperties: false
+              }
+            }
+          },
+          temperature: 0.2,
+          max_completion_tokens: Math.min(6000, Math.max(1200, Math.ceil(sourceChars * 4)))
+        }),
+        signal: AbortSignal.timeout(180000)
+      });
+      if (!response.ok) {
+        const details = (await response.text()).slice(0, 500);
+        throw new Error('OpenAI API HTTP ' + response.status + ': ' + details);
+      }
+      const result = await readJsonResponse<{
+        choices?: Array<{ finish_reason?: string; message?: { content?: string } }>;
+        error?: { message?: string };
+      }>(response);
+      if (result.error?.message) throw new Error(result.error.message);
+      const choice = result.choices?.[0];
+      if (!choice || choice.finish_reason === 'length') throw new Error('OpenAI returned an incomplete translation.');
+      const generatedText = choice.message?.content || '';
+      if (!generatedText.trim()) throw new Error('OpenAI returned an empty translation.');
+      const parsed = extractJson(generatedText) as { translations?: unknown };
+      if (!Array.isArray(parsed?.translations)) throw new Error('OpenAI did not return a translations array.');
+      const returned = parsed.translations.map((entry: any) => ({
+        id: typeof entry?.id === 'string' ? entry.id : '',
+        text: typeof entry?.text === 'string' ? entry.text.trim() : ''
+      }));
+      const expectedIds = items.map((item) => item.id);
+      if (returned.length !== expectedIds.length ||
+          returned.some((entry, index) => entry.id !== expectedIds[index] || !entry.text) ||
+          new Set(returned.map((entry) => entry.id)).size !== returned.length) {
+        throw new Error('OpenAI translation IDs or item count did not match. Batch rejected.');
+      }
+      res.json({ success: true, provider: 'openai-chatgpt-api', model, translations: returned });
+      return;
+    } catch (error) {
+      console.error('OpenAI ChatGPT translation failed:', error);
+      res.status(502).json({
+        success: false,
+        error: 'ChatGPT API ဘာသာပြန်မှု မအောင်မြင်ပါ။ ' +
+          (error instanceof Error ? error.message : 'Unknown OpenAI error')
+      });
+      return;
+    }
+  }
+
 
   // Do not ask the model to reproduce application IDs. Llama frequently
   // mutates opaque IDs or emits malformed objects for multi-item JSON.
