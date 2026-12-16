@@ -1377,8 +1377,9 @@ app.post('/api/voice/generate', async (req: Request, res: Response) => {
     for (const chunk of chunks) {
       const tts = new EdgeTTS({ voice, lang: 'my-MM', outputFormat: 'audio-24khz-48kbitrate-mono-mp3', rate: prosody.rate, pitch: prosody.pitch, volume: prosody.volume, timeout: 120000 });
       for await (const part of tts.streamAudio(chunk)) {
-        if (Buffer.isBuffer(part) && !res.write(part)) await new Promise<void>((resolve) => res.once('drain', resolve));
-        else if (Buffer.isBuffer(part)) { /* already written */ }
+        if (Buffer.isBuffer(part)) {
+          if (!res.write(part)) await new Promise<void>((resolve) => res.once('drain', resolve));
+        }
       }
     }
     res.end();
