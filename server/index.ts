@@ -491,7 +491,7 @@ function getGeminiResponseText(
   return collected.join('\n').trim();
 }
 
-type RecapProvider = 'groq' | 'openrouter' | 'gemini';
+type RecapProvider = 'groq' | 'openrouter' | 'gemini' | 'cloudflare';
 
 // Provider credentials must be a single printable ASCII token. Never silently
 // rewrite secrets: pasted bullets, spaces, or notes can break Fetch headers.
@@ -558,6 +558,17 @@ async function generateFreeProviderRecapScript(
       model: process.env.OPENROUTER_SCRIPT_MODEL || 'openrouter/free'
     });
   }
+  // Last-resort text fallback only: existing providers keep priority.
+  const cloudflareAccountId = process.env.CLOUDFLARE_ACCOUNT_ID || '';
+  const cloudflareToken = process.env.CLOUDFLARE_API_TOKEN;
+  if (normalized === 'free-auto' && /^[a-f0-9]{32}$/i.test(cloudflareAccountId) && isValidProviderApiKey(cloudflareToken)) {
+    providers.push({
+      name: 'cloudflare',
+      key: cloudflareToken,
+      url: 'https://api.cloudflare.com/client/v4/accounts/' + encodeURIComponent(cloudflareAccountId) + '/ai/run/@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+      model: process.env.CLOUDFLARE_SCRIPT_MODEL || '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
+    });
+  }
   if (normalized === 'gemini') {
     providers.push({
       name: 'gemini',
@@ -622,6 +633,21 @@ async function generateFreeProviderRecapScript(
           }),
           signal: AbortSignal.timeout(5 * 60 * 1000)
         });
+      } else if (provider.name === 'cloudflare') {
+        response = await fetch(provider.url, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + provider.key, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            messages: [
+              { role: 'system', content: 'You are a professional Burmese movie recap writer. Follow the supplied source-fidelity rules exactly.' },
+              { role: 'user', content: prompt }
+            ],
+            max_tokens: 8192,
+            temperature: 0.25,
+            response_format: { type: 'json_object' }
+          }),
+          signal: AbortSignal.timeout(5 * 60 * 1000)
+        });
       } else {
         response = await fetch(provider.url, {
           method: 'POST',
@@ -658,6 +684,15 @@ async function generateFreeProviderRecapScript(
         if (result.promptFeedback?.blockReason) throw new Error('Gemini blocked recap generation: ' + result.promptFeedback.blockReason);
         if (result.candidates?.[0]?.finishReason === 'MAX_TOKENS') throw new Error('Output reached token limit; partial story rejected.');
         generatedText = getGeminiResponseText(result);
+      } else if (provider.name === 'cloudflare') {
+        const result = await readJsonResponse<{
+          result?: { response?: string; choices?: Array<{ message?: { content?: string } }> };
+          errors?: Array<{ message?: string }>;
+        }>(response);
+        const apiError = result.errors?.map((item) => item.message || '').filter(Boolean).join('; ');
+        if (apiError) throw new Error(apiError);
+        generatedText = result.result?.response || result.result?.choices?.[0]?.message?.content || '';
+        if (!generatedText.trim()) throw new Error('Cloudflare Workers AI returned an empty response.');
       } else {
         const result = await readJsonResponse<{
           choices?: Array<{ finish_reason?: string; message?: { content?: string | Array<{ type?: string; text?: string }> } }>;
@@ -1706,7 +1741,7 @@ app.get('/api/ai/status', (_req: Request, res: Response) => {
   res.json({
     success: true,
     provider: process.env.GROQ_API_KEY ? 'Groq + Cloudflare Workers AI fallback' :
-      (process.env.CLOUDFLARE_API_TOKEN ? 'Cloudflare Workers AI' : 'Google Gemini'),
+      (process.env.CLOUDFLARE_API_TOKEN ? 'Cloudflare Workers AI fallback' : 'Google Gemini'),
     configured: Boolean(process.env.GROQ_API_KEY || process.env.CLOUDFLARE_API_TOKEN || process.env.GEMINI_API_KEY),
     extractionProviders: {
       freeAuto: Boolean(process.env.GROQ_API_KEY || process.env.GEMINI_API_KEY),
@@ -1728,7 +1763,8 @@ app.get('/api/ai/status', (_req: Request, res: Response) => {
       'timestamp-offset-preservation',
       'verified-source-lines',
       'uncertain-content-exclusion',
-      'automatic-gemini-model-fallback'
+      'automatic-gemini-model-fallback',
+      'cloudflare-workers-ai-recap-script-fallback'
     ]
   });
 });
