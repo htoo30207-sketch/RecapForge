@@ -1834,6 +1834,7 @@ app.get('/api/ai/status', (_req: Request, res: Response) => {
     provider: 'Cloudflare Workers AI',
     configured: cloudflareConfigured,
     extractionProviders: { cloudflareWorkersAi: cloudflareConfigured },
+    translationProviders: { cloudflareWorkersAi: cloudflareConfigured, automatic: cloudflareConfigured },
     models: [
       '@cf/openai/whisper-large-v3-turbo',
       '@cf/moondream/moondream3.1-9B-A2B'
@@ -2448,6 +2449,136 @@ app.post('/api/ai/generate-recap-script', async (req: Request, res: Response) =>
       error: error instanceof Error ? error.message : 'Recap Script ထုတ်ယူမှု မအောင်မြင်ပါ။'
     });
   }
+});
+
+// ======================================================
+// AUTOMATIC ORIGINAL-SCRIPT TO BURMESE TRANSLATION
+// Uses the same Cloudflare Workers AI credentials as extraction/recap.
+// ======================================================
+
+app.post('/api/ai/translate-original-script', async (req: Request, res: Response) => {
+  const rawItems = req.body?.items;
+  if (!Array.isArray(rawItems) || rawItems.length < 1 || rawItems.length > 30) {
+    res.status(400).json({ success: false, error: 'ဘာသာပြန်ရန် မူရင်းစာကြောင်း ၁ ခုမှ ၃၀ ခုအထိ ပို့ပါ။' });
+    return;
+  }
+
+  const items = rawItems.map((item: any) => ({
+    id: typeof item?.id === 'string' ? item.id.trim().slice(0, 120) : '',
+    text: typeof item?.text === 'string' ? item.text.trim().slice(0, 5000) : ''
+  }));
+  if (items.some((item) => !item.id || !item.text) ||
+      new Set(items.map((item) => item.id)).size !== items.length) {
+    res.status(400).json({ success: false, error: 'Original Script ID သို့မဟုတ် စာသား မမှန်ပါ။' });
+    return;
+  }
+
+  const sourceChars = items.reduce((sum, item) => sum + item.text.length, 0);
+  if (sourceChars > 24000) {
+    res.status(413).json({ success: false, error: 'ဒီ Translation အပိုင်းက ရှည်လွန်းနေပါတယ်။ အပိုင်းခွဲပြီး ပို့ပါ။' });
+    return;
+  }
+
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID || '';
+  const token = process.env.CLOUDFLARE_API_TOKEN;
+  if (!/^[a-f0-9]{32}$/i.test(accountId) || !isValidProviderApiKey(token)) {
+    res.status(503).json({
+      success: false,
+      error: 'Cloudflare Workers AI ဘာသာပြန် API မချိတ်ဆက်ရသေးပါ။ Render Backend ရှိ CLOUDFLARE_ACCOUNT_ID နှင့် CLOUDFLARE_API_TOKEN ကို စစ်ပါ။'
+    });
+    return;
+  }
+
+  const style = typeof req.body?.scriptStyle === 'string'
+    ? req.body.scriptStyle.slice(0, 100) : 'Direct Narration Style';
+  const tone = typeof req.body?.voiceTone === 'string'
+    ? req.body.voiceTone.slice(0, 80) : 'Deep';
+
+  const prompt = [
+    'ROLE: Professional Myanmar movie-recap translator for natural spoken dubbing.',
+    'TASK: Translate every supplied source item separately into natural spoken Myanmar Burmese.',
+    'STRICT RULES:',
+    '1. Return exactly one translation for every input ID, preserving the exact ID and input order.',
+    '2. Translate faithfully. Never summarize, combine, split, omit, or add events.',
+    '3. Do not invent names, relationships, genders, motives, dialogue, locations, powers, or facts.',
+    '4. If a source line is unclear, translate only the clearly supported meaning. Never guess.',
+    '5. Use natural spoken Myanmar SOV wording suitable for professional dubbing and Microsoft my-MM-ThihaNeural.',
+    '6. Script Style guides wording only. Voice Tone guides delivery mood only. Neither may change source facts.',
+    '7. Output Myanmar script only. No Latin, Chinese, Korean, speaker labels, markdown, notes, or commentary.',
+    '8. Do not add quotation marks, brackets, emoji, or explanations.',
+    'SCRIPT STYLE: ' + style,
+    'VOICE TONE: ' + tone,
+    'INPUT JSON:',
+    JSON.stringify({ items }),
+    'Return valid JSON only: {"translations":[{"id":"same input ID","text":"Myanmar translation"}]}'
+  ].join('\n');
+
+  const primaryModel = process.env.CLOUDFLARE_TRANSLATION_MODEL ||
+    process.env.CLOUDFLARE_SCRIPT_MODEL ||
+    '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+  const fallbackModel = '@cf/meta/llama-3.1-8b-instruct-fp8-fast';
+  const models = primaryModel === fallbackModel ? [primaryModel] : [primaryModel, fallbackModel];
+  const failures: string[] = [];
+
+  for (const model of models) {
+    try {
+      const endpoint = 'https://api.cloudflare.com/client/v4/accounts/' +
+        encodeURIComponent(accountId) + '/ai/run/' + model;
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: [
+            { role: 'system', content: 'You are a precise professional Myanmar Burmese translator. Never alter source facts or IDs.' },
+            { role: 'user', content: prompt }
+          ],
+          max_tokens: Math.min(6000, Math.max(1000, Math.ceil(sourceChars * 4))),
+          temperature: 0.15,
+          response_format: { type: 'json_object' }
+        }),
+        signal: AbortSignal.timeout(180000)
+      });
+
+      if (!response.ok) {
+        failures.push(model + ' HTTP ' + response.status + ': ' + (await response.text()).slice(0, 250));
+        continue;
+      }
+
+      const result = await readJsonResponse<{
+        result?: { response?: string; choices?: Array<{ message?: { content?: string } }> };
+        errors?: Array<{ message?: string }>;
+      }>(response);
+      const apiError = result.errors?.map((item) => item.message || '').filter(Boolean).join('; ');
+      if (apiError) throw new Error(apiError);
+      const generatedText = result.result?.response ||
+        result.result?.choices?.[0]?.message?.content || '';
+      if (!generatedText.trim()) throw new Error('Cloudflare Workers AI က ဘာသာပြန်အဖြေ မပေးပါ။');
+
+      const parsed = extractJson(generatedText) as { translations?: unknown };
+      if (!Array.isArray(parsed?.translations)) throw new Error('AI မှ translations JSON မရရှိပါ။');
+      const returned = parsed.translations.map((entry: any) => ({
+        id: typeof entry?.id === 'string' ? entry.id : '',
+        text: typeof entry?.text === 'string' ? entry.text.trim() : ''
+      }));
+      const expectedIds = items.map((item) => item.id);
+      if (returned.length !== expectedIds.length ||
+          returned.some((entry, index) => entry.id !== expectedIds[index] || !entry.text) ||
+          new Set(returned.map((entry) => entry.id)).size !== returned.length) {
+        throw new Error('AI ဘာသာပြန်အဖြေမှာ ID မကိုက်ညီခြင်း သို့မဟုတ် စာသားပျောက်ဆုံးခြင်းရှိပါတယ်။ ဒီအပိုင်းကို မသိမ်းပါ။');
+      }
+
+      res.json({ success: true, provider: 'cloudflare-workers-ai', model, translations: returned });
+      return;
+    } catch (error) {
+      failures.push(model + ': ' + (error instanceof Error ? error.message : 'unknown error'));
+      console.warn('Cloudflare automatic Burmese translation failed: ' + failures[failures.length - 1]);
+    }
+  }
+
+  res.status(502).json({
+    success: false,
+    error: 'Cloudflare AI ဘာသာပြန်မှု မအောင်မြင်ပါ။ ' + failures.join(' | ').slice(0, 700)
+  });
 });
 
 // ======================================================
