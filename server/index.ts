@@ -2788,10 +2788,10 @@ app.post('/api/ai/translate-original-script', async (req: Request, res: Response
           ? (entry as any).text.trim() : ''
       );
       const hasForeignScript = translatedTexts.some((value) =>
-        /[A-Za-z\u3400-\u9FFF\uAC00-\uD7AF]/u.test(value)
+        /[A-Za-z0-9\u3400-\u9FFF\uAC00-\uD7AF]/u.test(value)
       );
       const missingMyanmarScript = translatedTexts.some((value) =>
-        !/[\u1000-\u109F\uA9E0-\uA9FF\uAA60-\uAA7F]/u.test(value)
+        !/[\u1000-\u109F\u1040-\u1049\uA9E0-\uA9FF\uAA60-\uAA7F]/u.test(value)
       );
       if (translatedTexts.length !== items.length || translatedTexts.some((value) => !value) ||
           hasForeignScript || missingMyanmarScript) {
