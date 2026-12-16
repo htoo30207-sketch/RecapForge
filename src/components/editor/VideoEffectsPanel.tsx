@@ -29,6 +29,7 @@ interface VideoEffectsPanelProps {
   subtitleCues?: Array<{ id: string; start: number; end: number; text: string }>;
   subtitleAppearance?: { fontSize: number; fontColor: string; background: boolean; position: 'top' | 'center' | 'bottom'; outline: boolean };
   onGoToProjects?: () => void;
+  onGoToSubtitleEditor?: () => void;
 }
 
 const defaultSettings: VideoEffectsSettings = {
@@ -59,6 +60,7 @@ export default function VideoEffectsPanel({
   subtitleCues = [],
   subtitleAppearance,
   onGoToProjects,
+  onGoToSubtitleEditor,
 }: VideoEffectsPanelProps) {
   const [logoPreviewUrl, setLogoPreviewUrl] = useState('');
   const [playbackError, setPlaybackError] = useState('');
@@ -226,9 +228,10 @@ export default function VideoEffectsPanel({
           )}
         </div>
         {playbackError && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">{playbackError}</p>}
-        <p className="text-xs text-gray-500">
-          Zoom၊ Position၊ Rotation၊ Flip၊ Brightness၊ Contrast၊ Saturation၊ Blur၊ Watermark နဲ့ Logo တို့ကို ဒီ Video ပေါ်မှာ တိုက်ရိုက်မြင်နိုင်ပါတယ်။
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-gray-500">Zoom၊ Position၊ Rotation၊ Flip၊ Brightness၊ Contrast၊ Saturation၊ Blur၊ Watermark၊ Logo နဲ့ လက်ရှိအချိန် Subtitle ကို Preview မှာ မြင်နိုင်ပါတယ်။</p>
+          {onGoToSubtitleEditor && <button type="button" onClick={onGoToSubtitleEditor} className="rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-purple-200 hover:bg-white/5">Subtitle ပြင်ရန် ({subtitleCues.length})</button>}
+        </div>
       </div>
 
       <div className="space-y-3 rounded-xl bg-white/5 p-4">
