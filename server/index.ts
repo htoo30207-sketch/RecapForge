@@ -316,25 +316,32 @@ async function createExtractionChunk(
   sourcePath: string,
   outputPath: string,
   startSeconds: number,
-  durationSeconds: number
+  durationSeconds: number,
+  copyStreams = false
 ): Promise<number> {
-  await runMediaCommand('ffmpeg', [
+  const args = [
     '-hide_banner', '-loglevel', 'error', '-y',
     '-ss', startSeconds.toFixed(3),
     '-i', sourcePath,
     '-t', durationSeconds.toFixed(3),
     '-map', '0:v:0',
     '-map', '0:a?',
-    '-sn', '-dn',
-    '-c:v', 'libx264',
-    '-preset', 'ultrafast',
-    '-crf', '27',
-    '-pix_fmt', 'yuv420p',
-    '-c:a', 'aac',
-    '-b:a', '96k',
-    '-movflags', '+faststart',
-    outputPath
-  ]);
+    '-sn', '-dn'
+  ];
+  if (copyStreams) {
+    // Groq only needs the clip to decode audio and sample frames. Re-encoding
+    // every frame wastes CPU on the free Render instance and can cause OOM/restarts.
+    // Matroska safely carries the source codecs without a costly transcode.
+    args.push('-c', 'copy', '-avoid_negative_ts', 'make_zero', '-f', 'matroska', outputPath);
+  } else {
+    // Gemini video upload uses a broadly compatible MP4 rendition.
+    args.push(
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '27',
+      '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '96k',
+      '-movflags', '+faststart', outputPath
+    );
+  }
+  await runMediaCommand('ffmpeg', args);
   const info = await stat(outputPath);
   if (!info.size) throw new Error('Video အပိုင်းဖိုင် အလွတ်ဖြစ်နေပါတယ်။');
   return info.size;
@@ -1440,25 +1447,28 @@ async function processExtractionJob(
         coreEnd + (chunkIndex < totalChunks - 1 ? EXTRACTION_CHUNK_OVERLAP_SECONDS : 0)
       );
       const clipDuration = clipEnd - clipStart;
+      const copyGroqStreams = provider !== 'gemini';
       const chunkPath = join(
         tmpdir(),
-        `recapforge-${job.id}-part-${String(chunkIndex + 1).padStart(4, '0')}.mp4`
+        `recapforge-${job.id}-part-${String(chunkIndex + 1).padStart(4, '0')}.${copyGroqStreams ? 'mkv' : 'mp4'}`
       );
       temporaryChunks.push(chunkPath);
 
       const progressBefore = 8 + Math.floor((chunkIndex / totalChunks) * 78);
       job.progress = progressBefore;
-      job.progressStage = `Video အပိုင်း ${chunkIndex + 1}/${totalChunks} ကို ပြင်ဆင်နေပါတယ်။`;
+      job.progressStage = `Video အပိုင်း ${chunkIndex + 1}/${totalChunks} ကို အမြန်ပြင်ဆင်နေပါတယ်။`;
       job.updatedAt = new Date().toISOString();
 
+      console.log(`Preparing extraction chunk ${chunkIndex + 1}/${totalChunks}: mode=${copyGroqStreams ? 'stream-copy' : 'Gemini-compatible-transcode'}.`);
       const chunkSize = await createExtractionChunk(
         filePath,
         chunkPath,
         clipStart,
-        clipDuration
+        clipDuration,
+        copyGroqStreams
       );
 
-      const chunkName = `${job.fileName}-part-${chunkIndex + 1}.mp4`;
+      const chunkName = `${job.fileName}-part-${chunkIndex + 1}.${copyGroqStreams ? 'mkv' : 'mp4'}`;
       console.log(
         `Extraction chunk ${chunkIndex + 1}/${totalChunks}: provider=${provider}, start=${clipStart.toFixed(2)}s, duration=${clipDuration.toFixed(2)}s, bytes=${chunkSize}.`
       );
