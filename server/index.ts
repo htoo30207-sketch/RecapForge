@@ -491,7 +491,7 @@ function getGeminiResponseText(
   return collected.join('\n').trim();
 }
 
-type RecapProvider = 'cloudflare';
+type RecapProvider = 'groq' | 'openrouter' | 'gemini' | 'cloudflare';
 
 // Provider credentials must be a single printable ASCII token. Never silently
 // rewrite secrets: pasted bullets, spaces, or notes can break Fetch headers.
@@ -2332,7 +2332,7 @@ app.get(
 app.post('/api/ai/generate-recap-script', async (req: Request, res: Response) => {
   const provider = typeof req.body?.provider === 'string' ? req.body.provider : 'cloudflare';
   if (provider !== 'cloudflare') {
-    res.status(400).json({ success: false, error: 'AI Provider ရွေးချယ်မှု မမှန်ပါ။' });
+    res.status(400).json({ success: false, error: 'Hook နှင့် Main Story အတွက် Cloudflare Workers AI ကိုသာ ခွင့်ပြုထားပါတယ်။' });
     return;
   }
 
