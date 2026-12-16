@@ -286,7 +286,7 @@ export default function ProjectManager({
     let localSaveWarning = '';
 
     try {
-      imported = await importVideo(file);
+      imported = await importVideo(file, activeProject.id);
       try {
         await saveProjectVideo(activeProject.id, imported.file);
       } catch (storageError) {
@@ -364,7 +364,7 @@ export default function ProjectManager({
 
       setVideoImportProgress(35);
       setVideoImportStage('Video Preview ကို Android Chrome အတွက် ပြန်ပြင်နေပါတယ်။');
-      const imported = await importVideo(savedFile);
+      const imported = await importVideo(savedFile, project.id);
       setVideo(imported);
       setVideoImportProgress(100);
       setVideoImportStage('Saved Video ကို အောင်မြင်စွာ ပြန်ဖွင့်ပြီးပါပြီ။');
