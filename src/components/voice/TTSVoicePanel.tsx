@@ -48,6 +48,8 @@ interface TTSVoicePanelProps {
   progress?: number;
   initialText?: string;
   apiUrl?: string;
+  voice?: string;
+  onVoiceChange?: (voice: string) => void;
 }
 
 type VoiceProviderStatus = { edge?: { configured?: boolean }; gemini?: { configured?: boolean; voices?: string[] } };
@@ -58,8 +60,15 @@ export default function TTSVoicePanel({
   progress = 0,
   initialText = '',
   apiUrl = '',
+  voice: selectedVoice,
+  onVoiceChange,
 }: TTSVoicePanelProps) {
-  const [voice, setVoice] = useState<string>(MYANMAR_VOICES[0].id);
+  const [localVoice, setLocalVoice] = useState<string>(selectedVoice || MYANMAR_VOICES[0].id);
+  const voice = selectedVoice || localVoice;
+  const changeVoice = (nextVoice: string) => {
+    setLocalVoice(nextVoice);
+    onVoiceChange?.(nextVoice);
+  };
   const [rate, setRate] = useState(1);
   const [pitch, setPitch] = useState(0);
   const [volume, setVolume] = useState(100);
@@ -91,7 +100,7 @@ export default function TTSVoicePanel({
   }, [apiUrl]);
 
   useEffect(() => {
-    if (!availableVoices.some((item) => item.id === voice)) setVoice('my-MM-ThihaNeural');
+    if (!availableVoices.some((item) => item.id === voice)) changeVoice('my-MM-ThihaNeural');
   }, [availableVoices, voice]);
 
   useEffect(() => {
@@ -185,7 +194,7 @@ export default function TTSVoicePanel({
 
           <select
             value={voice}
-            onChange={(e) => setVoice(e.target.value)}
+            onChange={(e) => changeVoice(e.target.value)}
             className="w-full rounded-lg border border-white/10 bg-[#09090f] p-3 text-white"
           >
             <optgroup label="Microsoft Edge TTS — မြန်မာအသံ">
