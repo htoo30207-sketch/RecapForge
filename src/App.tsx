@@ -1014,7 +1014,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
 
           {activePage === 'Video Editor' && (
             <div className="space-y-3">
-              <VideoEffectsPanel videoSrc={importedVideo?.previewUrl} subtitleCues={subtitleCues} subtitleAppearance={subtitleAppearance} onGoToProjects={() => changePage('My Projects')} onSettingsChange={setVideoEffects} onLogoFileChange={setExportLogoFile} />
+              <VideoEffectsPanel videoSrc={importedVideo?.previewUrl} subtitleCues={subtitleCues} subtitleAppearance={subtitleAppearance} onGoToProjects={() => changePage('My Projects')} onGoToSubtitleEditor={() => changePage('Subtitle Editor')} onSettingsChange={setVideoEffects} onLogoFileChange={setExportLogoFile} />
               <p className="setting-note">
                 {videoEffects
                   ? 'Brightness၊ Contrast၊ Saturation၊ Blur၊ Rotation၊ Flip၊ Zoom၊ Position X/Y၊ Text Watermark နှင့် Image Logo Overlay ကို Export တွင် အသုံးပြုပါမယ်။ Final aspect ratio ကို Export Studio ရှိ Platform Preset က သတ်မှတ်ပါတယ်။'
