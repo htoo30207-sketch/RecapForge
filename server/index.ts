@@ -1360,7 +1360,8 @@ async function startFreeOriginalExtraction(
   clipStart: number,
   clipDuration: number,
   apiKey: string,
-  cloudflare?: { accountId: string; apiToken: string }
+  cloudflare?: { accountId: string; apiToken: string },
+  cloudflareOnly = false
 ): Promise<{ items: OriginalScriptItem[]; model: string }> {
   const audioPath = join(tmpdir(), 'recapforge-audio-' + randomUUID() + '.mp3');
   const framePrefix = join(tmpdir(), 'recapforge-frame-' + randomUUID());
@@ -1431,6 +1432,17 @@ async function startFreeOriginalExtraction(
     const visionModel = process.env.GROQ_VISION_MODEL || 'meta-llama/llama-4-scout-17b-16e-instruct';
     // The configured Groq vision model accepts at most 3 images per request.
     for (let batchStart = 0; batchStart < frameCount; batchStart += 3) {
+      if (cloudflareOnly && cloudflare) {
+        for (let i = batchStart; i < Math.min(frameCount, batchStart + 3); i++) {
+          const framePath = framePrefix + '-' + String(i + 1).padStart(3, '0') + '.jpg';
+          if (!existsSync(framePath)) continue;
+          const timestamp = Math.min(clipDuration, i * frameInterval);
+          const items = await runCloudflareVisionOcr(framePath, timestamp, clipDuration, cloudflare.accountId, cloudflare.apiToken);
+          localItems.push(...items);
+        }
+        models.push('@cf/moondream/moondream3.1-9B-A2B (selected)');
+        continue;
+      }
       const content: Array<Record<string, unknown>> = [{
         type: 'text',
         text: [
@@ -1552,7 +1564,7 @@ async function processExtractionJob(
   filePath: string,
   fileSize: number,
   mimeType: string,
-  provider: 'free-auto' | 'groq' | 'gemini',
+  provider: 'free-auto' | 'groq' | 'gemini' | 'cloudflare',
   apiKey: string,
   cloudflare?: { accountId: string; apiToken: string }
 ): Promise<void> {
@@ -1643,7 +1655,7 @@ async function processExtractionJob(
             if (uploadedChunk?.name) await deleteGeminiFile(uploadedChunk.name, apiKey);
           }
         } else {
-          const extraction = await startFreeOriginalExtraction(chunkPath, clipStart, clipDuration, apiKey, cloudflare);
+          const extraction = await startFreeOriginalExtraction(chunkPath, clipStart, clipDuration, apiKey, cloudflare, provider === 'cloudflare');
           chunkItems = extraction.items;
           usedModel = extraction.model;
         }
@@ -2154,11 +2166,11 @@ app.post(
   '/api/ai/extract-original-script',
   async (req: Request, res: Response) => {
     const requestedProvider = String(req.headers['x-extraction-provider'] || 'free-auto');
-    if (!['free-auto', 'groq', 'gemini'].includes(requestedProvider)) {
+    if (!['free-auto', 'groq', 'cloudflare', 'gemini'].includes(requestedProvider)) {
       res.status(400).json({ success: false, error: 'Original Script Provider ရွေးချယ်မှု မမှန်ပါ။' });
       return;
     }
-    let provider = requestedProvider as 'free-auto' | 'groq' | 'gemini';
+    let provider = requestedProvider as 'free-auto' | 'groq' | 'cloudflare' | 'gemini';
     const cloudflareAccountId = process.env.CLOUDFLARE_ACCOUNT_ID || '';
     const cloudflareApiToken = process.env.CLOUDFLARE_API_TOKEN || '';
     const cloudflareConfigured = /^[a-f0-9]{32}$/i.test(cloudflareAccountId) &&
@@ -2166,6 +2178,11 @@ app.post(
     let apiKey = provider === 'gemini'
       ? process.env.GEMINI_API_KEY
       : process.env.GROQ_API_KEY;
+
+    if (provider === 'cloudflare' && !cloudflareConfigured) {
+      res.status(503).json({ success: false, error: 'Cloudflare Workers AI အတွက် CLOUDFLARE_ACCOUNT_ID နှင့် CLOUDFLARE_API_TOKEN ကို Render မှာ စစ်ဆေးပါ။' });
+      return;
+    }
 
     if (provider === 'free-auto' && !isValidProviderApiKey(apiKey) &&
         isValidProviderApiKey(process.env.GEMINI_API_KEY)) {
