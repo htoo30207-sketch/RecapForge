@@ -56,7 +56,7 @@ export default function ExportStudioPanel({
       </h2>
 
       <p className="mt-1 text-sm text-gray-400">
-        Recap Video ကို Export ပြုလုပ်ရန်
+        Resolution၊ ကြာချိန်နဲ့ ဖိုင်အမျိုးအစားကို ရွေးပါ။ Ratio ကို Video Editor မှာ သတ်မှတ်ပါ။
       </p>
 
       <div className="mt-5">
