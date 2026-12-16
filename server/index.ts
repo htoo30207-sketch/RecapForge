@@ -1352,18 +1352,46 @@ async function startFreeOriginalExtraction(
         });
       }
       if (content.length <= 1) continue;
-      const visionResponse = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: visionModel,
-          messages: [{ role: 'user', content }],
-          temperature: 0,
-          max_tokens: 3000,
-          response_format: { type: 'json_object' }
-        }),
-        signal: AbortSignal.timeout(3 * 60 * 1000)
-      });
+      let visionResponse: globalThis.Response | undefined;
+      for (let attempt = 1; attempt <= 4; attempt++) {
+        visionResponse = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: visionModel,
+            messages: [{ role: 'user', content }],
+            temperature: 0,
+            max_tokens: 3000,
+            response_format: { type: 'json_object' }
+          }),
+          signal: AbortSignal.timeout(3 * 60 * 1000)
+        });
+
+        if (visionResponse.ok ||
+            ![408, 429, 500, 502, 503, 504].includes(visionResponse.status) ||
+            attempt === 4) {
+          break;
+        }
+
+        const retryBody = await visionResponse.text();
+        const retryAfterHeader = Number(visionResponse.headers.get('retry-after'));
+        const retryAfterBody = retryBody.match(/try again in\\s+([\\d.]+)\\s*s/i);
+        const retrySeconds = Number.isFinite(retryAfterHeader) && retryAfterHeader > 0
+          ? retryAfterHeader
+          : retryAfterBody
+            ? Number(retryAfterBody[1])
+            : attempt * 30;
+        const delayMs = Math.min(180000, Math.max(5000, Math.ceil(retrySeconds + 2) * 1000));
+        console.warn(
+          'Groq Vision OCR returned HTTP ' + visionResponse.status +
+          '; retrying attempt ' + (attempt + 1) + '/4 after ' + delayMs + 'ms.'
+        );
+        await sleep(delayMs);
+      }
+
+      if (!visionResponse) {
+        throw new Error('Groq Vision OCR response မရရှိပါ။');
+      }
       if (!visionResponse.ok) {
         throw new Error('Groq Vision OCR HTTP ' + visionResponse.status + ': ' +
           (await visionResponse.text()).slice(0, 350));
