@@ -390,6 +390,7 @@ export default function ScriptStudio({
   const [importedTranslations, setImportedTranslations] = useState<Record<string, string>>({});
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(false);
+  const [projectDataReady, setProjectDataReady] = useState(false);
   const [extracting, setExtracting] = useState(false);
   const autoStartedProjectRef = useRef<string | null>(null);
   const [extractionStatus, setExtractionStatus] = useState('');
@@ -479,6 +480,7 @@ export default function ScriptStudio({
 
   useEffect(() => {
     if (!project) {
+      setProjectDataReady(true);
       setScenes([]);
       setScripts({});
       setOriginalItems([]);
@@ -490,6 +492,7 @@ export default function ScriptStudio({
     }
 
     setLoading(true);
+    setProjectDataReady(false);
 
     try {
       const savedScenes = getProjectStorageItem(
@@ -565,6 +568,7 @@ export default function ScriptStudio({
       setMessage('သိမ်းထားတဲ့ Data ကို ဖတ်မရပါ။');
     } finally {
       setLoading(false);
+      setProjectDataReady(true);
     }
   }, [project?.id]);
 
@@ -573,6 +577,7 @@ export default function ScriptStudio({
       !autoStartExtraction ||
       !project ||
       !video?.file ||
+      !projectDataReady ||
       loading ||
       extracting ||
       originalItems.length > 0 ||
@@ -583,7 +588,7 @@ export default function ScriptStudio({
 
     autoStartedProjectRef.current = project.id;
     void extractOriginalScript();
-  }, [autoStartExtraction, project?.id, video?.file, loading, extracting, originalItems.length]);
+  }, [autoStartExtraction, project?.id, video?.file, projectDataReady, loading, extracting, originalItems.length]);
 
   function updateScript(sceneId: string, text: string) {
     setScripts((previous) => ({
