@@ -191,7 +191,7 @@ function compareFrames(
 }
 
 export async function detectScenesAutomatically(
-  file: File,
+  file: File | string,
   duration: number,
   threshold: number,
   onProgress: (value: number) => void
@@ -202,8 +202,11 @@ export async function detectScenesAutomatically(
   detectorVideo.playsInline = true;
   detectorVideo.preload = 'auto';
 
-  const objectUrl = URL.createObjectURL(file);
-  detectorVideo.src = objectUrl;
+  // Use the browser-compatible preview rendition when one is available.
+  // Android Chrome may be unable to decode the original uploaded codec.
+  const ownsObjectUrl = typeof file !== 'string';
+  const mediaUrl = ownsObjectUrl ? URL.createObjectURL(file) : file;
+  detectorVideo.src = mediaUrl;
 
   try {
     await waitForMetadata(detectorVideo);
@@ -360,7 +363,7 @@ export async function detectScenesAutomatically(
     detectorVideo.pause();
     detectorVideo.removeAttribute('src');
     detectorVideo.load();
-    URL.revokeObjectURL(objectUrl);
+    if (ownsObjectUrl) URL.revokeObjectURL(mediaUrl);
   }
 }
 
@@ -500,7 +503,7 @@ export default function SceneDetector({
 
     try {
       const detected = await detectScenesAutomatically(
-        video.file,
+        video.previewUrl || video.file,
         totalDuration,
         threshold,
         setProgress
