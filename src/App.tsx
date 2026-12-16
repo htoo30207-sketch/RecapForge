@@ -176,7 +176,7 @@ async function loadVoiceAsset(projectId: string): Promise<SavedVoiceAsset | null
 }
 
 function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string }) {
-  const [activePage, setActivePage] = useState('My Projects');
+  const [activePage, setActivePage] = useState('Dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [selectedStyle, setSelectedStyle] = useState(() => {
@@ -921,13 +921,13 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                 <div>
                   <div className="eyebrow">
                     <Sparkles size={14} />
-                    🎬 MYANMAR STORY RECAP AI
+                    🎬 RECAPFORGE AI PRODUCTION STUDIO
                   </div>
                   <h1>
-                    <span>MYANMAR STORY RECAP AI</span>
+                    <span>RECAPFORGE AI PRODUCTION STUDIO</span>
                   </h1>
                   <p>
-                    Movie Subtitle မှ မြန်မာ Story Recap သို့။ ဇာတ်ကားများကို မြန်မာ Recap အဖြစ် ဖန်တီးနိုင်တဲ့ ကိုယ်ပိုင် Studio။
+                    Upload a movie, create a Burmese recap, generate voice-over, edit subtitles and export your finished video in one workspace.
                   </p>
                 </div>
                 <button className="primary-button" onClick={openNewProject}>
