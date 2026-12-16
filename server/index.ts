@@ -2083,7 +2083,7 @@ async function generateGeminiTtsWav(text: string, voice: string, rate: number, p
       generationConfig: {
         responseModalities: ['AUDIO'],
         speechConfig: {
-          voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } }
+          voiceConfig: { voice }
         }
       }
     })
