@@ -57,67 +57,43 @@ type ToolItem = {
 
 const tools: ToolItem[] = [
   {
-    title: 'AI Story Generator',
-    description: 'Analyze movies and generate recap scripts.',
-    icon: WandSparkles,
+    title: '1. Upload Video',
+    description: 'Create or open a project, then upload the movie video.',
+    icon: FolderOpen,
     color: 'purple',
-    category: 'AI',
-    page: 'Story Generator',
+    category: 'STEP 1',
+    page: 'My Projects',
   },
   {
-    title: 'Burmese Translator',
-    description: 'Translate movie scripts into natural Myanmar.',
-    icon: Languages,
-    color: 'blue',
-    category: 'AI',
-    page: 'Burmese Translator',
-  },
-  {
-    title: 'Script Studio',
-    description: 'Create scripts in 11 different narration styles.',
+    title: '2. Original Script, Hook & Main Story',
+    description: 'Extract the original script, then generate Hook and Main Story.',
     icon: FileText,
     color: 'pink',
-    category: 'AI',
+    category: 'STEP 2',
     page: 'Script Studio',
   },
   {
-    title: 'Voice Studio',
-    description: 'Generate narration with Myanmar AI voices.',
+    title: '3. Voice Over',
+    description: 'Import Burmese translation and generate narration audio.',
     icon: Mic2,
     color: 'orange',
-    category: 'Audio',
+    category: 'STEP 3',
     page: 'Voice Studio',
   },
   {
-    title: 'Subtitle Editor',
-    description: 'Create and synchronize SRT subtitles.',
-    icon: Subtitles,
-    color: 'green',
-    category: 'Editing',
-    page: 'Subtitle Editor',
-  },
-  {
-    title: 'Video Editor',
-    description: 'Edit, crop, zoom and arrange your videos.',
+    title: '4. Video Editor',
+    description: 'Edit subtitles, blur, logo, watermark, ratio, zoom and position.',
     icon: Scissors,
     color: 'cyan',
-    category: 'Editing',
+    category: 'STEP 4',
     page: 'Video Editor',
   },
   {
-    title: 'Scene Detector',
-    description: 'Detect scenes and organize movie clips.',
-    icon: Clapperboard,
-    color: 'red',
-    category: 'Video',
-    page: 'Scene Detector',
-  },
-  {
-    title: 'Export Studio',
-    description: 'Prepare videos for TikTok and YouTube.',
+    title: '5. Final Export',
+    description: 'Render and download the finished MP4 video.',
     icon: Download,
     color: 'yellow',
-    category: 'Video',
+    category: 'STEP 5',
     page: 'Export Studio',
   },
 ];
@@ -582,7 +558,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                     onClick={() => changePage(item.name)}
                   >
                     <Icon size={18} />
-                    <span>{item.label || item.name}</span>
+                    <span>{'label' in item ? item.label : item.name}</span>
                   </button>
                 );
               })}
@@ -757,9 +733,9 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                 <div className="section-heading">
                   <div>
                     <h2>Quick Start</h2>
-                    <p>Choose a production tool to get started.</p>
+                    <p>အဆင့်လိုက် လုပ်ဆောင်ပြီး Movie Recap တစ်ခုလုံးကို အပြီးသတ်ပါ။</p>
                   </div>
-                  <span className="section-tag">8 TOOLS</span>
+                  <span className="section-tag">5 STEPS</span>
                 </div>
 
                 <div className="tools-grid">
