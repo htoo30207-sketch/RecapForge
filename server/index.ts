@@ -504,13 +504,13 @@ function mergeVerifiedOriginalItems(
   for (const item of sorted) {
     const normalized = item.originalText
       .normalize('NFKC')
-      .replace(/\\s+/gu, '')
+      .replace(/\s+/gu, '')
       .replace(/[，。！？、,.!?：:；;]/gu, '');
     const duplicateIndex = merged.findIndex((existing) => {
       if (existing.sourceType !== item.sourceType) return false;
       const existingText = existing.originalText
         .normalize('NFKC')
-        .replace(/\\s+/gu, '')
+        .replace(/\s+/gu, '')
         .replace(/[，。！？、,.!?：:；;]/gu, '');
       const overlaps = item.startSeconds < existing.endSeconds - 0.05 &&
         existing.startSeconds < item.endSeconds - 0.05;
