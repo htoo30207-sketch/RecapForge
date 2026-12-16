@@ -393,7 +393,7 @@ export default function ScriptStudio({
   const [extractionProgress, setExtractionProgress] = useState(0);
   const [extractionStage, setExtractionStage] = useState('');
   const [generatedHookScript, setGeneratedHookScript] = useState('');
-  const extractionProvider = 'cloudflare';  const extractionProvider = 'cloudflare';
+  const extractionProvider = 'cloudflare';
 
   useEffect(() => {
     onWorkflowStatusChange?.({
@@ -798,7 +798,6 @@ export default function ScriptStudio({
     removeProjectStorageItem(`recapforge-translations-${project.id}`);
     removeProjectStorageItem(recapStorageKey);
     setGeneratedHookScript('');
-    setRecapModel('');
   }
 
   function downloadOriginalScript() {
