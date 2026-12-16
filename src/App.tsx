@@ -267,7 +267,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
       let voiceToken = '';
       if (settings.includeVoice) {
         if (!voiceAudioBlob?.size) {
-          throw new Error('Include Voice ဖွင့်ထားပါတယ်။ Voice Studio မှာ Thiha သို့မဟုတ် Nilar အသံကို အရင် Generate လုပ်ပါ။');
+          throw new Error('Include Voice ဖွင့်ထားပါတယ်။ Voice Studio မှာ Thiha၊ Nilar သို့မဟုတ် Giuseppe အသံကို အရင် Generate လုပ်ပါ။');
         }
         const voiceResponse = await fetch(`${apiUrl}/api/projects/${encodeURIComponent(activeVideoProject.id)}/export-voice`, {
           method: 'POST',
