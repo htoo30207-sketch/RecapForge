@@ -432,11 +432,53 @@ export default function ScriptStudio({
     ? `recapforge-original-script-${project.id}`
     : '';
 
+  const recapStorageKey = project
+    ? `recapforge-recap-script-${project.id}`
+    : '';
+
   useEffect(() => {
-    setGeneratedHookScript('');
-    setGeneratedMainStory('');
-    setRecapModel('');
-  }, [project?.id]);
+    if (!recapStorageKey) {
+      setGeneratedHookScript('');
+      setGeneratedMainStory('');
+      setRecapModel('');
+      return;
+    }
+    try {
+      const saved = getProjectStorageItem(recapStorageKey);
+      const parsed = saved ? JSON.parse(saved) : null;
+      setGeneratedHookScript(typeof parsed?.hookScript === 'string' ? parsed.hookScript : '');
+      setGeneratedMainStory(typeof parsed?.mainStory === 'string' ? parsed.mainStory : '');
+      setRecapModel(typeof parsed?.model === 'string' ? parsed.model : '');
+    } catch (error) {
+      console.warn('Saved Hook/Main Story could not be restored:', error);
+      setGeneratedHookScript('');
+      setGeneratedMainStory('');
+      setRecapModel('');
+    }
+  }, [project?.id, recapStorageKey]);
+
+  function persistRecapDraft(
+    hookScript = generatedHookScript,
+    mainStory = generatedMainStory,
+    model = recapModel
+  ) {
+    if (!recapStorageKey) return;
+    try {
+      setProjectStorageItem(recapStorageKey, JSON.stringify({ hookScript, mainStory, model }));
+    } catch (error) {
+      console.warn('Hook/Main Story could not be saved:', error);
+    }
+  }
+
+  function updateHookDraft(value: string) {
+    setGeneratedHookScript(value);
+    persistRecapDraft(value, generatedMainStory, recapModel);
+  }
+
+  function updateMainStoryDraft(value: string) {
+    setGeneratedMainStory(value);
+    persistRecapDraft(generatedHookScript, value, recapModel);
+  }
 
   const validScenes = useMemo(
     () => [...scenes].sort((a, b) => a.start - b.start),
@@ -785,6 +827,10 @@ export default function ScriptStudio({
     setOriginalItems(items);
     setImportedTranslations({});
     removeProjectStorageItem(`recapforge-translations-${project.id}`);
+    removeProjectStorageItem(recapStorageKey);
+    setGeneratedHookScript('');
+    setGeneratedMainStory('');
+    setRecapModel('');
   }
 
   function downloadOriginalScript() {
@@ -924,9 +970,12 @@ export default function ScriptStudio({
       if (hookEnabled && (typeof data.hookScript !== 'string' || !data.hookScript.trim())) {
         throw new Error('AI က Opening Hook ကို သီးခြားမထုတ်ပေးနိုင်ပါ။');
       }
-      setGeneratedHookScript(typeof data.hookScript === 'string' ? data.hookScript : '');
+      const nextHookScript = typeof data.hookScript === 'string' ? data.hookScript : '';
+      const nextModel = typeof data.model === 'string' ? data.model : '';
+      persistRecapDraft(nextHookScript, data.mainStory, nextModel);
+      setGeneratedHookScript(nextHookScript);
       setGeneratedMainStory(data.mainStory);
-      setRecapModel(typeof data.model === 'string' ? data.model : '');
+      setRecapModel(nextModel);
       setRecapProgress(100);
       setRecapStage('Opening Hook နဲ့ Main Story ထုတ်ယူမှု ပြီးဆုံးပါပြီ။');
       setMessage(`Hook နဲ့ Main Story ကို သီးခြားထုတ်ပေးပြီးပါပြီ။ ${data.sourceItemCount || originalItems.length} Original Items ကို အသုံးပြုထားပါတယ်။`);
@@ -1284,10 +1333,10 @@ export default function ScriptStudio({
             <h4>Opening Hook Script</h4>
             <textarea
               value={generatedHookScript}
-              onChange={(event) => setGeneratedHookScript(event.target.value)}
+              onChange={(event) => updateHookDraft(event.target.value)}
               disabled={!hookEnabled || generatingRecap}
               rows={5}
-              placeholder={hookEnabled ? 'Gemini ထုတ်ပေးသော Opening Hook ဒီမှာ ပေါ်လာပါမယ်။' : 'Hook ကို OFF လုပ်ထားပါတယ်။'}
+              placeholder={hookEnabled ? 'Cloudflare Workers AI ထုတ်ပေးသော Opening Hook ဒီမှာ ပေါ်လာပါမယ်။' : 'Hook ကို OFF လုပ်ထားပါတယ်။'}
               style={{ width: '100%', boxSizing: 'border-box', padding: '12px', borderRadius: '10px', background: 'var(--input-bg, transparent)', color: 'inherit', border: '1px solid var(--border-color, #444)', font: 'inherit', lineHeight: 1.7 }}
             />
             <button
@@ -1302,10 +1351,10 @@ export default function ScriptStudio({
             <h4>Main Story Script</h4>
             <textarea
               value={generatedMainStory}
-              onChange={(event) => setGeneratedMainStory(event.target.value)}
+              onChange={(event) => updateMainStoryDraft(event.target.value)}
               disabled={generatingRecap}
               rows={12}
-              placeholder="Gemini ထုတ်ပေးသော Main Story ဒီမှာ ပေါ်လာပါမယ်။"
+              placeholder="Cloudflare Workers AI ထုတ်ပေးသော Main Story ဒီမှာ ပေါ်လာပါမယ်။"
               style={{ width: '100%', boxSizing: 'border-box', padding: '12px', borderRadius: '10px', background: 'var(--input-bg, transparent)', color: 'inherit', border: '1px solid var(--border-color, #444)', font: 'inherit', lineHeight: 1.7 }}
             />
             <button
