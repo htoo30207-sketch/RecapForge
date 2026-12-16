@@ -946,7 +946,7 @@ export default function ScriptStudio({
         setMessage(`Video Upload ${percent}% ပြီးပါပြီ။`);
       });
 
-      setMessage('Cloudflare Whisper နဲ့ Cloudflare OCR က မူရင်းအသံနဲ့ ဖတ်ရှုနိုင်တဲ့ စာသားတွေကို စစ်ဆေးနေပါတယ်။');
+      setMessage('Fast Extraction: Whisper နဲ့ OCR ကို တစ်ပြိုင်နက် လုပ်ဆောင်နေပါတယ်။');
       setExtractionStatus('processing');
       setExtractionProgress(24);
       setExtractionStage('Cloudflare Whisper နဲ့ Cloudflare OCR က မူရင်းအသံနဲ့ ဖတ်ရှုနိုင်တဲ့ စာသားတွေကို စစ်ဆေးနေပါတယ်။');
@@ -963,7 +963,7 @@ export default function ScriptStudio({
             setMessage('Video ကို Cloudflare Extraction အတွက် ပြင်ဆင်နေပါတယ်။');
           } else {
             setMessage(
-              'Cloudflare Whisper နဲ့ OCR က ရှင်းလင်းစွာ ကြားရ၊ ဖတ်ရတဲ့ မူရင်းစာသားတွေကို ထုတ်ယူနေပါတယ်။'
+              'Fast Extraction က ရှင်းလင်းစွာ ကြားရ၊ ဖတ်ရတဲ့ မူရင်းစာသားတွေကို ထုတ်ယူနေပါတယ်။'
             );
           }
         }
@@ -1051,8 +1051,8 @@ export default function ScriptStudio({
 
           <div className="setting-note" style={{ marginTop: '12px', marginBottom: '12px', padding: '12px', border: '1px solid var(--border-color, #444)', borderRadius: '10px' }}>
             <strong>ORIGINAL SCRIPT AI PROVIDER</strong>
-            <div style={{ marginTop: '6px' }}>Cloudflare Workers AI — Locked</div>
-            <small>Cloudflare Whisper က အသံကို စာသားပြောင်းပြီး Cloudflare Moondream က ဖတ်ရှုနိုင်တဲ့ Video စာသားကို ထုတ်ယူပါမယ်။ Groq နဲ့ Gemini ကို မခေါ်ပါ။</small>
+            <div style={{ marginTop: '6px' }}>Cloudflare Workers AI — Fast Extraction</div>
+            <small>Fast Mode: Whisper အသံစာသားထုတ်ယူမှုနဲ့ Moondream OCR ကို အပိုင်းလိုက် တစ်ပြိုင်နက်လုပ်ဆောင်ပါမယ်။ မူရင်း Timestamp နဲ့ ရှင်းလင်းမှုစစ်ဆေးချက်တွေကို မပြောင်းပါ။</small>
           </div>
 
           <button
@@ -1063,8 +1063,8 @@ export default function ScriptStudio({
           >
             <Sparkles size={17} />
             {extracting
-              ? 'Original Script ထုတ်ယူနေပါတယ်...'
-              : 'Extract Original Script from Video'}
+              ? 'Fast Extraction လုပ်ဆောင်နေပါတယ်...'
+              : 'Fast Extract Original Script from Video'}
           </button>
 
           {extracting && (
