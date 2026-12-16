@@ -277,7 +277,7 @@ export default function TTSVoicePanel({
       </div>
 
       <p className="mt-4 text-xs leading-5 text-gray-500">
-        Thiha နှင့် Nilar ကို Microsoft Edge TTS မှ MP3 ထုတ်ပေးပါမယ်။ Charon, Kore, Fenrir နှင့် Puck ကို Gemini 3.8 Flash TTS မှ ထုတ်ပေးပါမယ်။ Gemini အသံများအတွက် Backend တွင် Google Cloud Service Account ချိတ်ဆက်ထားရန် လိုအပ်ပါတယ်။
+        Thiha နှင့် Nilar ကို Microsoft Edge TTS မှ MP3 ထုတ်ပေးပါမယ်။ Gemini Prebuilt Voice ၃၀ မျိုးကို Google Cloud Vertex AI TTS မှ ထုတ်ပေးနိုင်ပါတယ်။ Gemini အသံများအတွက် Google Cloud Service Account နှင့် Vertex AI API ခွင့်ပြုချက် လိုအပ်ပြီး အသုံးပြုခမှာ Google Cloud စျေးနှုန်းအတိုင်း ကျသင့်နိုင်ပါတယ်။
       </p>
     </section>
   );
