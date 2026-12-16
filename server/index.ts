@@ -1585,9 +1585,16 @@ app.get('/api/ai/status', (_req: Request, res: Response) => {
       gemini: Boolean(process.env.GEMINI_API_KEY)
     },
     translationProviders: {
-      groq: Boolean(process.env.GROQ_API_KEY),
-      openrouter: Boolean(process.env.OPENROUTER_API_KEY),
-      automatic: Boolean(process.env.GROQ_API_KEY || process.env.OPENROUTER_API_KEY)
+      cloudflareWorkersAi: Boolean(
+        process.env.CLOUDFLARE_ACCOUNT_ID &&
+        /^[a-f0-9]{32}$/i.test(process.env.CLOUDFLARE_ACCOUNT_ID) &&
+        isValidProviderApiKey(process.env.CLOUDFLARE_API_TOKEN)
+      ),
+      automatic: Boolean(
+        process.env.CLOUDFLARE_ACCOUNT_ID &&
+        /^[a-f0-9]{32}$/i.test(process.env.CLOUDFLARE_ACCOUNT_ID) &&
+        isValidProviderApiKey(process.env.CLOUDFLARE_API_TOKEN)
+      )
     },
     model: process.env.GROQ_TRANSCRIPTION_MODEL || 'whisper-large-v3-turbo',
     fallbackModels: [
@@ -2250,8 +2257,7 @@ app.post('/api/ai/generate-recap-script', async (req: Request, res: Response) =>
 
 // ======================================================
 // AUTOMATIC ORIGINAL-SCRIPT TO BURMESE TRANSLATION
-// Uses existing server-side Groq/OpenRouter credentials only.
-// Original source text and IDs are never modified.
+// Uses the same Cloudflare Workers AI credentials as extraction/recap.
 // ======================================================
 
 app.post('/api/ai/translate-original-script', async (req: Request, res: Response) => {
@@ -2277,52 +2283,33 @@ app.post('/api/ai/translate-original-script', async (req: Request, res: Response
     return;
   }
 
-  const style = typeof req.body?.scriptStyle === 'string'
-    ? req.body.scriptStyle.slice(0, 100) : 'Direct Narration Style';
-  const tone = typeof req.body?.voiceTone === 'string'
-    ? req.body.voiceTone.slice(0, 80) : 'Deep';
-
-  const providers = [
-    {
-      name: 'groq',
-      key: process.env.GROQ_API_KEY,
-      url: 'https://api.groq.com/openai/v1/chat/completions',
-      model: process.env.GROQ_TRANSLATION_MODEL || process.env.GROQ_SCRIPT_MODEL || 'openai/gpt-oss-120b'
-    },
-    {
-      name: 'openrouter',
-      key: process.env.OPENROUTER_API_KEY,
-      url: 'https://openrouter.ai/api/v1/chat/completions',
-      model: process.env.OPENROUTER_TRANSLATION_MODEL || process.env.OPENROUTER_SCRIPT_MODEL || 'openrouter/free'
-    }
-  ].filter((provider) => Boolean(provider.key));
-
-  if (!providers.length) {
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID || '';
+  const token = process.env.CLOUDFLARE_API_TOKEN;
+  if (!/^[a-f0-9]{32}$/i.test(accountId) || !isValidProviderApiKey(token)) {
     res.status(503).json({
       success: false,
-      error: 'ဘာသာပြန် API Key မတွေ့ပါ။ Render Backend မှာ GROQ_API_KEY သို့မဟုတ် OPENROUTER_API_KEY ရှိမှ အလိုအလျောက်ဘာသာပြန်နိုင်ပါတယ်။'
+      error: 'Cloudflare Workers AI ဘာသာပြန် API မချိတ်ဆက်ရသေးပါ။ Render Backend ရှိ CLOUDFLARE_ACCOUNT_ID နှင့် CLOUDFLARE_API_TOKEN ကို စစ်ပါ။'
     });
     return;
   }
 
-  const invalid = providers.find((provider) => !isValidProviderApiKey(provider.key));
-  if (invalid) {
-    res.status(503).json({ success: false, error: invalid.name.toUpperCase() + '_API_KEY ပုံစံမမှန်ပါ။ Render Environment ကို စစ်ပါ။' });
-    return;
-  }
+  const style = typeof req.body?.scriptStyle === 'string'
+    ? req.body.scriptStyle.slice(0, 100) : 'Direct Narration Style';
+  const tone = typeof req.body?.voiceTone === 'string'
+    ? req.body.voiceTone.slice(0, 80) : 'Deep';
 
   const prompt = [
     'ROLE: Professional Myanmar movie-recap translator for natural spoken dubbing.',
     'TASK: Translate every supplied source item separately into natural spoken Myanmar Burmese.',
     'STRICT RULES:',
     '1. Return exactly one translation for every input ID, preserving the exact ID and input order.',
-    '2. Translate the meaning faithfully. Never summarize, combine, split, omit, or add events.',
+    '2. Translate faithfully. Never summarize, combine, split, omit, or add events.',
     '3. Do not invent names, relationships, genders, motives, dialogue, locations, powers, or facts.',
-    '4. If a source line is unclear, translate only the clearly supported meaning; do not guess or add missing details.',
-    '5. Use natural Myanmar spoken SOV wording suitable for professional dubbing and Microsoft my-MM-ThihaNeural.',
-    '6. Keep the selected Script Style as wording guidance only; Voice Tone affects delivery mood only. Do not change facts.',
-    '7. Output Myanmar script only. Do not use Latin, Chinese, Korean, speaker labels, markdown, notes, or commentary.',
-    '8. Do not add quotation marks, brackets, emoji, or an extra explanation.',
+    '4. If a source line is unclear, translate only the clearly supported meaning. Never guess.',
+    '5. Use natural spoken Myanmar SOV wording suitable for professional dubbing and Microsoft my-MM-ThihaNeural.',
+    '6. Script Style guides wording only. Voice Tone guides delivery mood only. Neither may change source facts.',
+    '7. Output Myanmar script only. No Latin, Chinese, Korean, speaker labels, markdown, notes, or commentary.',
+    '8. Do not add quotation marks, brackets, emoji, or explanations.',
     'SCRIPT STYLE: ' + style,
     'VOICE TONE: ' + tone,
     'INPUT JSON:',
@@ -2330,51 +2317,49 @@ app.post('/api/ai/translate-original-script', async (req: Request, res: Response
     'Return valid JSON only: {"translations":[{"id":"same input ID","text":"Myanmar translation"}]}'
   ].join('\n');
 
+  const primaryModel = process.env.CLOUDFLARE_TRANSLATION_MODEL ||
+    process.env.CLOUDFLARE_SCRIPT_MODEL ||
+    '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+  const fallbackModel = '@cf/meta/llama-3.1-8b-instruct-fp8-fast';
+  const models = primaryModel === fallbackModel ? [primaryModel] : [primaryModel, fallbackModel];
   const failures: string[] = [];
-  for (const provider of providers) {
+
+  for (const model of models) {
     try {
-      const response = await fetch(provider.url, {
+      const endpoint = 'https://api.cloudflare.com/client/v4/accounts/' +
+        encodeURIComponent(accountId) + '/ai/run/' + model;
+      const response = await fetch(endpoint, {
         method: 'POST',
-        headers: {
-          Authorization: 'Bearer ' + provider.key,
-          'Content-Type': 'application/json',
-          ...(provider.name === 'openrouter'
-            ? { 'HTTP-Referer': 'https://recapforge.pages.dev', 'X-Title': 'RecapForge' }
-            : {})
-        },
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: provider.model,
           messages: [
             { role: 'system', content: 'You are a precise professional Myanmar Burmese translator. Never alter source facts or IDs.' },
             { role: 'user', content: prompt }
           ],
-          temperature: 0.2,
-          max_tokens: 12000,
+          max_tokens: Math.min(6000, Math.max(1000, Math.ceil(sourceChars * 4))),
+          temperature: 0.15,
           response_format: { type: 'json_object' }
         }),
         signal: AbortSignal.timeout(180000)
       });
 
       if (!response.ok) {
-        failures.push(provider.name + ' HTTP ' + response.status + ': ' + (await response.text()).slice(0, 250));
+        failures.push(model + ' HTTP ' + response.status + ': ' + (await response.text()).slice(0, 250));
         continue;
       }
 
       const result = await readJsonResponse<{
-        choices?: Array<{ finish_reason?: string; message?: { content?: string | Array<{ type?: string; text?: string }> } }>;
-        error?: { message?: string };
+        result?: { response?: string; choices?: Array<{ message?: { content?: string } }> };
+        errors?: Array<{ message?: string }>;
       }>(response);
-      if (result.error?.message) throw new Error(result.error.message);
-      const choice = result.choices?.[0];
-      if (!choice || choice.finish_reason === 'length') throw new Error('ဘာသာပြန်အဖြေ မပြည့်စုံပါ။');
-      const content = typeof choice.message?.content === 'string'
-        ? choice.message.content
-        : Array.isArray(choice.message?.content)
-          ? choice.message.content.map((part) => part.text || '').join('\n')
-          : '';
-      const parsed = extractJson(content) as { translations?: unknown };
-      if (!Array.isArray(parsed?.translations)) throw new Error('AI မှ translations JSON မရရှိပါ။');
+      const apiError = result.errors?.map((item) => item.message || '').filter(Boolean).join('; ');
+      if (apiError) throw new Error(apiError);
+      const generatedText = result.result?.response ||
+        result.result?.choices?.[0]?.message?.content || '';
+      if (!generatedText.trim()) throw new Error('Cloudflare Workers AI က ဘာသာပြန်အဖြေ မပေးပါ။');
 
+      const parsed = extractJson(generatedText) as { translations?: unknown };
+      if (!Array.isArray(parsed?.translations)) throw new Error('AI မှ translations JSON မရရှိပါ။');
       const returned = parsed.translations.map((entry: any) => ({
         id: typeof entry?.id === 'string' ? entry.id : '',
         text: typeof entry?.text === 'string' ? entry.text.trim() : ''
@@ -2386,22 +2371,17 @@ app.post('/api/ai/translate-original-script', async (req: Request, res: Response
         throw new Error('AI ဘာသာပြန်အဖြေမှာ ID မကိုက်ညီခြင်း သို့မဟုတ် စာသားပျောက်ဆုံးခြင်းရှိပါတယ်။ ဒီအပိုင်းကို မသိမ်းပါ။');
       }
 
-      res.json({
-        success: true,
-        provider: provider.name,
-        model: provider.model,
-        translations: returned
-      });
+      res.json({ success: true, provider: 'cloudflare-workers-ai', model, translations: returned });
       return;
     } catch (error) {
-      failures.push(provider.name + ': ' + (error instanceof Error ? error.message : 'unknown error'));
-      console.warn('Automatic Burmese translation provider failed:', failures[failures.length - 1]);
+      failures.push(model + ': ' + (error instanceof Error ? error.message : 'unknown error'));
+      console.warn('Cloudflare automatic Burmese translation failed: ' + failures[failures.length - 1]);
     }
   }
 
   res.status(502).json({
     success: false,
-    error: 'အလိုအလျောက်ဘာသာပြန်မှု မအောင်မြင်ပါ။ ' + failures.join(' | ').slice(0, 700)
+    error: 'Cloudflare AI ဘာသာပြန်မှု မအောင်မြင်ပါ။ ' + failures.join(' | ').slice(0, 700)
   });
 });
 
