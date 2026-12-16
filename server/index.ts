@@ -2528,7 +2528,12 @@ app.post('/api/ai/generate-opening-hook', async (req: Request, res: Response) =>
       const result = await readJsonResponse<{ result?: { response?: string; choices?: Array<{ message?: { content?: string } }> }; errors?: Array<{ message?: string }> }>(response);
       const apiError = result.errors?.map(item => item.message || '').filter(Boolean).join('; ');
       if (apiError) throw new Error(apiError);
-      const generated = result.result?.response || result.result?.choices?.[0]?.message?.content || '';
+      const rawGenerated: unknown = result.result?.response ?? result.result?.choices?.[0]?.message?.content ?? '';
+      const generated = typeof rawGenerated === 'string'
+        ? rawGenerated
+        : rawGenerated && typeof rawGenerated === 'object'
+          ? JSON.stringify(rawGenerated)
+          : String(rawGenerated || '');
       if (!generated.trim()) throw new Error('Cloudflare AI က Hook အဖြေ မပေးပါ။');
       const parsed = extractJson(generated) as { hookScript?: unknown };
       const hookScript = typeof parsed?.hookScript === 'string' ? parsed.hookScript.trim() : '';
@@ -2641,8 +2646,13 @@ app.post('/api/ai/translate-original-script', async (req: Request, res: Response
       }>(response);
       const apiError = result.errors?.map((item) => item.message || '').filter(Boolean).join('; ');
       if (apiError) throw new Error(apiError);
-      const generatedText = result.result?.response ||
-        result.result?.choices?.[0]?.message?.content || '';
+      const rawGenerated: unknown = result.result?.response ??
+        result.result?.choices?.[0]?.message?.content ?? '';
+      const generatedText = typeof rawGenerated === 'string'
+        ? rawGenerated
+        : rawGenerated && typeof rawGenerated === 'object'
+          ? JSON.stringify(rawGenerated)
+          : String(rawGenerated || '');
       if (!generatedText.trim()) throw new Error('Cloudflare Workers AI က ဘာသာပြန်အဖြေ မပေးပါ။');
 
       const parsed = extractJson(generatedText) as { translations?: unknown };
