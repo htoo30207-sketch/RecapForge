@@ -419,7 +419,7 @@ export default function ProjectManager({
     <div className="project-manager">
       <div className="pm-header">
         <div>
-          {onBack && (
+          {activeProject && onBack && (
             <button className="pm-back" onClick={onBack}>
               ← Back to Dashboard
             </button>
@@ -431,8 +431,8 @@ export default function ProjectManager({
             </div>
 
             <div>
-              <h1>My Projects</h1>
-              <p>Manage your movie recap production projects.</p>
+              <h1>{activeProject ? activeProject.name : 'Upload Video'}</h1>
+              <p>{activeProject ? 'Movie recap production workspace' : 'Video တစ်ခုရွေးပြီး RecapForge ကို စတင်လိုက်ပါ။'}</p>
             </div>
           </div>
         </div>
@@ -449,6 +449,8 @@ export default function ProjectManager({
         </div>
       )}
 
+      {activeProject && (
+        <>
       <div className="pm-stats">
         <div className="pm-stat-card">
           <FolderPlus size={21} />
@@ -507,6 +509,9 @@ export default function ProjectManager({
           <RefreshCw size={17} />
         </button>
       </div>
+
+        </>
+      )}
 
       {showCreate && (
         <div className="pm-modal-overlay">
@@ -752,7 +757,7 @@ export default function ProjectManager({
         </section>
       )}
 
-      <section className="pm-history-section">
+      {activeProject && <section className="pm-history-section">
         <div className="pm-section-title">
           <div className="pm-history-title">
             <History size={19} />
@@ -794,7 +799,7 @@ export default function ProjectManager({
             ))}
           </div>
         )}
-      </section>
+      </section>}
     </div>
   );
 }
