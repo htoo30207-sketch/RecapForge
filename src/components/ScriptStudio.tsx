@@ -1144,7 +1144,7 @@ export default function ScriptStudio({
         )}
 
         <div className="panel" style={{ marginTop: '22px' }}>
-          <h3><Sparkles size={17} /> Opening Hook — Automatic</h3>
+          <h3><Sparkles size={17} /> Opening Hook — ChatGPT Import</h3>
           {generatedHookScript.trim() ? <p style={{ whiteSpace: 'pre-wrap', lineHeight: 1.8 }}>{generatedHookScript}</p> :
             <p className="setting-note">ChatGPT မှ Opening Hook ကို ပြန်ထည့်ပြီး Import လုပ်ပါ။</p>}
         </div>
