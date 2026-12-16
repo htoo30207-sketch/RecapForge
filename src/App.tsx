@@ -163,6 +163,14 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
   const [importedBurmeseScenes, setImportedBurmeseScenes] = useState<
     Array<{ id: string; start: number; end: number; text: string }>
   >([]);
+  const [scriptWorkflowStatus, setScriptWorkflowStatus] = useState({
+    originalScriptReady: false,
+    hookReady: false,
+    mainStoryReady: false,
+    extracting: false,
+    generatingRecap: false,
+  });
+  const [workflowNotice, setWorkflowNotice] = useState('');
   const [voiceNotice, setVoiceNotice] = useState('');
   const [voiceGenerating, setVoiceGenerating] = useState(false);
   const [voiceProgress, setVoiceProgress] = useState(0);
@@ -434,27 +442,18 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
       heading: 'WORKSPACE',
       items: [
         { name: 'Dashboard', icon: LayoutDashboard },
-        { name: 'My Projects', icon: FolderOpen },
         { name: 'Movie Library', icon: Film },
         { name: 'Project History', icon: History },
       ],
     },
     {
-      heading: 'AI PRODUCTION',
+      heading: 'PRODUCTION WORKFLOW',
       items: [
-        { name: 'Story Generator', icon: WandSparkles },
-        { name: 'Script Studio', icon: FileText },
-        { name: 'Burmese Translator', icon: Languages },
-        { name: 'Voice Studio', icon: Mic2 },
-        { name: 'Subtitle Editor', icon: Subtitles },
-      ],
-    },
-    {
-      heading: 'VIDEO TOOLS',
-      items: [
-        { name: 'Scene Detector', icon: Clapperboard },
-        { name: 'Video Editor', icon: Scissors },
-        { name: 'Export Studio', icon: Download },
+        { name: 'My Projects', label: '1. Upload Video', icon: FolderOpen },
+        { name: 'Script Studio', label: '2. Original Script · Hook · Main Story', icon: FileText },
+        { name: 'Voice Studio', label: '3. Voice Over', icon: Mic2 },
+        { name: 'Video Editor', label: '4. Video Editor', icon: Scissors },
+        { name: 'Export Studio', label: '5. Final Export', icon: Download },
       ],
     },
   ];
@@ -481,7 +480,34 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
   const recentProjects = projects.slice(0, 3);
 
   function changePage(page: string) {
-    setActivePage(page);
+    const hasVideo = Boolean(activeVideoProject?.id && importedVideo?.file);
+    const hasBurmeseScript = importedBurmeseScenes.length > 0;
+    const hasRecapScript = scriptWorkflowStatus.mainStoryReady;
+
+    let targetPage = page;
+    let notice = '';
+
+    if (page === 'Script Studio' && !hasVideo) {
+      targetPage = 'My Projects';
+      notice = 'အဆင့် ၁ ကို အရင်ပြီးအောင်လုပ်ပါ။ Project ဖွင့်ပြီး Video ကို Upload လုပ်ပါ။';
+    } else if (page === 'Voice Studio' && (!hasVideo || !hasRecapScript || !hasBurmeseScript)) {
+      targetPage = hasVideo ? 'Script Studio' : 'My Projects';
+      notice = !hasVideo
+        ? 'Voice Over မလုပ်မီ Video ကို Upload လုပ်ပါ။'
+        : 'Voice Over မလုပ်မီ Script Studio မှ Original Script ထုတ်ယူ၊ Hook/Main Story ဖန်တီးပြီး Burmese Translation ကို Import လုပ်ပါ။';
+    } else if ((page === 'Video Editor' || page === 'Export Studio') && !hasVideo) {
+      targetPage = 'My Projects';
+      notice = 'Video Editor နဲ့ Export မလုပ်မီ Project ထဲမှာ Video ကို Upload လုပ်ပါ။';
+    } else if ((page === 'Video Editor' || page === 'Export Studio') && (!hasRecapScript || !hasBurmeseScript)) {
+      targetPage = 'Script Studio';
+      notice = 'Video Editor မဝင်မီ Script Studio မှ Main Story နဲ့ Burmese Translation ကို အရင်ပြီးအောင်လုပ်ပါ။';
+    } else if ((page === 'Video Editor' || page === 'Export Studio') && !voiceAudioBlob) {
+      targetPage = 'Voice Studio';
+      notice = 'Video Editor နဲ့ Final Export မလုပ်မီ Voice Over MP3 ကို အရင်ထုတ်ပါ။';
+    }
+
+    setWorkflowNotice(notice);
+    setActivePage(targetPage);
     setSidebarOpen(false);
     setSearch('');
   }
@@ -556,7 +582,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
                     onClick={() => changePage(item.name)}
                   >
                     <Icon size={18} />
-                    <span>{item.name}</span>
+                    <span>{item.label || item.name}</span>
                   </button>
                 );
               })}
@@ -660,6 +686,9 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
         </header>
 
         <div className="page-content">
+          {workflowNotice && (
+            <p className="setting-note" role="status">{workflowNotice}</p>
+          )}
           {activePage === 'Dashboard' && (
             <>
               <section className="welcome-section">
@@ -938,17 +967,45 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
             <ProjectManager
               onBack={() => changePage('Dashboard')}
               onOpenProject={(project) => {
+                const projectChanged = activeVideoProject?.id !== project.id;
                 setActiveVideoProject(project);
 
-                if (activeVideoProject?.id !== project.id) {
+                if (projectChanged) {
                   setImportedVideo(null);
+                  setImportedBurmeseScenes([]);
+                  setScriptWorkflowStatus({
+                    originalScriptReady: false,
+                    hookReady: false,
+                    mainStoryReady: false,
+                    extracting: false,
+                    generatingRecap: false,
+                  });
+                  setVoiceAudioBlob(null);
+                  setVoiceAudioUrl('');
+                  setVideoEffects(null);
+                  setExportDownloadUrl('');
                 }
 
                 void refreshProjects();
               }}
               onVideoImported={(video, project) => {
+                const projectChanged = activeVideoProject?.id !== project.id;
                 setImportedVideo(video);
                 setActiveVideoProject(project);
+                if (projectChanged) {
+                  setImportedBurmeseScenes([]);
+                  setScriptWorkflowStatus({
+                    originalScriptReady: false,
+                    hookReady: false,
+                    mainStoryReady: false,
+                    extracting: false,
+                    generatingRecap: false,
+                  });
+                  setVoiceAudioBlob(null);
+                  setVoiceAudioUrl('');
+                  setVideoEffects(null);
+                  setExportDownloadUrl('');
+                }
               }}
             />
           )}
@@ -967,6 +1024,7 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
               scriptStyle={selectedStyle}
               voiceTone={selectedTone}
               onImportedTranslationsChange={setImportedBurmeseScenes}
+              onWorkflowStatusChange={setScriptWorkflowStatus}
             />
           )}
 
@@ -1014,12 +1072,27 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
           )}
 
           {activePage === 'Video Editor' && (
-            <div className="space-y-3">
-              <VideoEffectsPanel videoSrc={importedVideo?.previewUrl} subtitleCues={subtitleCues} subtitleAppearance={subtitleAppearance} onGoToProjects={() => changePage('My Projects')} onGoToSubtitleEditor={() => changePage('Subtitle Editor')} onSettingsChange={setVideoEffects} onLogoFileChange={setExportLogoFile} />
+            <div className="space-y-4">
+              <section className="panel space-y-3" id="video-editor-subtitles">
+                <h2 className="text-lg font-semibold">Subtitle Editor</h2>
+                <BurmeseSubtitleStudio
+                  videoSrc={importedVideo?.previewUrl}
+                  onSubtitlesChange={setSubtitleCues}
+                  onAppearanceChange={setSubtitleAppearance}
+                  initialSubtitles={importedSubtitleCues}
+                />
+              </section>
+              <VideoEffectsPanel
+                videoSrc={importedVideo?.previewUrl}
+                subtitleCues={subtitleCues}
+                subtitleAppearance={subtitleAppearance}
+                onGoToProjects={() => changePage('My Projects')}
+                onGoToSubtitleEditor={() => document.getElementById('video-editor-subtitles')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                onSettingsChange={setVideoEffects}
+                onLogoFileChange={setExportLogoFile}
+              />
               <p className="setting-note">
-                {videoEffects
-                  ? 'Brightness၊ Contrast၊ Saturation၊ Blur၊ Rotation၊ Flip၊ Zoom၊ Position X/Y၊ Text Watermark နှင့် Image Logo Overlay ကို Export တွင် အသုံးပြုပါမယ်။ Final aspect ratio ကို Export Studio ရှိ Platform Preset က သတ်မှတ်ပါတယ်။'
-                  : 'Video Effect များကို ရွေးချယ်ပြီး Export လုပ်နိုင်ပါတယ်။ Final aspect ratio ကို Export Studio ရှိ Platform Preset က သတ်မှတ်ပါတယ်။'}
+                Blur၊ Logo၊ Watermark၊ Ratio၊ Zoom၊ Position၊ Rotation၊ Flip နဲ့ Subtitle အားလုံးကို ဒီ Video Editor Workspace တစ်ခုထဲမှာ ပြင်ဆင်နိုင်ပါတယ်။
               </p>
             </div>
           )}
