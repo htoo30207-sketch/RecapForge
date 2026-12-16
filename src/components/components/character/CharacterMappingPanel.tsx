@@ -1,6 +1,7 @@
 
 import { useState } from 'react';
 import { MYANMAR_VOICES } from '../../voice/TTSVoicePanel';
+import { useVoiceProviderStatus } from '../../voice/useVoiceProviderStatus';
 
 export interface CharacterMapping {
   id: string;
@@ -27,6 +28,7 @@ const createCharacter = (): CharacterMapping => ({
 export default function CharacterMappingPanel({
   onMappingsChange,
 }: CharacterMappingPanelProps) {
+  const { loaded: voiceStatusLoaded, isVoiceAvailable } = useVoiceProviderStatus();
   const [characters, setCharacters] = useState<CharacterMapping[]>([
     {
       id: 'character-1',
@@ -191,11 +193,12 @@ export default function CharacterMappingPanel({
                   className="w-full rounded-lg border border-white/10 bg-[#191925] p-3 text-sm outline-none"
                 >
                   {MYANMAR_VOICES.map((voice) => (
-                    <option key={voice.id} value={voice.id}>
-                      {voice.name} — {voice.character} · {voice.provider}
+                    <option key={voice.id} value={voice.id} disabled={!isVoiceAvailable(voice.id)}>
+                      {voice.name} — {voice.character} · {voice.provider}{isVoiceAvailable(voice.id) ? '' : ' (Setup လိုအပ်)'}
                     </option>
                   ))}
                 </select>
+                {!voiceStatusLoaded && <p className="mt-1 text-xs text-gray-500">Voice Provider အခြေအနေ စစ်ဆေးနေပါတယ်။</p>}
               </div>
             </div>
 
