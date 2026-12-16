@@ -179,8 +179,14 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
   const [activePage, setActivePage] = useState('My Projects');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const [selectedStyle, setSelectedStyle] = useState('Direct Narration Style');
-  const [selectedTone, setSelectedTone] = useState('Deep');
+  const [selectedStyle, setSelectedStyle] = useState(() => {
+    try { return localStorage.getItem('recapforge:selected-script-style') || 'Direct Narration Style'; }
+    catch { return 'Direct Narration Style'; }
+  });
+  const [selectedTone, setSelectedTone] = useState(() => {
+    try { return localStorage.getItem('recapforge:selected-voice-tone') || 'Deep'; }
+    catch { return 'Deep'; }
+  });
   const [showStyles, setShowStyles] = useState(false);
   const [projects, setProjects] = useState<RecapProject[]>([]);
 
@@ -1181,6 +1187,16 @@ function StudioApp({ onLogout, apiUrl }: { onLogout: () => void; apiUrl: string 
 
           {activePage === 'My Projects' && (
             <ProjectManager
+              scriptStyle={selectedStyle}
+              voiceTone={selectedTone}
+              onScriptStyleChange={(value) => {
+                setSelectedStyle(value);
+                try { localStorage.setItem('recapforge:selected-script-style', value); } catch { /* ignore storage errors */ }
+              }}
+              onVoiceToneChange={(value) => {
+                setSelectedTone(value);
+                try { localStorage.setItem('recapforge:selected-voice-tone', value); } catch { /* ignore storage errors */ }
+              }}
               onBack={() => changePage('Dashboard')}
               onOpenProject={(project) => {
                 const projectChanged = activeVideoProject?.id !== project.id;
