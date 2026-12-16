@@ -1079,6 +1079,7 @@ export default function ScriptStudio({
           >
             <option value="free-auto">Free Auto (Groq Whisper + Groq Vision)</option>
             <option value="groq">Groq Free</option>
+            <option value="cloudflare">Cloudflare Workers AI (Groq Whisper + Cloudflare OCR)</option>
             <option value="gemini">Gemini (Existing)</option>
           </select>
 
